@@ -1,0 +1,38 @@
+# Environments
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Local configuration: this is where the real data path lives
+config.local.yaml
+.env
+
+# Data. See DATA_POLICY.md — the guard script is the enforcement, this is hygiene.
+*.csv
+*.tsv
+*.parquet
+*.feather
+*.xlsx
+*.dta
+*.sav
+*.sas7bdat
+*.npy
+*.npz
+*.pkl
+!data/fixtures/**
+!data/folds/**
+
+# Results and artefacts
+runs/
+results/
+*.log
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

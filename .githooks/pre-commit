@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Installed by scripts/install-hooks.sh. Blocks record-level data before it enters history.
+set -euo pipefail
+exec "$(git rev-parse --show-toplevel)/scripts/check-no-data.sh" --staged

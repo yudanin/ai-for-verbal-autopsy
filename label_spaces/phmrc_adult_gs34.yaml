@@ -1,0 +1,62 @@
+id: phmrc_adult_gs34
+version: "0.1.0-unverified"
+verified: false
+source: >-
+  PHMRC / IMMCMC adult gold-standard reporting list (gs_reporting, 34 causes), as used by
+  LA-VA (Chen et al. 2025) for the adult module and by the openVA toolkit paper's PHMRC
+  example (gs_text34).
+
+# VERIFICATION REQUIRED BEFORE ANY CONFIRMATORY RUN.
+#
+# This list was transcribed from the literature, not read off the data. The first ingest
+# of IHME_NHMRC_GS_VA_DB_2011_2014_Y2020M11D30.CSV must compare it against the distinct
+# values of gs_reporting for the adult module and either flip `verified: true` or record
+# the difference. Run:
+#
+#     va labels verify phmrc_adult_gs34 --data <path-to-csv> --column gs_reporting
+#
+# A mismatch is a finding to investigate, not a typo to paper over: the ordering here is
+# what every stored probability vector is indexed against, and the hash of this list is
+# recorded in the provenance of every prediction.
+#
+# Known open question: some PHMRC releases carry "AIDS with TB" as a separate category in
+# the finer (46-cause) list only. It is deliberately absent here. If gs_reporting shows it
+# at the 34-cause level, this file is wrong.
+#
+# Order is part of the identity. Append-only is not safe either: any change to this list
+# changes its hash and therefore breaks comparability with earlier runs by design.
+causes:
+  - AIDS
+  - Acute Myocardial Infarction
+  - Asthma
+  - Bite of Venomous Animal
+  - Breast Cancer
+  - COPD
+  - Cervical Cancer
+  - Cirrhosis
+  - Colorectal Cancer
+  - Diabetes
+  - Diarrhea/Dysentery
+  - Drowning
+  - Epilepsy
+  - Esophageal Cancer
+  - Falls
+  - Fires
+  - Homicide
+  - Leukemia/Lymphomas
+  - Lung Cancer
+  - Malaria
+  - Maternal
+  - Other Cancers
+  - Other Cardiovascular Diseases
+  - Other Infectious Diseases
+  - Other Non-communicable Diseases
+  - Pneumonia
+  - Poisonings
+  - Prostate Cancer
+  - Renal Failure
+  - Road Traffic
+  - Stomach Cancer
+  - Stroke
+  - Suicide
+  - TB
