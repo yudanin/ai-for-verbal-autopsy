@@ -7,7 +7,7 @@ Purdue MSAI capstone with the Rakai Health Sciences Program; openVA team (OSU) a
 All language is *agreement*, never *accuracy* — the reference standard is physician coding,
 itself ~45% chance-corrected concordant with clinical gold standards.
 
-## Status: M0 — harness scaffold
+## Status: M1 — metric layer
 
 What exists:
 
@@ -15,13 +15,15 @@ What exists:
 - `va/labels.py` — hash-pinned label spaces
 - `va/pipelines/base.py` — the plugin interface, `Capabilities`, and the A6/A7 guard
 - `va/pipelines/null.py` — the two null pipelines (the arms that must lose)
+- `va/metrics/` — agreement, CSMF accuracy, CCCSMF, calibration, and the comparison layer
+  (paired bootstrap, Holm, the three-way H1 rule)
+- `va/policy/` — the single abstention policy; the 0.4 cutoff lives here, not in an engine
 - data policy enforced by a pre-commit hook and a CI job
 
-Empty until their milestone: `ingest/` `folds/` `store/` `policy/` `metrics/` `report/`.
+Empty until their milestone: `ingest/` `folds/` `store/` `report/`.
 
-Next: **M1** — the metric layer (agreement, CSMF accuracy, CCCSMF, ECE) with the null
-pipelines as its acceptance test: random assignment must give CCCSMF ≈ 0 and CSMF
-accuracy ≈ 0.632.
+Next: **M2** — the fold-construction module: cause-stratified, duplicate-aware, written
+once to `data/folds/` with a hash every pipeline card cites.
 
 ## Setup
 

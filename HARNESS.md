@@ -4,8 +4,9 @@ Shared policy every arm inherits. Pipeline cards point here instead of restating
 five students, ten cards and fifteen weeks otherwise means ten drifting copies of the
 abstention rule.
 
-Status: M0. The output contract and the plugin interface exist; the sections marked
-*(M1)*, *(M2)* … describe decisions already taken but not yet implemented.
+Status: M1. The output contract, the plugin interface, the metric layer and the abstention
+policy exist; the sections marked *(M2)*, *(M3)* … describe decisions already taken but not
+yet implemented.
 
 ## 1. The output contract
 
@@ -53,28 +54,61 @@ numbers.
 
 Fold files hold record ids and fold numbers only — see DATA_POLICY.md.
 
-## 4. Abstention and thresholds *(M1)*
+## 4. Abstention and thresholds
 
 One policy, applied to every arm identically, living in `va/policy/`. The 0.4 probability
 cutoff used by the anchor study is a parameter of that policy, not a setting inside
 InterVA or InSilicoVA. Engines emit `abstain=False` throughout; the policy layer sets it
-via `PredictionSet.with_abstain()`.
+via `PredictionSet.with_abstain()`, and refuses a set whose flags are already set — two
+rules in one table is the failure this prevents.
 
 Indeterminate output is a first-class endpoint, not a failure mode: undetermined cases are
 NCD-enriched (Chu 2025, ch. 5), so dropping them biases evaluation toward easy causes.
 
-## 5. Metrics *(M1)*
+**Abstention counts as disagreement in the primary agreement number.** Excluding abstained
+records would let an arm win by abstaining on everything hard. Coverage and the conditional
+agreement among answered records are reported beside it, so nothing is hidden — but the
+headline number is over all records.
+
+## 5. Metrics
 
 Defined once, used by every arm and every report:
 
 - individual-level agreement with the physician-assigned cause (never "accuracy");
 - CSMF accuracy;
-- CCCSMF (chance-corrected), where random assignment sits at ~0;
+- CCCSMF (chance-corrected), where an uninformative arm sits at ~0;
+- per-cause sensitivity, always with its denominator;
 - calibration: reliability curves and ECE, reported for all arms (H4).
 
-Acceptance test for the metric layer: the null pipelines. Random assignment must give
-CCCSMF ≈ 0 and CSMF accuracy ≈ 0.632 — the number that shows why CSMF accuracy alone
-cannot be a headline metric.
+Four choices are pinned here, because each one changes the numbers:
+
+| Choice | Pinned as | Why |
+|---|---|---|
+| CSMF definition | probability-aggregated (mean of the vectors) | What openVA computes for InterVA-5 and InSilicoVA, so our numbers compare to the anchor study's 88%/83%. Defined identically for every arm, since all emit full vectors. Assignment-based counts are reported as a secondary view. |
+| Abstention | counts as disagreement | See §4. |
+| Per-cause rates | withheld below 10 reference records | A sensitivity of 0.33 on n=3 is noise printed as a number. The denominator is always shown. |
+| Paired intervals | 10,000 bootstrap replicates, records resampled jointly, seed recorded | Both arms scored the same records under the same fold file, so the difference is paired. Resampling independently would widen the interval for nothing. |
+
+### What "chance" means, and what it does not
+
+The chance floor for CCCSMF is **0.632**. It is *not* the CSMF accuracy of an uninformative
+prediction against any particular truth — that number depends entirely on the true cause
+distribution:
+
+| True CSMF (34 causes) | CSMF accuracy of a uniform prediction |
+|---|---|
+| All deaths one cause | ~0.03 |
+| Perfectly uniform | 1.00 |
+
+0.632 is an **expectation**: the mean CSMF accuracy of a uniform prediction against a true
+CSMF drawn at random from the simplex, in the limit of many causes. Simulation puts it at
+0.6374 for 34 causes and 0.6351 for 64, converging on 1 − 1/e from above. A *randomly drawn*
+predicted CSMF sits near 0.50, not 0.632 — the two are often confused.
+
+Acceptance test for the metric layer: the null pipelines, over many simulated true CSMFs.
+Mean CCCSMF must sit at ~0 and mean individual agreement at ~1/C. An earlier version of this
+document stated the test as a single-dataset assertion of 0.632; that would have failed on
+real data or passed by luck.
 
 ## 6. Hypotheses and decision rules
 

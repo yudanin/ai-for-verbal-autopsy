@@ -1,4 +1,187 @@
-"""Metric layer: individual agreement, CSMF accuracy, CCCSMF, calibration/ECE.
+"""Metric layer: individual agreement, CSMF accuracy, CCCSMF, calibration, comparison.
 
-Empty until M1.
+Defined once and used by every arm and every report, so that a number in one table means
+the same as a number in another. The choices that had to be pinned live in the submodule
+docstrings and in HARNESS.md §4-§6:
+
+* CSMF is probability-aggregated by default, matching openVA and the anchor study;
+* abstention counts as disagreement in the primary agreement number;
+* per-cause rates below 10 reference records are withheld, with the denominator shown;
+* paired differences use a 10,000-replicate bootstrap with records resampled jointly.
+
+The acceptance test for this layer is the null pipelines: an uninformative arm must land at
+chance. See :data:`va.metrics.csmf.CHANCE_CSMF_ACCURACY` for what "chance" means here, and
+why it is an expectation over random true CSMFs rather than a property of any one dataset.
 """
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from va.contract import PredictionSet
+from va.labels import LabelSpace
+from va.metrics.agreement import (
+    MIN_CAUSE_SUPPORT,
+    Agreement,
+    CauseRate,
+    Discordance,
+    assigned_causes,
+    chance_corrected_concordance,
+    discordance,
+    individual_agreement,
+    per_cause_sensitivity,
+)
+from va.metrics.calibration import (
+    N_BINS,
+    Bin,
+    Reliability,
+    reliability_curve,
+    top_label_confidence,
+)
+from va.metrics.csmf import (
+    ASSIGNMENT,
+    CHANCE_CSMF_ACCURACY,
+    PROBABILITY,
+    MetricError,
+    cccsmf,
+    csmf,
+    csmf_accuracy,
+    csmf_from_causes,
+    truth_vector,
+)
+from va.metrics.inference import (
+    H1_LEVEL,
+    H1_MARGIN,
+    H5_CSMF_MARGIN,
+    N_BOOTSTRAP,
+    HolmResult,
+    Interval,
+    Outcome,
+    csmf_non_inferior,
+    h1_outcome,
+    holm,
+    mcnemar_p,
+    minimum_detectable_effect,
+    paired_bootstrap,
+    paired_bootstrap_statistic,
+)
+
+__all__ = [
+    "ASSIGNMENT",
+    "CHANCE_CSMF_ACCURACY",
+    "H1_LEVEL",
+    "H1_MARGIN",
+    "H5_CSMF_MARGIN",
+    "MIN_CAUSE_SUPPORT",
+    "N_BINS",
+    "N_BOOTSTRAP",
+    "PROBABILITY",
+    "Agreement",
+    "ArmReport",
+    "Bin",
+    "CauseRate",
+    "Discordance",
+    "HolmResult",
+    "Interval",
+    "MetricError",
+    "Outcome",
+    "Reliability",
+    "assigned_causes",
+    "cccsmf",
+    "chance_corrected_concordance",
+    "csmf",
+    "csmf_accuracy",
+    "csmf_from_causes",
+    "csmf_non_inferior",
+    "discordance",
+    "evaluate",
+    "h1_outcome",
+    "holm",
+    "individual_agreement",
+    "mcnemar_p",
+    "minimum_detectable_effect",
+    "paired_bootstrap",
+    "paired_bootstrap_statistic",
+    "per_cause_sensitivity",
+    "reliability_curve",
+    "top_label_confidence",
+    "truth_vector",
+]
+
+
+@dataclass(frozen=True)
+class ArmReport:
+    """Everything the harness reports for one arm on one set of records.
+
+    Carries provenance so that a stored report can never be separated from the stage,
+    fold and configuration that produced it.
+    """
+
+    model_id: str
+    stage: str
+    fold_id: str | None
+    agreement: Agreement
+    ccc: float | None
+    csmf_accuracy: float
+    cccsmf: float
+    calibration: Reliability
+    per_cause: tuple[CauseRate, ...]
+
+    def summary(self) -> str:
+        conditional = self.agreement.conditional_agreement
+        conditional_text = "n/a" if conditional is None else f"{conditional:.3f}"
+        return (
+            f"{self.model_id} [{self.stage}] "
+            f"agreement={self.agreement.agreement:.3f} "
+            f"(coverage={self.agreement.coverage:.3f}, answered={conditional_text}) "
+            f"CSMFacc={self.csmf_accuracy:.3f} CCCSMF={self.cccsmf:+.3f} "
+            f"ECE={self.calibration.ece:.3f}"
+        )
+
+
+def evaluate(
+    predictions: PredictionSet,
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
+    *,
+    csmf_method: str = PROBABILITY,
+    min_support: int = MIN_CAUSE_SUPPORT,
+) -> ArmReport:
+    """Score one arm against the reference standard. One call per arm, per stage.
+
+    Records are scored exactly as the prediction set defines them; a record without a
+    reference cause is an error, not a silent drop, because dropping records changes the
+    CSMF denominator.
+    """
+    predicted, reference = assigned_causes(predictions, label_space, truth)
+    assert reference is not None  # truth was given
+
+    agreement = individual_agreement(predicted, reference, predictions.abstain)
+    predicted_csmf = csmf(predictions, method=csmf_method)
+    reference_csmf = truth_vector(predictions.record_ids, truth, label_space)
+    accuracy = csmf_accuracy(predicted_csmf, reference_csmf)
+
+    confidence = top_label_confidence(predictions.probs)
+    matched = [p == r for p, r in zip(predicted, reference, strict=True)]
+
+    try:
+        ccc = chance_corrected_concordance(
+            predicted, reference, label_space, min_support=min_support
+        )
+    except MetricError:
+        ccc = None  # no cause reaches the support floor; report the per-cause table instead
+
+    return ArmReport(
+        model_id=predictions.provenance.model_id,
+        stage=predictions.provenance.stage.value,
+        fold_id=predictions.provenance.fold_id,
+        agreement=agreement,
+        ccc=ccc,
+        csmf_accuracy=accuracy,
+        cccsmf=cccsmf(accuracy),
+        calibration=reliability_curve(confidence, matched),
+        per_cause=tuple(
+            per_cause_sensitivity(predicted, reference, label_space, min_support=min_support)
+        ),
+    )

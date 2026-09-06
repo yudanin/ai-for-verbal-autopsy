@@ -1,0 +1,385 @@
+"""The metric layer, and the null pipelines as its acceptance test.
+
+The point of the null arms is that a broken metric layer flatters them. If chance-corrected
+CSMF accuracy does not sit at ~0 for an arm that ignores its input, something here is wrong
+and every later number in the study would inherit it.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from va.contract import PredictionSet, Provenance, Stage
+from va.labels import LabelSpace
+from va.metrics import (
+    ASSIGNMENT,
+    CHANCE_CSMF_ACCURACY,
+    Outcome,
+    assigned_causes,
+    cccsmf,
+    chance_corrected_concordance,
+    csmf,
+    csmf_accuracy,
+    csmf_from_causes,
+    csmf_non_inferior,
+    discordance,
+    evaluate,
+    h1_outcome,
+    holm,
+    individual_agreement,
+    mcnemar_p,
+    minimum_detectable_effect,
+    paired_bootstrap,
+    per_cause_sensitivity,
+    reliability_curve,
+    truth_vector,
+)
+from va.metrics.csmf import MetricError
+from va.pipelines.null import NullRandom, NullUniform
+
+SPACE4 = LabelSpace(
+    id="test4",
+    version="1",
+    causes=("Malaria", "Pneumonia", "Stroke", "TB"),
+    verified=True,
+    source="synthetic fixture",
+)
+
+
+def make_space(n_causes: int) -> LabelSpace:
+    return LabelSpace(
+        id=f"c{n_causes}",
+        version="1",
+        causes=tuple(f"cause_{i:02d}" for i in range(n_causes)),
+        verified=True,
+        source="synthetic fixture",
+    )
+
+
+def make_predictions(probs, space, *, stage=Stage.DEV, model_id="test", fold_id=None):
+    probs = np.asarray(probs, dtype=np.float64)
+    return PredictionSet(
+        record_ids=tuple(f"r{i:03d}" for i in range(probs.shape[0])),
+        probs=probs,
+        provenance=Provenance(
+            model_id=model_id,
+            model_version="1.0.0",
+            label_space_id=space.id,
+            label_space_hash=space.hash,
+            stage=stage,
+            fold_id=fold_id,
+        ),
+    )
+
+
+# -- the chance constant ----------------------------------------------------------
+
+
+def test_chance_is_an_expectation_not_a_property_of_one_dataset():
+    """0.632 is not the CSMF accuracy of a uniform prediction against *a* truth.
+
+    This is the error the earlier wording of README/HARNESS contained. Against a truth
+    concentrated on one cause a uniform prediction scores near 0; against a uniform truth
+    it scores 1. Asserting 0.632 on a single dataset would fail or pass by luck.
+    """
+    space = make_space(34)
+    uniform = np.full(len(space), 1 / len(space))
+
+    concentrated = np.zeros(len(space))
+    concentrated[0] = 1.0
+    assert csmf_accuracy(uniform, concentrated) < 0.05
+
+    assert csmf_accuracy(uniform, uniform) == pytest.approx(1.0)
+
+
+def test_uniform_prediction_lands_on_the_chance_constant_over_random_truths():
+    """The constant is the mean over random true CSMFs, converging from above in C."""
+    rng = np.random.default_rng(0)
+    space = make_space(64)
+    uniform = np.full(len(space), 1 / len(space))
+    truths = rng.dirichlet(np.ones(len(space)), 20_000)
+    mean_acc = np.mean([csmf_accuracy(uniform, t) for t in truths])
+    assert mean_acc == pytest.approx(CHANCE_CSMF_ACCURACY, abs=0.005)
+
+
+def test_a_randomly_drawn_csmf_is_not_at_the_chance_constant():
+    """Guards the distinction: random *prediction* sits near 0.50, not 0.632."""
+    rng = np.random.default_rng(1)
+    space = make_space(34)
+    truths = rng.dirichlet(np.ones(len(space)), 5_000)
+    preds = rng.dirichlet(np.ones(len(space)), 5_000)
+    mean_acc = np.mean([csmf_accuracy(p, t) for p, t in zip(preds, truths, strict=True)])
+    assert 0.48 < mean_acc < 0.53
+    assert abs(mean_acc - CHANCE_CSMF_ACCURACY) > 0.1
+
+
+# -- the acceptance test: the arms that must lose ---------------------------------
+
+
+@pytest.mark.parametrize("arm", ["uniform", "random"])
+def test_null_arms_sit_at_chance(arm):
+    """CCCSMF ~ 0 and individual agreement ~ 1/C for an arm that ignores its input."""
+    space = make_space(34)
+    rng = np.random.default_rng(11)
+    ids = [f"r{i:04d}" for i in range(400)]
+
+    accuracies, agreements = [], []
+    for _ in range(120):
+        fractions = rng.dirichlet(np.ones(len(space)))
+        drawn = rng.choice(len(space), size=len(ids), p=fractions)
+        truth = {r: space.causes[c] for r, c in zip(ids, drawn, strict=True)}
+        pipeline = NullUniform(space) if arm == "uniform" else NullRandom(space, seed=3)
+        predictions = pipeline.fit(ids).predict(ids, stage=Stage.DEV)
+
+        accuracies.append(
+            csmf_accuracy(csmf(predictions), truth_vector(predictions.record_ids, truth, space))
+        )
+        predicted, reference = assigned_causes(predictions, space, truth)
+        agreements.append(individual_agreement(predicted, reference).agreement)
+
+    assert cccsmf(float(np.mean(accuracies))) == pytest.approx(0.0, abs=0.05)
+    assert float(np.mean(agreements)) == pytest.approx(1 / len(space), abs=0.01)
+
+
+def test_null_uniform_csmf_is_uniform_under_both_definitions():
+    space = make_space(8)
+    predictions = NullUniform(space).fit([f"r{i}" for i in range(40)]).predict(
+        [f"r{i}" for i in range(40)], stage=Stage.DEV
+    )
+    assert csmf(predictions) == pytest.approx(np.full(len(space), 1 / len(space)))
+    # Ties in argmax break to the lower index, so assignment-based collapses onto cause 0.
+    assert csmf(predictions, method=ASSIGNMENT)[0] == pytest.approx(1.0)
+
+
+# -- CSMF ------------------------------------------------------------------------
+
+
+def test_csmf_definitions_differ_and_both_sum_to_one():
+    probs = np.array([[0.4, 0.3, 0.2, 0.1], [0.1, 0.6, 0.2, 0.1]])
+    predictions = make_predictions(probs, SPACE4)
+    by_probability = csmf(predictions)
+    by_assignment = csmf(predictions, method=ASSIGNMENT)
+    assert by_probability.sum() == pytest.approx(1.0)
+    assert by_assignment.sum() == pytest.approx(1.0)
+    assert not np.allclose(by_probability, by_assignment)
+    assert by_assignment == pytest.approx([0.5, 0.5, 0.0, 0.0])
+
+
+def test_csmf_rejects_an_unknown_method():
+    predictions = make_predictions(np.full((2, 4), 0.25), SPACE4)
+    with pytest.raises(MetricError, match="unknown CSMF method"):
+        csmf(predictions, method="vibes")
+
+
+def test_csmf_from_causes_rejects_causes_outside_the_label_space():
+    with pytest.raises(MetricError, match="not in label space"):
+        csmf_from_causes(["Malaria", "Ebola"], SPACE4)
+
+
+def test_truth_vector_refuses_to_drop_unlabelled_records():
+    predictions = make_predictions(np.full((2, 4), 0.25), SPACE4)
+    with pytest.raises(MetricError, match="no reference cause"):
+        truth_vector(predictions.record_ids, {"r000": "Malaria"}, SPACE4)
+
+
+def test_cccsmf_is_negative_below_chance():
+    assert cccsmf(CHANCE_CSMF_ACCURACY) == pytest.approx(0.0)
+    assert cccsmf(1.0) == pytest.approx(1.0)
+    assert cccsmf(0.4) < 0
+
+
+# -- agreement -------------------------------------------------------------------
+
+
+def test_abstention_counts_as_disagreement_and_coverage_is_reported():
+    predicted = ["Malaria", "Malaria", "TB", "TB"]
+    reference = ["Malaria", "Malaria", "TB", "Stroke"]
+    result = individual_agreement(predicted, reference, abstain=[False, True, False, False])
+
+    assert result.agreement == pytest.approx(0.5)  # the abstained hit does not count
+    assert result.conditional_agreement == pytest.approx(2 / 3)
+    assert result.coverage == pytest.approx(0.75)
+    assert (result.n, result.n_answered, result.n_agreed) == (4, 3, 2)
+
+
+def test_abstaining_everywhere_cannot_score():
+    result = individual_agreement(["Malaria"], ["Malaria"], abstain=[True])
+    assert result.agreement == 0.0
+    assert result.conditional_agreement is None
+    assert result.coverage == 0.0
+
+
+def test_per_cause_rates_withhold_thin_denominators():
+    reference = ["Malaria"] * 12 + ["TB"] * 3
+    predicted = ["Malaria"] * 12 + ["TB"] * 3
+    rates = {r.cause: r for r in per_cause_sensitivity(predicted, reference, SPACE4)}
+
+    assert rates["Malaria"].value == pytest.approx(1.0)
+    assert rates["Malaria"].support == 12
+    assert rates["TB"].value is None  # perfect, but on n=3
+    assert rates["TB"].support == 3
+    assert rates["TB"].reportable is False
+
+
+def test_ccc_excludes_thin_causes_and_refuses_when_nothing_qualifies():
+    reference = ["Malaria"] * 20 + ["TB"] * 2
+    predicted = ["Malaria"] * 20 + ["Stroke"] * 2
+    assert chance_corrected_concordance(predicted, reference, SPACE4) == pytest.approx(1.0)
+
+    with pytest.raises(MetricError, match="would be noise"):
+        chance_corrected_concordance(["Malaria"] * 3, ["Malaria"] * 3, SPACE4)
+
+
+def test_discordance_splits_the_two_directions():
+    reference = ["Malaria", "Malaria", "TB", "TB", "Stroke"]
+    arm_a = ["Malaria", "Malaria", "Stroke", "TB", "TB"]
+    arm_b = ["Malaria", "TB", "TB", "TB", "Malaria"]
+    result = discordance(arm_a, arm_b, reference)
+
+    assert result.p10 == pytest.approx(1 / 5)  # record 1: A right, B wrong
+    assert result.p01 == pytest.approx(1 / 5)  # record 2: B right, A wrong
+    assert result.rate == pytest.approx(2 / 5)
+    assert result.difference == pytest.approx(0.0)
+
+
+# -- calibration -----------------------------------------------------------------
+
+
+def test_a_perfectly_calibrated_arm_has_near_zero_ece():
+    rng = np.random.default_rng(4)
+    confidence = rng.uniform(0.05, 0.95, 40_000)
+    correct = rng.uniform(size=confidence.size) < confidence
+    curve = reliability_curve(confidence, correct)
+    assert curve.ece < 0.01
+    assert curve.n == 40_000
+
+
+def test_an_overconfident_arm_is_caught():
+    confidence = np.full(1_000, 0.95)
+    correct = np.zeros(1_000, dtype=bool)
+    correct[:500] = True
+    curve = reliability_curve(confidence, correct)
+    assert curve.ece == pytest.approx(0.45, abs=0.01)
+    assert curve.mce == pytest.approx(0.45, abs=0.01)
+    top = curve.populated_bins[-1]
+    assert top.gap > 0  # overconfident
+
+
+def test_reliability_rejects_confidences_outside_the_unit_interval():
+    with pytest.raises(MetricError, match=r"\[0, 1\]"):
+        reliability_curve([1.4], [True])
+
+
+# -- comparison ------------------------------------------------------------------
+
+
+def test_paired_bootstrap_recovers_a_known_difference():
+    a = np.zeros(1_000)
+    b = np.zeros(1_000)
+    a[:600] = 1.0  # 60% agreement
+    b[:500] = 1.0  # 50% agreement, and every b-hit is also an a-hit
+    interval = paired_bootstrap(a, b, seed=0)
+    assert interval.estimate == pytest.approx(0.10)
+    assert interval.low < 0.10 < interval.high
+    assert interval.low > 0.0
+    assert interval.level == 0.975
+
+
+def test_paired_bootstrap_is_seeded():
+    a, b = np.r_[np.ones(60), np.zeros(40)], np.r_[np.ones(50), np.zeros(50)]
+    first = paired_bootstrap(a, b, seed=5, n_bootstrap=500)
+    second = paired_bootstrap(a, b, seed=5, n_bootstrap=500)
+    assert (first.low, first.high) == (second.low, second.high)
+
+
+def test_paired_bootstrap_rejects_unequal_lengths():
+    with pytest.raises(MetricError, match="equal lengths"):
+        paired_bootstrap([1.0, 0.0], [1.0])
+
+
+def test_h1_outcome_has_three_answers():
+    def interval(low, high):
+        from va.metrics.inference import Interval
+
+        return Interval(estimate=(low + high) / 2, low=low, high=high, level=0.975,
+                        n_bootstrap=10, seed=0)
+
+    assert h1_outcome(interval(0.04, 0.08)) is Outcome.SUPERIOR
+    assert h1_outcome(interval(-0.01, 0.02)) is Outcome.RULED_OUT
+    assert h1_outcome(interval(-0.01, 0.06)) is Outcome.INCONCLUSIVE
+    # A positive, significant, but sub-margin effect is "ruled out", not "superior".
+    assert h1_outcome(interval(0.005, 0.02)) is Outcome.RULED_OUT
+
+
+def test_csmf_non_inferiority_uses_the_lower_bound():
+    from va.metrics.inference import Interval
+
+    def interval(low):
+        return Interval(estimate=low + 0.01, low=low, high=low + 0.02, level=0.975,
+                        n_bootstrap=10, seed=0)
+
+    assert csmf_non_inferior(interval(-0.03)) is True
+    assert csmf_non_inferior(interval(-0.07)) is False
+
+
+def test_holm_steps_down_and_stops():
+    results = {r.name: r for r in holm({"P6.1": 0.01, "P6.2": 0.30})}
+    assert results["P6.1"].adjusted == pytest.approx(0.02)
+    assert results["P6.1"].rejected is True
+    assert results["P6.2"].rejected is False
+
+    both = {r.name: r for r in holm({"P6.1": 0.001, "P6.2": 0.02})}
+    assert both["P6.1"].rejected and both["P6.2"].rejected
+
+
+def test_holm_never_reports_an_adjusted_value_below_an_earlier_one():
+    results = holm({"a": 0.04, "b": 0.041, "c": 0.9})
+    adjusted = [r.adjusted for r in results]
+    assert adjusted == sorted(adjusted)
+
+
+def test_minimum_detectable_effect_matches_the_documented_power_table():
+    # HARNESS.md §6: ~6 points at n=876, ~7 at n=640, alpha 0.025, 80% power.
+    assert minimum_detectable_effect(876, 0.35) == pytest.approx(0.062, abs=0.002)
+    assert minimum_detectable_effect(640, 0.35) == pytest.approx(0.072, abs=0.002)
+    # More discordance means less power, so a larger effect is needed.
+    assert minimum_detectable_effect(876, 0.45) > minimum_detectable_effect(876, 0.25)
+
+
+def test_mcnemar_uses_only_discordant_pairs():
+    assert mcnemar_p(0, 0) == 1.0
+    assert mcnemar_p(30, 30) == pytest.approx(1.0)
+    assert mcnemar_p(40, 10) < 0.001
+
+
+# -- the one-call-per-arm report --------------------------------------------------
+
+
+def test_evaluate_produces_a_complete_report():
+    probs = np.array(
+        [
+            [0.7, 0.1, 0.1, 0.1],
+            [0.6, 0.2, 0.1, 0.1],
+            [0.1, 0.1, 0.7, 0.1],
+            [0.25, 0.25, 0.25, 0.25],
+        ]
+    )
+    predictions = make_predictions(probs, SPACE4, stage=Stage.OUTER, fold_id="fold1")
+    truth = {"r000": "Malaria", "r001": "Malaria", "r002": "Stroke", "r003": "TB"}
+
+    report = evaluate(predictions, truth, SPACE4)
+
+    assert report.stage == "outer"
+    assert report.fold_id == "fold1"
+    assert report.agreement.agreement == pytest.approx(0.75)
+    assert report.cccsmf == pytest.approx(cccsmf(report.csmf_accuracy))
+    assert report.ccc is None  # no cause reaches 10 reference records
+    assert len(report.per_cause) == len(SPACE4)
+    assert "agreement=" in report.summary()
+
+
+def test_evaluate_refuses_records_without_a_reference_cause():
+    predictions = make_predictions(np.full((2, 4), 0.25), SPACE4)
+    with pytest.raises(MetricError, match="no reference cause"):
+        evaluate(predictions, {"r000": "Malaria"}, SPACE4)

@@ -158,7 +158,7 @@ Application differs between selection and test:
 CSMF accuracy is one number per population, so 5 outer folds give 5 numbers — too thin for
 an interval. Compute it by bootstrapping records within the pooled out-of-fold predictions,
 resampling the same records for both arms so the comparison stays paired. Report **CCCSMF
-alongside**: CSMF accuracy has a floor near 0.632 for random assignment, so 5 points near the
+alongside**: CSMF accuracy has a chance floor near 0.632 (§5), so 5 points near the
 top of that scale is a larger real difference than it looks.
 
 ### 4. P1/P2 use the built-in knowledge base
