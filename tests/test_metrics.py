@@ -144,8 +144,10 @@ def test_null_arms_sit_at_chance(arm):
 
 def test_null_uniform_csmf_is_uniform_under_both_definitions():
     space = make_space(8)
-    predictions = NullUniform(space).fit([f"r{i}" for i in range(40)]).predict(
-        [f"r{i}" for i in range(40)], stage=Stage.DEV
+    predictions = (
+        NullUniform(space)
+        .fit([f"r{i}" for i in range(40)])
+        .predict([f"r{i}" for i in range(40)], stage=Stage.DEV)
     )
     assert csmf(predictions) == pytest.approx(np.full(len(space), 1 / len(space)))
     # Ties in argmax break to the lower index, so assignment-based collapses onto cause 0.
@@ -302,8 +304,9 @@ def test_h1_outcome_has_three_answers():
     def interval(low, high):
         from va.metrics.inference import Interval
 
-        return Interval(estimate=(low + high) / 2, low=low, high=high, level=0.975,
-                        n_bootstrap=10, seed=0)
+        return Interval(
+            estimate=(low + high) / 2, low=low, high=high, level=0.975, n_bootstrap=10, seed=0
+        )
 
     assert h1_outcome(interval(0.04, 0.08)) is Outcome.SUPERIOR
     assert h1_outcome(interval(-0.01, 0.02)) is Outcome.RULED_OUT
@@ -316,8 +319,9 @@ def test_csmf_non_inferiority_uses_the_lower_bound():
     from va.metrics.inference import Interval
 
     def interval(low):
-        return Interval(estimate=low + 0.01, low=low, high=low + 0.02, level=0.975,
-                        n_bootstrap=10, seed=0)
+        return Interval(
+            estimate=low + 0.01, low=low, high=low + 0.02, level=0.975, n_bootstrap=10, seed=0
+        )
 
     assert csmf_non_inferior(interval(-0.03)) is True
     assert csmf_non_inferior(interval(-0.07)) is False

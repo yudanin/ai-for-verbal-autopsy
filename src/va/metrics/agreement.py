@@ -78,9 +78,7 @@ def individual_agreement(
     if not predicted:
         raise MetricError("nothing to score")
     answered = (
-        np.ones(len(predicted), dtype=bool)
-        if abstain is None
-        else ~np.asarray(abstain, dtype=bool)
+        np.ones(len(predicted), dtype=bool) if abstain is None else ~np.asarray(abstain, dtype=bool)
     )
     if answered.shape != (len(predicted),):
         raise MetricError(f"abstain has shape {answered.shape}, expected ({len(predicted)},)")
@@ -145,8 +143,11 @@ def chance_corrected_concordance(
     if n_causes < 2:
         raise MetricError("CCC needs at least two causes")
     chance = 1.0 / n_causes
-    rates = [r for r in per_cause_sensitivity(predicted, reference, label_space,
-                                              min_support=min_support) if r.reportable]
+    rates = [
+        r
+        for r in per_cause_sensitivity(predicted, reference, label_space, min_support=min_support)
+        if r.reportable
+    ]
     if not rates:
         raise MetricError(
             f"no cause reaches {min_support} reference records; CCC would be noise. "
