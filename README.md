@@ -39,8 +39,8 @@ uv run va selfcheck
 
 | Document | What it settles |
 |---|---|
-| [HARNESS.md](HARNESS.md) | The output contract, evaluation tiers, folds, abstention policy, metrics, reproducibility |
-| [docs/pipelines.md](docs/pipelines.md) | The P1–P7 table, the A6/A7 boundary, and the open decisions blocking pre-registration |
+| [HARNESS.md](HARNESS.md) | The output contract, evaluation tiers, folds, abstention policy, metrics, hypotheses and decision rules, reproducibility |
+| [docs/pipelines.md](docs/pipelines.md) | The P1–P7 table, the A6/A7 boundary, and the five pre-registration decisions with their reasoning |
 | [DATA_POLICY.md](DATA_POLICY.md) | What may be committed, and what enforces it |
 
 ## The one design idea
@@ -55,11 +55,26 @@ Capabilities(trains=False, is_conventional=True, consumes=frozenset({"structured
 treatment: an untrained model cannot leak. `is_conventional=True` is what makes the A6/A7
 boundary mechanical instead of a convention someone remembers.
 
-## Open, and blocking
+## Closed, and now binding
 
-Tracked in [docs/pipelines.md](docs/pipelines.md#open-decisions--must-be-closed-before-any-confirmatory-run):
-which A6 variant is primary, the H1 margin, the A6 selection metric, the P1/P2
-built-in-vs-trained knowledge base, and the P4.2 search cap.
+The five decisions that blocked pre-registration were taken on 2026-09-05. The operative
+rules are in [HARNESS.md §6](HARNESS.md#6-hypotheses-and-decision-rules); the reasoning is in
+[docs/pipelines.md](docs/pipelines.md#decisions-taken--2026-09-05).
+
+| Decision | Choice |
+|---|---|
+| Which A6 variant is primary | Both. H1 family corrected with Holm; 97.5% intervals |
+| H1 margin | 3 percentage points of individual-level agreement (Chu 2025) |
+| A6 selection metric | Individual-level agreement, subject to a 5-point CSMF constraint |
+| P1/P2 knowledge base | Built-in, following the anchor study |
+| P4.2 search cap | 4 configurations, one inner split per outer fold, 25 fits |
+
+None of these may be revisited after the first confirmatory run. The diff that closed them
+is the audit trail.
+
+Still open, and not ours to close: the 876/236 labelled-*n* arithmetic (RHSP), and the
+processing-environment ruling that decides whether a hosted LLM backend is in the design
+space at all.
 
 The shipped 34-cause label space is marked `verified: false`. It was transcribed from the
 literature, not read off the data. Before it is used for anything reportable:

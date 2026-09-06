@@ -76,24 +76,74 @@ Acceptance test for the metric layer: the null pipelines. Random assignment must
 CCCSMF ≈ 0 and CSMF accuracy ≈ 0.632 — the number that shows why CSMF accuracy alone
 cannot be a headline metric.
 
-## 6. Calibration *(M3)*
+## 6. Hypotheses and decision rules
+
+Settled 2026-09-05. The reasoning is in
+[docs/pipelines.md](docs/pipelines.md#decisions-taken--2026-09-05); this section is the
+operative form the harness and the reports follow.
+
+**H1 family.** Two comparisons, both primary: P6.1 versus the best of A1–A3, and P6.2 versus
+the best of A1–A3. **Holm** correction across the family — smaller p-value at 0.025, larger
+at 0.05 only if the first passes. Both differences reported as **97.5% confidence
+intervals**.
+
+**The comparator is pinned.** "Best of A1–A3" is the arm with the highest individual-level
+agreement *on the development folds*, selected once, before any outer-fold or holdout run.
+It is not re-picked if the holdout ranking differs.
+
+**H1 margin: 3 percentage points** of individual-level agreement, from Chu 2025 (tuned
+LightGBM 0.665 to best fusion 0.695).
+
+**H1 is reported as a three-way outcome, not a binary one.** We are underpowered for a
+3-point effect: at n = 876 and α = 0.025, power is roughly 20–30%, and the smallest
+difference detectable at 80% power is about 5–6 points. Inflating the margin to what we can
+detect would be a number chosen for our convenience, so the margin stays at 3 and the
+decision rule absorbs the uncertainty:
+
+| 97.5% CI for (A6 − best of A1–A3) | Conclusion |
+|---|---|
+| Lower bound above 3 points | **Superiority.** H1 supported. |
+| Upper bound below 3 points | **Ruled out.** A relevant gain does not exist here. |
+| Interval spans 3 points | **Inconclusive.** Report the estimate and interval; not a null. |
+
+The power calculation and its discordance assumption belong in the pre-registration. The
+discordance rate is the only unknown in it — measure it early on PHMRC.
+
+**A6 selection rule.** One metric selects, the other constrains:
+
+> The A6 variant is selected on development folds by individual-level agreement, among
+> variants whose CSMF accuracy is no more than 5 percentage points below the comparator's.
+
+**H5 CSMF constraint: 5 percentage points.** Set by what the field already tolerates, not by
+what we hope to achieve — the anchor study reports 88% (InterVA-5) against 83% (InSilicoVA)
+on our own populations, and openVA ships both. Selection uses point estimates on development
+folds; H5 uses the interval on outer folds and holdout, requiring the lower bound of the CSMF
+difference to sit above −5 points.
+
+**CSMF intervals are bootstrapped, not taken across folds.** Five outer folds give five
+numbers — too thin. Bootstrap records within the pooled out-of-fold predictions, resampling
+the same records for both arms so the comparison stays paired. Report CCCSMF alongside:
+CSMF accuracy floors near 0.632 for random assignment, so 5 points near the top of that scale
+is a larger real difference than it looks.
+
+## 7. Calibration *(M3)*
 
 Per-arm, fitted on training folds only, reported for every arm. `calibratedVA`
 (Fiksel & Datta) is the off-the-shelf option for H4.
 
-## 7. Reference standard
+## 8. Reference standard
 
 Physician-assigned cause, eligible Rakai subset. It is roughly 45% chance-corrected
 concordant with clinical gold standards (Lozano et al. 2011), so an arm that disagrees
 with it is not thereby wrong. All language is *agreement*, never *accuracy*.
 
-## 8. Reproducibility
+## 9. Reproducibility
 
 Seeds, pinned versions and config hashes travel in provenance. Quantisation stacks are
 platform-specific: bitsandbytes/NF4 is CUDA-only, MLX uses a different scheme, so a Mac
 run and a cloud run are not the same experiment. Do not split folds across platforms.
 
-## 9. Pipeline cards *(M6)*
+## 10. Pipeline cards *(M6)*
 
 `proposed → frozen → evaluated`. The harness reads the machine-readable header and
 refuses confirmatory runs against a card that is still `proposed`. The diff between

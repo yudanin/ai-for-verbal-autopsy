@@ -16,10 +16,10 @@ Engines:
 | P2: InSilicoVA | A2 | Structured | InSilicoVA-v1.4, same settings; full probability vectors | InSilicoVA re-run through harness |
 | P3: Structured supervised | A3 | Structured | Penalised multinomial / RF / XGBoost / small NN on coded responses; choose best | Supervised learned baseline |
 | P4.1: Frozen embedding + classifier | A4 (primary) | Narrative | Embeddings unchanged during training + classifier head | Embedding classifier |
-| P4.2: LoRA-tuned LLM classifier | A4 (secondary, own holdout) | Narrative | QLoRA fine-tune of the pinned local model; output constrained to the cause list | Fine-tuned narrative classifier |
+| P4.2: LoRA-tuned LLM classifier | A4 (secondary, own holdout, capped search) | Narrative | QLoRA fine-tune of the pinned local model; output constrained to the cause list | Fine-tuned narrative classifier |
 | P5: Prompted LLM | A5 | Narrative | Locked prompt, pinned version, fixed decoding. Two backends behind one interface: hosted and local | Prompted LLM, locked and pinned |
-| P6.1: Learned fusion | A6 | Both | Prediction-level (OOF probs → meta-learner) or feature-level (embedding + structured → one classifier) | Fusion model |
-| P6.2: Data-level LLM fusion | A6 | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LA-VA / Chu style) | Fusion model (data-level) |
+| P6.1: Learned fusion | A6 (primary, Holm family) | Both | Prediction-level (OOF probs → meta-learner) or feature-level (embedding + structured → one classifier) | Fusion model |
+| P6.2: Data-level LLM fusion | A6 (primary, Holm family) | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LA-VA / Chu style) | Fusion model (data-level) |
 | P7: Conventional + narrative ensemble | A7 (secondary) | Both | Both P1 and P2 probability vectors + best narrative model → meta-learner | Ensemble with conventional algorithm |
 | Ref. | — | — | Physician-assigned cause, eligible Rakai subset; inter-rater agreement = ceiling | Reference |
 
@@ -51,24 +51,190 @@ Engines:
   mapping loss the learned arms do not. Say so in the analysis plan rather than letting a
   reader discover it.
 
-## Open decisions — must be closed before any confirmatory run
+## Decisions taken — 2026-09-05
 
-These are in the repository so they cannot quietly disappear.
+These five were open and blocking. They are now closed. Each records the choice, the
+number, and the reason, because a pre-registered choice without its reasoning is just an
+assertion. Nothing here may be revisited after the first confirmatory run.
 
-1. **Which A6 variant is the pre-registered primary: P6.1 or P6.2?** Both are currently
-   marked primary. Only one can carry H1.
-2. **What is the H1 margin?** Best available prior is Chu 2025: 0.665 → 0.695, i.e. ~3
-   points, not the ~18 the headline framing suggests.
-3. **What metric selects the A6 winner — individual-level agreement or CSMF?** Chu shows
-   different winners: soft voting maxed accuracy, stacking maxed CSMF/CCCSMF. Since H5 is a
-   CSMF constraint, the selection rule has to name its metric.
-4. **P1/P2: built-in knowledge base or re-estimated from training data?** openVA's `codeVA`
-   re-estimates conditional probabilities when handed training data — "InterVA-5 as deployed"
-   is not "InterVA trained on our labels". The anchor study used the built-in KB. If we pass
-   `data.train`, `convert.type` (`quantile` | `fixed` | `empirical`) must be pinned too.
-5. **The P4.2 search cap.** 33 of 41 GPU-hours go to a secondary arm, already assuming a
-   capped search; full nested CV would exceed 100. The cap is a decision to record, not a
-   silent default.
+### 1. Both A6 variants are primary; the H1 family is corrected for two tests
+
+P6.1 and P6.2 both carry H1. The family is two comparisons:
+
+* P6.1 versus the best of A1–A3
+* P6.2 versus the best of A1–A3
+
+**Holm** across the family: the smaller p-value is tested at 0.025, and the larger at 0.05
+only if the first passes. Since H1 is stated as a margin plus an interval, both differences
+are reported as **97.5% confidence intervals**.
+
+**The comparator is pinned, not chosen later.** "Best of A1–A3" means the arm with the
+highest individual-level agreement *on the development folds*, selected once, before any
+outer-fold or holdout run. If the ranking changes on the holdout, we do not re-pick.
+Selecting the comparator after seeing the result is the same error as selecting the A6
+variant after seeing the result.
+
+The cost of this choice is real and is stated here so it is not discovered later: testing
+twice moves the bar from a 95% to a 97.5% interval, which raises the smallest detectable
+difference from roughly 5.6 to roughly 6.2 points. A fixed-sequence test would have cost no
+power, but it requires a defensible ordering of the two variants in advance, and we do not
+have one strong enough to commit to.
+
+### 2. The H1 margin is 3 percentage points of individual-level agreement
+
+Chu 2025 is the only published comparison of multimodal VA fusion against a properly tuned
+structured learner, on VA narratives, with matched folds: tuned LightGBM 0.665, best fusion
+0.695. The gain is **3.0 points**.
+
+Why this is the right prior and not merely the only one:
+
+1. **It uses the correct baseline.** The widely quoted 0.646 vs 0.470 compares a narrative
+   model against an untuned conventional algorithm. A3 exists so that we do not make that
+   comparison. Against her A3-equivalent, fusion gained 3 points.
+2. **It is generous to us.** Chu had 4,999 labelled narratives; we have at most 876. Her
+   training-size curves plateau near 1,500 deaths, and at ~500 training samples her
+   fine-tuned model sat near the InSilicoVA baseline. We are on the steep, data-starved part
+   of that curve and should expect less than 3 points, not more.
+3. **Her narratives were richer** — SANCOD, English, full prose, typo-corrected. Our
+   narrative quality is still unknown.
+
+Setting the margin at what a better-resourced study achieved protects against claiming a win
+on noise.
+
+#### We are underpowered for this margin, and say so
+
+Treated as a paired comparison over records, detectable difference depends on the
+discordance rate between the two arms. For models near 45% agreement, 25–45% discordance is
+the plausible range.
+
+| Labelled n | Power to detect 3 points (α = 0.025) | Smallest difference detectable at 80% power |
+|---|---|---|
+| 876 | ~20–30% | ~5–6 points |
+| 640 | ~15–25% | ~6–7 points |
+
+The response is not to inflate the margin to something we can detect — that would be a
+number chosen for our convenience. The response is to pre-register a three-way outcome, so
+the study is informative whichever way it lands:
+
+| 97.5% CI for (A6 − best of A1–A3) | Conclusion |
+|---|---|
+| Lower bound above 3 points | **Superiority.** H1 supported. |
+| Upper bound below 3 points | **Ruled out.** A relevant gain does not exist here — a real negative finding. |
+| Interval spans 3 points | **Inconclusive.** Underpowered. Report the estimate and interval; do not call it a null. |
+
+The power calculation and its discordance assumption go into the pre-registration. Measure
+the actual discordance rate early on PHMRC: it is the only unknown in the table, it is cheap,
+and it turns these ranges into numbers.
+
+### 3. Individual-level agreement selects the A6 winner, subject to a 5-point CSMF constraint
+
+One metric selects; the other constrains. The rule:
+
+> The A6 variant is selected on development folds by individual-level agreement, among
+> variants whose CSMF accuracy is no more than **5 percentage points** below the
+> comparator's.
+
+Chu 2025 shows why the rule must name its metric: soft voting maximised accuracy (0.695)
+while stacking maximised CSMF and CCCSMF (0.950 / 0.863). "Pick the best variant" has two
+different answers.
+
+**Why 5 points.** A non-inferiority margin should be set by what the field already tolerates,
+not by what we hope to achieve. On our own data, the anchor study reports CSMF accuracy of
+88% for InterVA-5 and 83% for InSilicoVA — a 5-point gap between two methods openVA ships
+side by side and that practitioners treat as interchangeable. That is the field's revealed
+tolerance, measured on the Rakai and Kyamulibwa populations.
+
+We expect to clear it comfortably: Chu saw no CSMF loss from fusion at all (LightGBM 0.899,
+fusion 0.902–0.950). That is the right shape for a constraint. It exists to catch a fusion
+arm that wins on individuals by wrecking the population estimate, which is a real failure
+mode and the reason H5 exists.
+
+Application differs between selection and test:
+
+* **Selection** (development folds) uses point estimates, to filter eligible variants.
+* **H5** (outer folds and holdout) uses the interval: the lower bound of the CI on the CSMF
+  difference must sit above −5 points.
+
+CSMF accuracy is one number per population, so 5 outer folds give 5 numbers — too thin for
+an interval. Compute it by bootstrapping records within the pooled out-of-fold predictions,
+resampling the same records for both arms so the comparison stays paired. Report **CCCSMF
+alongside**: CSMF accuracy has a floor near 0.632 for random assignment, so 5 points near the
+top of that scale is a larger real difference than it looks.
+
+### 4. P1/P2 use the built-in knowledge base
+
+`codeVA()` re-estimates P(symptom | cause) from training data when it is given any. That
+produces a different model with the same name. We use the **built-in** knowledge base.
+
+1. **It is the only version that answers our question.** We ask whether the narrative carries
+   information beyond what conventional VA algorithms already extract. The conventional
+   algorithm as used in the field uses its built-in table. A trained InterVA is deployed
+   nowhere and is not what RHSP would run.
+2. **Comparability with the anchor study.** Our reproduction tolerance is defined against
+   40.5% and 38.2%, produced with the built-in KB, InterVA-5 and InSilicoVA-v1.4, the same
+   SCI matrix and a 0.4 cutoff. A reproduction against a different configuration is not one.
+3. **It costs no labels.** A trained KB consumes our scarcest resource. The built-in KB spends
+   none — which is also what lets P1/P2 run over all 1,564 records including Kyamulibwa,
+   where we have no physician codes. A trained KB would confine them to the labelled Rakai
+   subset and make the cross-site CSMF comparison impossible.
+4. **It keeps the leakage claim true.** `trains=False` is what lets P1/P2 skip out-of-fold
+   treatment and feed P7 directly. Under a trained KB that declaration in
+   `pipelines/base.py` would be false, and the guard would be enforcing an untruth.
+5. **No baseline strength is lost.** The objection is that a trained InterVA is a stronger
+   baseline. It is already answered: **A3 is that arm**, and a penalised multinomial or
+   gradient-boosted model on the coded symptoms is better specified than InterVA's machinery
+   bent into a supervised learner. We keep the honest as-deployed conventional arms *and* a
+   strong learned structured baseline.
+
+**Scope caveat — the PHMRC path is not A1/A2.** This ruling covers the confirmatory
+WHO-format runs. `codeVA` gives no choice for PHMRC: `data.type="PHMRC"` forces the trained
+path through `ConvertData.phmrc()` and, for InterVA, `interVA_train()`. The openVA acceptance
+test therefore necessarily uses a trained KB. It is plumbing validation, never an A1 or A2
+result, and reports must say so or a reader will take the PHMRC number for a baseline. That
+path still requires `convert.type` to be pinned — it defaults silently to `quantile`.
+
+**Recorded secondary sensitivity analysis**, if compute allows: one trained-KB run, so that
+"what if you had trained it?" has an answer rather than a shrug.
+
+### 5. The P4.2 search is capped at 4 configurations and 25 fits
+
+| Item | Decision |
+|---|---|
+| Searched | LoRA rank `r ∈ {8, 16}` × learning rate `∈ {1e-4, 2e-4}` = 4 configurations |
+| Inner selection | one inner split per outer fold, not 3 inner folds |
+| Fits | 5 outer × 4 configs = 20, plus 5 refits on the full training partition = **25** |
+| Fixed, not searched | 4-bit NF4, double quantisation, adapters on all linear layers, bf16 compute, epochs by early stopping on the inner split, max sequence length from the narrative length distribution, one seed |
+| Estimated cost | ~12.5 GPU-h, down from 33 |
+
+Why this cap and not a larger one:
+
+1. **P4.2 is secondary and cannot carry H1.** No conclusion rests on its hyperparameters
+   being optimal. Spending 80% of the GPU budget on precision no hypothesis depends on is a
+   poor trade.
+2. **The arm is data-limited, not tuning-limited.** Chu's curves plateau near 1,500 deaths,
+   and at ~500 training samples a fine-tuned model performs at roughly the InSilicoVA
+   baseline. With ~700 records in training we are on the steep part. Search does not rescue
+   that.
+3. **QLoRA is not very sensitive to rank in this range.** Which modules carry adapters
+   matters more than whether `r` is 8, 16 or 32, so a 2×2 over rank and learning rate is the
+   honest sweep rather than a token one.
+4. **Calendar is the constraint, not dollars.** At the Mac's 8× multiplier, 33 GPU-hours is
+   about 11 days continuous; 12.5 is about 4. The project costs less than a laptop either
+   way. What cannot be bought back is weeks in a 15-week term.
+
+Two conditions attached:
+
+* **Gate the cap on a real measurement.** The 0.5 GPU-h per fit figure is untested. Time one
+  real fit on the actual data before committing. If it exceeds 1.0 GPU-h, drop to 2
+  configurations. This is the cheapest high-value measurement in the compute plan.
+* **Checkpoint every fit.** It makes spot and preemptible instances usable (roughly −75% on
+  the cloud GPU line) and means an 11-hour run that dies at hour 9 is not lost.
+
+**Required sentence in the P4.2 card's results section**, to stop the predictable misreading:
+
+> The hyperparameter search for this arm was capped in advance at 4 configurations with a
+> single inner split. A weak result for P4.2 reflects a capped search on a data-limited arm
+> and is not evidence that fine-tuning does not work for this task.
 
 ## Risks to carry into the cards
 
@@ -76,6 +242,15 @@ These are in the repository so they cannot quietly disappear.
   out-of-sample test for P1.
 - Three-generation instrument gap: our data is WHO 2012, InterVA-5 targets WHO 2016,
   deployment would use WHO 2022.
+- **`codeVA` refuses WHO 2012 input to InterVA-5 outright** (`data.type="WHO2012"` with
+  `version="5"` is a hard `stop()`). Since decision 4 puts P1 on the built-in-KB WHO-format
+  path, a WHO 2012 -> WHO 2016 conversion (CrossVA / pyCrossVA) is a required, unowned piece
+  of P1. The anchor study ran InterVA-5 on this data, so a conversion exists; find theirs
+  before building one.
+- InSilicoVA's sampler runs in Java, so R's `set.seed()` does not reach it. `insilico()`
+  takes its own `seed` (default 1) and its own `auto.length`/convergence behaviour. Pass
+  `seed` explicitly, and check convergence rather than accepting whatever the chain produced
+  — an unconverged run writes the same shape of output as a converged one.
 - Java/rJava is the most common openVA install failure; the JDK architecture must match the
   R build. Pin the JDK in the container image alongside R and the packages.
 - The Tariff package is not IHME-affiliated and does not fully replicate SmartVA-Analyze.
