@@ -56,7 +56,7 @@ Fold files hold record ids and fold numbers only — see DATA_POLICY.md.
 
 ## 4. Abstention and thresholds
 
-One policy, applied to every arm identically, living in `va/policy/`. The 0.4 probability
+One policy, applied to every arm identically, living in `va/policy.py`. The 0.4 probability
 cutoff used by the anchor study is a parameter of that policy, not a setting inside
 InterVA or InSilicoVA. Engines emit `abstain=False` throughout; the policy layer sets it
 via `PredictionSet.with_abstain()`, and refuses a set whose flags are already set — two

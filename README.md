@@ -17,13 +17,50 @@ What exists:
 - `va/pipelines/null.py` — the two null pipelines (the arms that must lose)
 - `va/metrics/` — agreement, CSMF accuracy, CCCSMF, calibration, and the comparison layer
   (paired bootstrap, Holm, the three-way H1 rule)
-- `va/policy/` — the single abstention policy; the 0.4 cutoff lives here, not in an engine
+- `va/policy.py` — the single abstention policy; the 0.4 cutoff lives here, not in an engine
 - data policy enforced by a pre-commit hook and a CI job
 
-Empty until their milestone: `ingest/` `folds/` `store/` `report/`.
+Stubs until their milestone: `ingest.py` `folds.py` `store.py` `report.py`.
 
 Next: **M2** — the fold-construction module: cause-stratified, duplicate-aware, written
 once to `data/folds/` with a hash every pipeline card cites.
+
+## Layout
+
+```
+data/            fold files and small synthetic fixtures; everything else excluded
+docs/
+label_spaces/    cause lists and, later, the anchor study's cause mappings — hash-pinned
+results/         run outputs. Gitignored: a prediction set is record-level data
+scripts/
+src/va/          the package. `src/` is a build-layout directory and is never imported
+  contract.py    the output contract and its validator
+  labels.py      hash-pinned label spaces
+  folds.py       fold construction (M2)
+  ingest.py      readers for PHMRC/IMMCMC now, RHSP later (M2)
+  store.py       prediction sets on disk (M3)
+  policy.py      the single abstention policy
+  report.py      tables and card renders (M4)
+  cli.py
+  metrics/       csmf, agreement, calibration, inference
+  pipelines/     base.py, null.py, then p1_interva.py … p7_ensemble.py
+tests/
+```
+
+Two directories will appear when they have something in them, rather than as empty
+placeholders:
+
+- `engines/openva/` — the Dockerfile, pinned R and JDK, and the runner script behind P1/P2.
+  It is separate because it is not Python and is built and hashed on its own; the pipeline
+  files are thin wrappers over it.
+- `prompts/` — P5 and P6.2 prompt files. `prompt_hash` is a provenance field, so a prompt
+  must be hashable independently of the code that sends it.
+
+**One file per arm, not one directory.** Seven arms are not seven codebases (see below). An
+arm is a class declaring `Capabilities` and implementing `predict`, on the order of 100-250
+lines. A directory per arm invites each one to grow its own thresholding, its own metric
+call and its own idea of what a probability vector is — which is the drift the harness
+exists to prevent.
 
 ## Setup
 

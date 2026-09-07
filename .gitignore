@@ -27,9 +27,10 @@ config.local.yaml
 !data/fixtures/**
 !data/folds/**
 
-# Results and artefacts
+# Results and artefacts. Prediction sets are record-level data — see results/README.md.
 runs/
-results/
+results/*
+!results/README.md
 *.log
 
 # OS / editor

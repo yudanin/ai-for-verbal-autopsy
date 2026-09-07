@@ -18,6 +18,16 @@ The OSU advisors receive no record-level data at all.
 Everything else with a data-shaped extension (`.csv`, `.parquet`, `.xlsx`, `.dta`, `.json`,
 archives, pickles, databases, `.npy`) is blocked.
 
+## Results are data
+
+`results/` holds run outputs and is excluded in full. A prediction set is a per-record
+probability vector over causes, keyed by record id, so it is record-level data and this
+policy applies to it exactly as it applies to the RHSP extract. "Just numbers" is not an
+exemption: a row that can be joined back to a death is the thing being protected.
+
+Anything that leaves the machine — a report for the team, a table for RHSP or the OSU
+advisors — carries aggregates, never rows.
+
 ## Where the real data lives
 
 Outside the working tree, at a path given in a local config file that is itself gitignored.
