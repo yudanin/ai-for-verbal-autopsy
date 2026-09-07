@@ -45,14 +45,40 @@ P1/P2 need no out-of-fold treatment: they do not train on our labels. That is wh
 Standard phrasing for tables and cards: *selected on development folds (tuning/selection
 data) via nested cross-validation.*
 
-## 3. Folds *(M2)*
+## 3. Folds
 
 Generated once, cause-stratified, duplicate-aware; written to `data/folds/folds_v1.csv`
 with a `.meta.yaml` and a hash. Every pipeline card cites the same hash, which is what
 makes A6 − A3 a paired difference with a confidence interval rather than two unrelated
-numbers.
+numbers. Implemented in `va/folds.py`; `va folds show <path>` prints any fold file, and
+reading one re-checks its hash.
 
-Fold files hold record ids and fold numbers only — see DATA_POLICY.md.
+Four properties, and why each is there:
+
+| Property | Why |
+|---|---|
+| **Grouped** — duplicates and near-duplicates share a `group` and always land in the same fold | A near-duplicate split across the boundary lets a model train on a record's twin and score its sibling. It raises every arm's number and looks like success; no metric would reveal it |
+| **Stratified** — causes spread across folds as evenly as the counts allow | With 35 causes and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there |
+| **Nested** — inner folds are written into the file, not regenerated at run time | An inner split that is not in the hashed artifact is not reproducible |
+| **Hashed** — over the assignment *and* the configuration | A changed knob is a changed scheme. Reading a file whose content no longer matches its recorded hash is refused, because every result produced against the old hash has stopped being comparable |
+
+**Rare causes.** A cause with fewer records than folds cannot reach every fold. That is
+arithmetic, not a bug. `thin_strata()` reports which strata are missing from which folds,
+and `coverage_report()` prints it, so it is stated rather than discovered later when a
+per-cause rate turns out to be undefined.
+
+**The stratum column is a code, not a cause name.** Folds are cause-stratified, so the
+stratum *is* the cause — and a fold file carrying cause names is a table of record id to
+cause of death, which is the labelled dataset itself. The CSV therefore holds an opaque
+integer, and the code-to-cause map is written to the meta file only when the caller passes
+`public_strata=True`. True for PHMRC; false for the RHSP extract, whose fold file is not
+committed at all. See DATA_POLICY.md.
+
+**Holdout size is 20% by default and is a pre-registration decision, not a default to
+inherit.** At n = 876 it costs about 175 labels; if the 876/236 question resolves to 640,
+it costs 128 and leaves 512 for everything else. Confirm the number before the first fold
+file is cut, because re-cutting folds mid-study breaks the pairing this section exists to
+protect.
 
 ## 4. Abstention and thresholds
 
@@ -64,6 +90,13 @@ rules in one table is the failure this prevents.
 
 Indeterminate output is a first-class endpoint, not a failure mode: undetermined cases are
 NCD-enriched (Chu 2025, ch. 5), so dropping them biases evaluation toward easy causes.
+
+**Causes are mapped before the threshold is applied, not after.** P1 and P2 emit ~61 WHO
+2016 causes that map down to our target list. Suppose two source causes each hold 0.30 and
+both collapse into one of ours: before mapping the record abstains, after mapping it answers
+at 0.60. The order changes results, so it is fixed here — an arm maps into the target label
+space, emits the contract, and only then does the policy layer threshold it. The threshold
+applies to the causes we actually report.
 
 **Abstention counts as disagreement in the primary agreement number.** Excluding abstained
 records would let an arm win by abstaining on everything hard. Coverage and the conditional

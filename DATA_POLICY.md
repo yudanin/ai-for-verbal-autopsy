@@ -12,11 +12,23 @@ The OSU advisors receive no record-level data at all.
 | Path | Contents | Limit |
 |---|---|---|
 | `data/fixtures/` | Small synthetic records written for tests. No real records, ever. | 256 KB per file |
-| `data/folds/` | Fold assignment files: record id, fold number, stratum. No symptoms, no narrative, no cause. | 256 KB per file |
+| `data/folds/` | Fold assignment files: record id, group id, fold numbers, and an **opaque stratum code**. No symptoms, no narrative, no cause name. | 256 KB per file |
 | `label_spaces/` | Cause lists. Public taxonomies only. | — |
 
 Everything else with a data-shaped extension (`.csv`, `.parquet`, `.xlsx`, `.dta`, `.json`,
 archives, pickles, databases, `.npy`) is blocked.
+
+## Fold files and the stratum column
+
+Folds are cause-stratified, so the stratum *is* the cause. A fold file carrying cause names
+is a table of record id to cause of death — the labelled dataset, and the most sensitive
+artifact in the project. So `va/folds.py` writes the stratum as an opaque integer, and
+writes the code-to-cause map into the meta file only when the caller passes
+`public_strata=True`.
+
+True for the public PHMRC work. **False for the RHSP extract, whose fold file is not
+committed at all** — it lives beside the data, outside the working tree. The size limit
+above is not the control here; the control is that the file never contains a cause name.
 
 ## Results are data
 

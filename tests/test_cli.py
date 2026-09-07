@@ -72,3 +72,34 @@ def test_labels_verify_missing_column(tmp_path, capsys):
     )
     assert code == 2
     assert "not in" in capsys.readouterr().err
+
+
+def test_folds_show_prints_the_hash_and_coverage(tmp_path, capsys):
+    from va.cli import main
+    from va.folds import FoldConfig, build_folds, write_folds
+
+    ids = [f"r{i:03d}" for i in range(120)]
+    strata = ["AIDS", "Malaria", "TB"] * 40
+    assignment = build_folds(ids, strata, config=FoldConfig(public_strata=True))
+    csv_path, _ = write_folds(assignment, tmp_path / "folds_v1.csv")
+
+    assert main(["folds", "show", str(csv_path)]) == 0
+    out = capsys.readouterr().out
+    assert assignment.hash in out
+    assert "AIDS" in out
+
+
+def test_folds_show_reports_a_tampered_file(tmp_path, capsys):
+    from va.cli import main
+    from va.folds import build_folds, write_folds
+
+    ids = [f"r{i:03d}" for i in range(60)]
+    csv_path, _ = write_folds(build_folds(ids, ["AIDS", "TB"] * 30), tmp_path / "folds_v1.csv")
+    lines = csv_path.read_text().splitlines()
+    fields = lines[1].split(",")
+    fields[4] = "0" if fields[4] != "0" else "1"
+    lines[1] = ",".join(fields)
+    csv_path.write_text("\n".join(lines) + "\n")
+
+    assert main(["folds", "show", str(csv_path)]) == 1
+    assert "no longer comparable" in capsys.readouterr().err

@@ -1,6 +1,462 @@
-"""Fold construction: cause-stratified, duplicate-aware.
+"""Fold construction: cause-stratified, duplicate-aware, generated once, hashed.
 
-Written once to data/folds/ with a hash that every pipeline card cites.
+The fold file is the artifact that makes A6 − A3 a *paired* difference. Every arm scores
+the same records under the same partition, and every pipeline card cites the same hash, so
+the difference between two arms has a confidence interval instead of being two unrelated
+numbers. Regenerating folds mid-study silently breaks that, which is why this runs once and
+the result is written to disk rather than recomputed per run.
 
-Empty until M2.
+Three properties are load-bearing:
+
+* **Grouped.** Duplicate and near-duplicate records share a ``group`` and always land in
+  the same fold. A near-duplicate split across the boundary lets a model see a record's twin
+  during training and score its sibling at test — leakage that no metric would reveal.
+* **Stratified.** Causes are spread across folds as evenly as the counts allow. With 35
+  causes and at most 876 labels, unstratified folds would leave whole causes absent from
+  some folds, making per-cause rates undefined there.
+* **Nested.** Inner folds are written into the file, not regenerated at run time. An inner
+  split that is not in the hashed artifact is not reproducible.
+
+**On the stratum column.** Folds are stratified by cause, so the stratum *is* the cause.
+A fold file carrying cause names is a table of record id to cause of death — the labelled
+dataset itself. So the stratum is written as an opaque integer code, and the code-to-cause
+map is written only when the caller declares the strata public (true for PHMRC, false for
+the RHSP extract). See DATA_POLICY.md.
 """
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+#: Written into the meta file so a reader knows how to interpret the columns.
+FOLD_FILE_VERSION = 1
+
+#: Value used in the inner-fold columns for a record that is the test set for that outer
+#: fold, or is in the sequestered holdout. Empty in the CSV.
+NOT_APPLICABLE = -1
+
+
+class FoldError(ValueError):
+    """A fold scheme was requested or read back in a way that would not be honest."""
+
+
+@dataclass(frozen=True)
+class FoldConfig:
+    """The knobs. All of them travel into the hash, so a changed knob is a changed scheme.
+
+    Attributes:
+        n_outer: outer folds. The honest dev-time estimate is measured across these.
+        n_inner: inner folds within each outer training partition, for tuning and selection.
+        holdout_fraction: share of records sequestered before any folds are cut. Touched
+            once, after the analysis plan locks.
+        seed: everything random here derives from this.
+        public_strata: whether the stratum-to-cause map may be written to the meta file.
+            False for any real VA extract.
+    """
+
+    n_outer: int = 5
+    n_inner: int = 5
+    holdout_fraction: float = 0.2
+    seed: int = 0
+    public_strata: bool = False
+
+    def __post_init__(self) -> None:
+        if self.n_outer < 2:
+            raise FoldError(f"n_outer must be at least 2, got {self.n_outer}")
+        if self.n_inner < 2:
+            raise FoldError(f"n_inner must be at least 2, got {self.n_inner}")
+        if not 0.0 <= self.holdout_fraction < 1.0:
+            raise FoldError(f"holdout_fraction must lie in [0, 1), got {self.holdout_fraction}")
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "n_outer": self.n_outer,
+            "n_inner": self.n_inner,
+            "holdout_fraction": self.holdout_fraction,
+            "seed": self.seed,
+            "public_strata": self.public_strata,
+        }
+
+
+@dataclass(frozen=True)
+class Row:
+    """One record's place in the scheme."""
+
+    record_id: str
+    group: str
+    stratum_code: int
+    holdout: bool
+    outer: int
+    #: ``inner[o]`` is the inner fold this record sits in when outer fold ``o`` is the test
+    #: set, or :data:`NOT_APPLICABLE` when the record is itself in outer fold ``o`` or in
+    #: the holdout.
+    inner: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class FoldAssignment:
+    """A complete, hashed fold scheme."""
+
+    rows: tuple[Row, ...]
+    config: FoldConfig
+    stratum_names: tuple[str, ...] = field(default=())
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    @property
+    def hash(self) -> str:
+        """Stable hash over the assignment and the config. Cited by every pipeline card."""
+        payload = {
+            "version": FOLD_FILE_VERSION,
+            "config": self.config.as_dict(),
+            "rows": [
+                [r.record_id, r.group, r.stratum_code, r.holdout, r.outer, list(r.inner)]
+                for r in self.rows
+            ],
+        }
+        blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+    @property
+    def holdout_ids(self) -> tuple[str, ...]:
+        return tuple(r.record_id for r in self.rows if r.holdout)
+
+    def outer_test(self, outer: int) -> tuple[str, ...]:
+        """Record ids held out by outer fold ``outer``. Never includes the holdout."""
+        self._check_outer(outer)
+        return tuple(r.record_id for r in self.rows if not r.holdout and r.outer == outer)
+
+    def outer_train(self, outer: int) -> tuple[str, ...]:
+        """Record ids available for training when outer fold ``outer`` is the test set."""
+        self._check_outer(outer)
+        return tuple(r.record_id for r in self.rows if not r.holdout and r.outer != outer)
+
+    def inner_test(self, outer: int, inner: int) -> tuple[str, ...]:
+        """Record ids held out by inner fold ``inner``, within outer fold ``outer``."""
+        self._check_outer(outer)
+        if not 0 <= inner < self.config.n_inner:
+            raise FoldError(f"inner fold {inner} outside 0..{self.config.n_inner - 1}")
+        return tuple(
+            r.record_id
+            for r in self.rows
+            if not r.holdout and r.outer != outer and r.inner[outer] == inner
+        )
+
+    def inner_train(self, outer: int, inner: int) -> tuple[str, ...]:
+        """Record ids available for fitting within inner fold ``inner`` of outer ``outer``."""
+        self._check_outer(outer)
+        return tuple(
+            r.record_id
+            for r in self.rows
+            if not r.holdout and r.outer != outer and r.inner[outer] != inner
+        )
+
+    def stratum_counts(self) -> dict[int, Counter[int]]:
+        """Per stratum, how many records fall in each outer fold. The stratification check."""
+        counts: dict[int, Counter[int]] = defaultdict(Counter)
+        for row in self.rows:
+            if row.holdout:
+                continue
+            counts[row.stratum_code][row.outer] += 1
+        return dict(counts)
+
+    def thin_strata(self, minimum: int = 1) -> dict[int, list[int]]:
+        """Strata that are missing from, or thin in, some outer fold.
+
+        With rare causes this is expected, not a bug. It is returned so it can be reported
+        rather than discovered when a per-cause rate turns out to be undefined.
+        """
+        thin: dict[int, list[int]] = {}
+        for stratum, per_fold in self.stratum_counts().items():
+            short = [o for o in range(self.config.n_outer) if per_fold.get(o, 0) < minimum]
+            if short:
+                thin[stratum] = short
+        return thin
+
+    def _check_outer(self, outer: int) -> None:
+        if not 0 <= outer < self.config.n_outer:
+            raise FoldError(f"outer fold {outer} outside 0..{self.config.n_outer - 1}")
+
+
+def build_folds(
+    record_ids: Sequence[str],
+    strata: Sequence[str],
+    *,
+    groups: Sequence[str] | None = None,
+    config: FoldConfig | None = None,
+) -> FoldAssignment:
+    """Cut a fold scheme. Run once; write the result; cite its hash thereafter.
+
+    Args:
+        record_ids: unique record identifiers.
+        strata: the value to stratify on, one per record — the cause, in practice.
+        groups: duplicate/near-duplicate grouping, one per record. Records sharing a group
+            always land in the same fold. Defaults to one group per record.
+        config: see :class:`FoldConfig`.
+
+    Returns:
+        A :class:`FoldAssignment`. Groups are the atomic unit throughout, so fold sizes are
+        balanced in groups; with mostly singleton groups that is also balance in records.
+    """
+    config = config or FoldConfig()
+    ids = [str(r) for r in record_ids]
+    if len(ids) != len(strata):
+        raise FoldError(f"{len(ids)} record ids for {len(strata)} strata")
+    if not ids:
+        raise FoldError("no records to fold")
+    duplicates = sorted({r for r in ids if ids.count(r) > 1})
+    if duplicates:
+        raise FoldError(f"duplicate record ids: {duplicates[:5]}")
+
+    group_of = [str(g) for g in groups] if groups is not None else list(ids)
+    if len(group_of) != len(ids):
+        raise FoldError(f"{len(group_of)} groups for {len(ids)} records")
+
+    names = sorted({str(s) for s in strata})
+    code_of_name = {name: i for i, name in enumerate(names)}
+    stratum_code = [code_of_name[str(s)] for s in strata]
+
+    members: dict[str, list[int]] = defaultdict(list)
+    for i, g in enumerate(group_of):
+        members[g].append(i)
+
+    # A group is one unit, so it needs one stratum. Mixed groups take the most common,
+    # which is recorded rather than hidden: a group whose members disagree on cause is a
+    # data-quality signal worth seeing in the coverage report.
+    group_stratum = {
+        g: Counter(stratum_code[i] for i in idx).most_common(1)[0][0] for g, idx in members.items()
+    }
+
+    by_stratum: dict[int, list[str]] = defaultdict(list)
+    for g, code in group_stratum.items():
+        by_stratum[code].append(g)
+
+    rng = np.random.default_rng(config.seed)
+
+    holdout_groups: set[str] = set()
+    outer_of_group: dict[str, int] = {}
+    for code in sorted(by_stratum):
+        shuffled = _shuffled(by_stratum[code], rng)
+        n_holdout = int(round(len(shuffled) * config.holdout_fraction))
+        holdout_groups.update(shuffled[:n_holdout])
+        # Round-robin the remainder, offset per stratum so fold 0 does not collect every
+        # stratum's first group and end up systematically larger.
+        rest = shuffled[n_holdout:]
+        offset = int(rng.integers(0, config.n_outer))
+        for position, g in enumerate(rest):
+            outer_of_group[g] = (position + offset) % config.n_outer
+
+    inner_of_group: dict[str, list[int]] = {
+        g: [NOT_APPLICABLE] * config.n_outer for g in group_stratum
+    }
+    for outer in range(config.n_outer):
+        inner_rng = np.random.default_rng([config.seed, outer])
+        for code in sorted(by_stratum):
+            trainable = [
+                g
+                for g in by_stratum[code]
+                if g not in holdout_groups and outer_of_group[g] != outer
+            ]
+            shuffled = _shuffled(trainable, inner_rng)
+            offset = int(inner_rng.integers(0, config.n_inner))
+            for position, g in enumerate(shuffled):
+                inner_of_group[g][outer] = (position + offset) % config.n_inner
+
+    rows = tuple(
+        Row(
+            record_id=ids[i],
+            group=group_of[i],
+            stratum_code=stratum_code[i],
+            holdout=group_of[i] in holdout_groups,
+            outer=outer_of_group.get(group_of[i], NOT_APPLICABLE),
+            inner=tuple(inner_of_group[group_of[i]]),
+        )
+        for i in range(len(ids))
+    )
+
+    assignment = FoldAssignment(
+        rows=rows,
+        config=config,
+        stratum_names=tuple(names) if config.public_strata else (),
+    )
+    validate_folds(assignment)
+    return assignment
+
+
+def validate_folds(assignment: FoldAssignment) -> FoldAssignment:
+    """Check the invariants that make a fold scheme usable. Returns it, or raises."""
+    seen: set[str] = set()
+    group_folds: dict[str, set[tuple[bool, int]]] = defaultdict(set)
+    for row in assignment.rows:
+        if row.record_id in seen:
+            raise FoldError(f"record {row.record_id!r} appears twice in the fold file")
+        seen.add(row.record_id)
+        group_folds[row.group].add((row.holdout, row.outer))
+        if row.holdout:
+            if row.outer != NOT_APPLICABLE:
+                raise FoldError(f"holdout record {row.record_id!r} also carries an outer fold")
+        elif not 0 <= row.outer < assignment.config.n_outer:
+            raise FoldError(
+                f"record {row.record_id!r} has outer fold {row.outer}, outside "
+                f"0..{assignment.config.n_outer - 1}"
+            )
+        if len(row.inner) != assignment.config.n_outer:
+            raise FoldError(
+                f"record {row.record_id!r} has {len(row.inner)} inner entries for "
+                f"{assignment.config.n_outer} outer folds"
+            )
+        if not row.holdout and row.inner[row.outer] != NOT_APPLICABLE:
+            raise FoldError(
+                f"record {row.record_id!r} is in outer fold {row.outer} but also carries an "
+                "inner assignment for it — it cannot be both test and train"
+            )
+
+    split = {g: folds for g, folds in group_folds.items() if len(folds) > 1}
+    if split:
+        names = sorted(split)[:5]
+        raise FoldError(
+            f"group(s) {names} are split across folds. Duplicates must share a fold, or a "
+            "model trains on a record's twin and is scored on its sibling."
+        )
+    return assignment
+
+
+def write_folds(assignment: FoldAssignment, path: str | Path) -> tuple[Path, Path]:
+    """Write ``folds_vN.csv`` and its ``.meta.yaml``. Returns both paths.
+
+    The CSV carries record ids, group ids, an opaque stratum code and fold numbers. It
+    never carries a cause name; see the module docstring.
+    """
+    path = Path(path)
+    meta_path = path.with_suffix(".meta.yaml")
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    n_outer = assignment.config.n_outer
+    header = ["record_id", "group", "stratum_code", "holdout", "outer"]
+    header += [f"inner_o{o}" for o in range(n_outer)]
+
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(header)
+        for row in assignment.rows:
+            writer.writerow(
+                [
+                    row.record_id,
+                    row.group,
+                    row.stratum_code,
+                    int(row.holdout),
+                    "" if row.outer == NOT_APPLICABLE else row.outer,
+                    *["" if v == NOT_APPLICABLE else v for v in row.inner],
+                ]
+            )
+
+    meta: dict[str, object] = {
+        "version": FOLD_FILE_VERSION,
+        "hash": assignment.hash,
+        "n_records": len(assignment),
+        "n_holdout": len(assignment.holdout_ids),
+        "config": assignment.config.as_dict(),
+        "thin_strata": {str(k): v for k, v in assignment.thin_strata().items()},
+    }
+    if assignment.config.public_strata and assignment.stratum_names:
+        meta["stratum_names"] = list(assignment.stratum_names)
+    else:
+        meta["stratum_names"] = None
+        meta["stratum_names_note"] = (
+            "Withheld. Folds are cause-stratified, so the stratum is the cause; writing the "
+            "map here would make this file a record-id-to-cause table. See DATA_POLICY.md."
+        )
+
+    with meta_path.open("w", encoding="utf-8") as fh:
+        yaml.safe_dump(meta, fh, sort_keys=False, allow_unicode=True)
+    return path, meta_path
+
+
+def read_folds(path: str | Path) -> FoldAssignment:
+    """Read a fold file back and check its hash against the meta file."""
+    path = Path(path)
+    meta_path = path.with_suffix(".meta.yaml")
+    if not meta_path.exists():
+        raise FoldError(f"{path} has no {meta_path.name}; the hash cannot be checked")
+    with meta_path.open(encoding="utf-8") as fh:
+        meta = yaml.safe_load(fh)
+
+    config = FoldConfig(**meta["config"])
+    rows: list[Row] = []
+    with path.open(newline="", encoding="utf-8") as fh:
+        for record in csv.DictReader(fh):
+            inner = tuple(
+                NOT_APPLICABLE if record[f"inner_o{o}"] == "" else int(record[f"inner_o{o}"])
+                for o in range(config.n_outer)
+            )
+            rows.append(
+                Row(
+                    record_id=record["record_id"],
+                    group=record["group"],
+                    stratum_code=int(record["stratum_code"]),
+                    holdout=bool(int(record["holdout"])),
+                    outer=NOT_APPLICABLE if record["outer"] == "" else int(record["outer"]),
+                    inner=inner,
+                )
+            )
+
+    names = meta.get("stratum_names") or ()
+    assignment = FoldAssignment(rows=tuple(rows), config=config, stratum_names=tuple(names))
+    if assignment.hash != meta["hash"]:
+        raise FoldError(
+            f"{path.name} hashes to {assignment.hash} but {meta_path.name} records "
+            f"{meta['hash']} — the fold file changed after it was written. Every result "
+            "produced against the recorded hash is no longer comparable to one produced now."
+        )
+    validate_folds(assignment)
+    return assignment
+
+
+def coverage_report(
+    assignment: FoldAssignment, stratum_names: Mapping[int, str] | None = None
+) -> str:
+    """A human-readable table of records per stratum per outer fold."""
+    counts = assignment.stratum_counts()
+    n_outer = assignment.config.n_outer
+    lines = [
+        f"fold scheme {assignment.hash}  "
+        f"{len(assignment)} records, {len(assignment.holdout_ids)} sequestered, "
+        f"{n_outer} outer x {assignment.config.n_inner} inner",
+        "stratum".ljust(34) + "".join(f"  f{o}".rjust(6) for o in range(n_outer)) + "   total",
+    ]
+    for code in sorted(counts):
+        name = (stratum_names or {}).get(code)
+        if name is None and assignment.stratum_names:
+            name = assignment.stratum_names[code]
+        label = name if name is not None else f"stratum {code}"
+        per_fold = [counts[code].get(o, 0) for o in range(n_outer)]
+        lines.append(
+            label[:33].ljust(34)
+            + "".join(str(v).rjust(6) for v in per_fold)
+            + str(sum(per_fold)).rjust(8)
+        )
+    thin = assignment.thin_strata()
+    if thin:
+        lines.append("")
+        lines.append(
+            f"{len(thin)} stratum/strata are absent from at least one outer fold; "
+            "per-cause rates are undefined there."
+        )
+    return "\n".join(lines)
+
+
+def _shuffled(items: Sequence[str], rng: np.random.Generator) -> list[str]:
+    """Deterministic shuffle: sort first so input order cannot leak into the result."""
+    ordered = sorted(items)
+    index = rng.permutation(len(ordered))
+    return [ordered[i] for i in index]

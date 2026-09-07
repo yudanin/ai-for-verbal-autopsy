@@ -6,6 +6,7 @@ At M0 this exists to prove the package is installed and the contract round-trips
     va labels list
     va labels show phmrc_adult_gs34
     va labels verify phmrc_adult_gs34 --data <csv> --column gs_reporting
+    va folds show data/folds/folds_v1.csv
     va selfcheck
 """
 
@@ -18,6 +19,7 @@ from collections.abc import Sequence
 
 from va import __version__
 from va.contract import Stage, validate
+from va.folds import FoldError, coverage_report, read_folds
 from va.labels import available_label_spaces, get_label_space
 from va.pipelines.null import NullRandom, NullUniform
 
@@ -39,6 +41,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     verify.add_argument("--data", required=True, help="path to a CSV")
     verify.add_argument("--column", required=True, help="column holding the gold-standard cause")
 
+    folds = sub.add_parser("folds", help="inspect a fold file")
+    folds_sub = folds.add_subparsers(dest="folds_command", required=True)
+    folds_show = folds_sub.add_parser(
+        "show", help="print a fold file's hash, configuration and per-stratum coverage"
+    )
+    folds_show.add_argument("path", help="path to folds_vN.csv")
+
     sub.add_parser("selfcheck", help="run the null pipelines through the contract")
 
     args = parser.parse_args(argv)
@@ -54,6 +63,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _show_labels(args.name)
         if args.labels_command == "verify":
             return _verify_labels(args.name, args.data, args.column)
+
+    if args.command == "folds" and args.folds_command == "show":
+        return _show_folds(args.path)
 
     if args.command == "selfcheck":
         return _selfcheck()
@@ -104,6 +116,19 @@ def _verify_labels(name: str, data_path: str, column: str) -> int:
         "list to match: a difference here may be a real difference in the data release."
     )
     return 1
+
+
+def _show_folds(path: str) -> int:
+    """Print a fold file. Reading it also re-checks its hash against the meta file."""
+    try:
+        assignment = read_folds(path)
+    except FoldError as exc:
+        print(f"{path}: {exc}", file=sys.stderr)
+        return 1
+    print(coverage_report(assignment))
+    if not assignment.stratum_names:
+        print("\nStrata are shown as codes: this file was written with public_strata=false.")
+    return 0
 
 
 def _selfcheck() -> int:

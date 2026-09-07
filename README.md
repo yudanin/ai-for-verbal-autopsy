@@ -7,7 +7,7 @@ Purdue MSAI capstone with the Rakai Health Sciences Program; openVA team (OSU) a
 All language is *agreement*, never *accuracy* — the reference standard is physician coding,
 itself ~45% chance-corrected concordant with clinical gold standards.
 
-## Status: M1 — metric layer
+## Status: M2 — folds
 
 What exists:
 
@@ -18,12 +18,13 @@ What exists:
 - `va/metrics/` — agreement, CSMF accuracy, CCCSMF, calibration, and the comparison layer
   (paired bootstrap, Holm, the three-way H1 rule)
 - `va/policy.py` — the single abstention policy; the 0.4 cutoff lives here, not in an engine
+- `va/folds.py` — cause-stratified, duplicate-aware, nested fold construction, hashed
 - data policy enforced by a pre-commit hook and a CI job
 
-Stubs until their milestone: `ingest.py` `folds.py` `store.py` `report.py`.
+Stubs until their milestone: `ingest.py` `store.py` `report.py`.
 
-Next: **M2** — the fold-construction module: cause-stratified, duplicate-aware, written
-once to `data/folds/` with a hash every pipeline card cites.
+Next: **M3** — the openVA runner behind P1/P2: a pinned container, a config-driven R
+script, and the WHO 2012 → WHO 2016 conversion that InterVA-5 requires.
 
 ## Layout
 
@@ -36,8 +37,8 @@ scripts/
 src/va/          the package. `src/` is a build-layout directory and is never imported
   contract.py    the output contract and its validator
   labels.py      hash-pinned label spaces
-  folds.py       fold construction (M2)
-  ingest.py      readers for PHMRC/IMMCMC now, RHSP later (M2)
+  folds.py       cause-stratified, duplicate-aware, nested fold construction
+  ingest.py      readers for PHMRC/IMMCMC now, RHSP later (M3)
   store.py       prediction sets on disk (M3)
   policy.py      the single abstention policy
   report.py      tables and card renders (M4)
@@ -69,6 +70,7 @@ uv sync --extra dev
 ./scripts/install-hooks.sh    # once per clone; git does not transfer hooks
 uv run pytest
 uv run va selfcheck
+uv run va folds show data/folds/folds_v1.csv   # once a fold file exists
 ```
 
 `install-hooks.sh` is not optional. It installs the data guard described in
