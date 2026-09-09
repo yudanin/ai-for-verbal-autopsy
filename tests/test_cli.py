@@ -103,3 +103,95 @@ def test_folds_show_reports_a_tampered_file(tmp_path, capsys):
 
     assert main(["folds", "show", str(csv_path)]) == 1
     assert "no longer comparable" in capsys.readouterr().err
+
+
+def test_labels_verify_handles_a_utf8_bom(tmp_path, capsys):
+    """Excel exports carry a BOM. Read as latin-1 it corrupts the first header, and the
+    command that gates every confirmatory run would report a present column as missing."""
+    from va.cli import main
+
+    data = tmp_path / "bom.csv"
+    data.write_bytes("﻿gs_reporting\nAIDS\nTB\n".encode())
+    assert (
+        main(
+            [
+                "labels",
+                "verify",
+                "phmrc_adult_gs34",
+                "--data",
+                str(data),
+                "--column",
+                "gs_reporting",
+            ]
+        )
+        == 1
+    )  # mismatch, but the column was found
+    out = capsys.readouterr().out
+    assert "distinct values in gs_reporting: 2" in out
+
+
+def test_labels_verify_lists_the_columns_it_found(tmp_path, capsys):
+    from va.cli import main
+
+    data = tmp_path / "other.csv"
+    data.write_text("a,b\n1,2\n")
+    assert (
+        main(
+            [
+                "labels",
+                "verify",
+                "phmrc_adult_gs34",
+                "--data",
+                str(data),
+                "--column",
+                "gs_reporting",
+            ]
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "columns found (2)" in err and "'a'" in err
+
+
+def test_labels_verify_reports_an_unreadable_file(tmp_path, capsys):
+    from va.cli import main
+
+    assert (
+        main(
+            [
+                "labels",
+                "verify",
+                "phmrc_adult_gs34",
+                "--data",
+                str(tmp_path / "nope.csv"),
+                "--column",
+                "x",
+            ]
+        )
+        == 2
+    )
+    assert "cannot read" in capsys.readouterr().err
+
+
+def test_labels_verify_accepts_an_encoding_flag(tmp_path, capsys):
+    from va.cli import main
+
+    data = tmp_path / "utf8.csv"
+    data.write_text("gs_reporting\nAIDS\n", encoding="utf-8")
+    assert (
+        main(
+            [
+                "labels",
+                "verify",
+                "phmrc_adult_gs34",
+                "--data",
+                str(data),
+                "--column",
+                "gs_reporting",
+                "--encoding",
+                "utf-8",
+            ]
+        )
+        == 1
+    )
+    assert "distinct values" in capsys.readouterr().out

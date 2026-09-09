@@ -18,8 +18,8 @@ Engines:
 | P4.1: Frozen embedding + classifier | A4 (primary) | Narrative | Embeddings unchanged during training + classifier head | Embedding classifier |
 | P4.2: LoRA-tuned LLM classifier | A4 (secondary, own holdout, capped search) | Narrative | QLoRA fine-tune of the pinned local model; output constrained to the cause list | Fine-tuned narrative classifier |
 | P5: Prompted LLM | A5 | Narrative | Locked prompt, pinned version, fixed decoding. Two backends behind one interface: hosted and local | Prompted LLM, locked and pinned |
-| P6.1: Learned fusion | A6 (primary, Holm family) | Both | Prediction-level (OOF probs → meta-learner) or feature-level (embedding + structured → one classifier) | Fusion model |
-| P6.2: Data-level LLM fusion | A6 (primary, Holm family) | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LA-VA / Chu style) | Fusion model (data-level) |
+| P6.1: Learned fusion | A6 (primary, Holm–Bonferroni family) | Both | Prediction-level (OOF probs → meta-learner) or feature-level (embedding + structured → one classifier) | Fusion model |
+| P6.2: Data-level LLM fusion | A6 (primary, Holm–Bonferroni family) | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LA-VA / Chu style) | Fusion model (data-level) |
 | P7: Conventional + narrative ensemble | A7 (secondary) | Both | Both P1 and P2 probability vectors + best narrative model → meta-learner | Ensemble with conventional algorithm |
 | Ref. | — | — | Physician-assigned cause, eligible Rakai subset; inter-rater agreement = ceiling | Reference |
 

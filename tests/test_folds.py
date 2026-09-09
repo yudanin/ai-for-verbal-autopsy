@@ -126,14 +126,17 @@ def test_a_split_group_is_rejected_by_the_validator():
 
 
 def test_a_mixed_stratum_group_takes_its_most_common_stratum():
-    ids = [f"r{i}" for i in range(6)]
-    strata = ["AIDS", "AIDS", "TB", "Malaria", "Malaria", "Malaria"]
-    groups = ["g0", "g0", "g0", "g1", "g1", "g1"]
+    # 6 groups, so 2 outer x 2 inner folds are all fillable; a smaller population is not a
+    # valid scheme and validate_folds now says so.
+    ids = [f"r{i}" for i in range(18)]
+    strata = ["AIDS", "AIDS", "TB"] + ["Malaria"] * 15
+    groups = ["g0", "g0", "g0"] + [f"g{1 + i // 3}" for i in range(15)]
     assignment = build_folds(
         ids, strata, groups=groups, config=FoldConfig(n_outer=2, n_inner=2, holdout_fraction=0.0)
     )
     placement = {r.group: (r.holdout, r.outer) for r in assignment.rows}
-    assert len(set(placement.values())) <= 2  # both groups placed, neither split
+    assert len(placement) == 6  # every group placed exactly once
+    assert assignment.mixed_groups == ("g0",)
 
 
 # -- stratification --------------------------------------------------------------
@@ -429,3 +432,88 @@ def test_a_non_numeric_fold_value_raises_a_fold_error(tmp_path):
     csv_path.write_text("\n".join(lines) + "\n")
     with pytest.raises(FoldError, match="line 2"):
         read_folds(csv_path)
+
+
+# -- schemes the data cannot support ------------------------------------------------
+
+
+def test_an_empty_outer_fold_is_refused():
+    """An empty fold is not a small fold: a CV loop over it scores nothing and still
+    reports a number."""
+    with pytest.raises(FoldError, match="outer fold"):
+        build_folds(
+            [f"r{i}" for i in range(3)],
+            ["A"] * 3,
+            config=FoldConfig(n_outer=5, n_inner=2, holdout_fraction=0.0),
+        )
+
+
+def test_an_empty_inner_fold_is_refused():
+    with pytest.raises(FoldError, match="inner fold"):
+        build_folds(
+            [f"r{i}" for i in range(4)],
+            ["A"] * 4,
+            config=FoldConfig(n_outer=2, n_inner=5, holdout_fraction=0.0),
+        )
+
+
+def test_the_continuous_deal_balances_fold_sizes_exactly():
+    """Groups are dealt across strata without restarting, so sizes differ by at most one."""
+    ids, strata = make_population(n=876)
+    assignment = build_folds(ids, strata, config=FoldConfig(holdout_fraction=0.0))
+    sizes = [len(assignment.outer_test(o)) for o in range(assignment.config.n_outer)]
+    assert max(sizes) - min(sizes) <= 3  # records, not groups; groups are balanced exactly
+
+
+def test_one_group_per_stratum_still_fills_every_fold():
+    """A per-stratum random offset could put two strata in the same fold and leave one
+    empty. A continuous deal cannot."""
+    ids = [f"r{i}" for i in range(10)]
+    strata = [f"cause{i}" for i in range(10)]
+    assignment = build_folds(
+        ids, strata, config=FoldConfig(n_outer=5, n_inner=2, holdout_fraction=0.0)
+    )
+    assert all(assignment.outer_test(o) for o in range(5))
+
+
+# -- the meta file ------------------------------------------------------------------
+
+
+def test_a_future_fold_file_version_is_refused(tmp_path):
+    ids, strata = make_population(n=120)
+    csv_path, meta_path = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    meta_path.write_text(meta_path.read_text().replace("version: 1", "version: 2"))
+    with pytest.raises(FoldError, match="fold-file version 2"):
+        read_folds(csv_path)
+
+
+def test_an_unreadable_meta_config_raises_a_fold_error(tmp_path):
+    ids, strata = make_population(n=120)
+    csv_path, meta_path = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    meta_path.write_text(meta_path.read_text().replace("n_outer:", "n_outers:"))
+    with pytest.raises(FoldError, match="unreadable config block"):
+        read_folds(csv_path)
+
+
+def test_a_meta_missing_its_hash_raises_a_fold_error(tmp_path):
+    ids, strata = make_population(n=120)
+    csv_path, meta_path = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    kept = [ln for ln in meta_path.read_text().splitlines() if not ln.startswith("hash:")]
+    meta_path.write_text("\n".join(kept) + "\n")
+    with pytest.raises(FoldError, match="missing 'hash'"):
+        read_folds(csv_path)
+
+
+def test_write_folds_refuses_to_overwrite_a_scheme(tmp_path):
+    """'Generated once' is enforced, not just documented: replacing a fold file already
+    cited by a card would silently break every paired comparison made against it."""
+    ids, strata = make_population(n=120)
+    target = tmp_path / "folds_v1.csv"
+    write_folds(build_folds(ids, strata, config=FoldConfig(seed=1)), target)
+
+    with pytest.raises(FoldError, match="generated once"):
+        write_folds(build_folds(ids, strata, config=FoldConfig(seed=2)), target)
+
+    # Deliberate replacement stays possible, and a new version is the ordinary path.
+    write_folds(build_folds(ids, strata, config=FoldConfig(seed=2)), target, overwrite=True)
+    write_folds(build_folds(ids, strata, config=FoldConfig(seed=3)), tmp_path / "folds_v2.csv")

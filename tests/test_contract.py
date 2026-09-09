@@ -223,3 +223,44 @@ def test_stack_oof_rejects_mixed_models():
 def test_stack_oof_rejects_incomplete_coverage():
     with pytest.raises(ContractError, match="coverage mismatch"):
         stack_oof([fold_part(["a", "b"], "f1")], SPACE, expected_records=["a", "b", "c"])
+
+
+def test_stack_oof_refuses_parts_thresholded_under_different_policies():
+    """The OOF matrix is a meta-learner's training input. Stitching a thresholded part to
+    an unthresholded one would train P6.1 or P7 on rows scored under two rules."""
+    import numpy as np
+    import pytest
+
+    from va.contract import PredictionSet, Provenance, Stage, stack_oof
+    from va.labels import LabelSpace
+    from va.policy import ANSWER_ALWAYS, ThresholdPolicy
+
+    space = LabelSpace(
+        id="t2", version="1", causes=("a", "b"), verified=True, source="synthetic fixture"
+    )
+
+    def part(ids, fold):
+        return PredictionSet(
+            record_ids=ids,
+            probs=np.tile([0.3, 0.7], (len(ids), 1)),
+            provenance=Provenance(
+                model_id="m",
+                model_version="1",
+                label_space_id=space.id,
+                label_space_hash=space.hash,
+                stage=Stage.OOF,
+                fold_id=fold,
+            ),
+        )
+
+    thresholded = ThresholdPolicy().apply(part(("r0", "r1"), "f0"))
+    answered = ANSWER_ALWAYS.apply(part(("r2", "r3"), "f1"))
+    with pytest.raises(Exception, match="abstention policies"):
+        stack_oof([thresholded, answered], space)
+
+    # The same two parts under one policy stitch fine.
+    both = [
+        ThresholdPolicy().apply(part(("r0", "r1"), "f0")),
+        ThresholdPolicy().apply(part(("r2", "r3"), "f1")),
+    ]
+    assert len(stack_oof(both, space)) == 4

@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from va.contract import PredictionSet
+from va.contract import PredictionSet, validate
 from va.labels import LabelSpace
 from va.metrics.agreement import (
     MIN_CAUSE_SUPPORT,
@@ -49,6 +49,7 @@ from va.metrics.csmf import (
     csmf,
     csmf_accuracy,
     csmf_from_causes,
+    csmf_from_probs,
     truth_vector,
 )
 from va.metrics.inference import (
@@ -69,6 +70,7 @@ from va.metrics.inference import (
     minimum_effect_for_superiority,
     paired_bootstrap,
     paired_bootstrap_statistic,
+    paired_csmf_difference,
     superiority_power,
 )
 
@@ -100,6 +102,7 @@ __all__ = [
     "csmf",
     "csmf_accuracy",
     "csmf_from_causes",
+    "csmf_from_probs",
     "csmf_non_inferior",
     "discordance",
     "evaluate",
@@ -111,6 +114,7 @@ __all__ = [
     "minimum_effect_for_superiority",
     "paired_bootstrap",
     "paired_bootstrap_statistic",
+    "paired_csmf_difference",
     "per_cause_sensitivity",
     "reliability_curve",
     "superiority_power",
@@ -172,6 +176,12 @@ def evaluate(
     per-cause rates and CCC. The policy that produced the flags is carried into the report,
     so a cutoff run and a no-cutoff run can never be confused for each other.
     """
+    # Re-check the contract here, not only on the way out of a pipeline. This is the
+    # reporting entry point, and the label-space hash check is what stops a set produced
+    # against one cause list being scored against a reordered one — which yields a
+    # plausible-looking number rather than an error.
+    validate(predictions, label_space)
+
     predicted, reference = assigned_causes(predictions, label_space, truth)
     assert reference is not None  # truth was given
 

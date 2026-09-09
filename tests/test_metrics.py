@@ -532,3 +532,194 @@ def test_an_unthresholded_report_says_so():
     )
     assert report.abstention_policy is None
     assert "policy=none" in report.summary()
+
+
+def test_evaluate_refuses_a_mismatched_label_space():
+    """Scoring against a reordered cause list must be an error, not a plausible number."""
+    reordered = LabelSpace(
+        id="test4",
+        version="1",
+        causes=("Pneumonia", "Malaria", "Stroke", "TB"),
+        verified=True,
+        source="synthetic fixture",
+    )
+    probs = np.array([[0.8, 0.1, 0.05, 0.05], [0.1, 0.8, 0.05, 0.05]])
+    predictions = make_predictions(probs, SPACE4)
+    from va.contract import ContractError
+
+    with pytest.raises(ContractError, match="label space hash mismatch"):
+        evaluate(predictions, {"r000": "Pneumonia", "r001": "Malaria"}, reordered)
+
+
+# -- CSMF differences: the reference must be resampled too ---------------------------
+
+
+def _two_arms(n=200, seed=0):
+    rng = np.random.default_rng(seed)
+    ids = tuple(f"r{i:03d}" for i in range(n))
+    truth = {r: SPACE4.causes[i % len(SPACE4)] for i, r in enumerate(ids)}
+
+    def build(bias):
+        probs = rng.dirichlet(np.ones(len(SPACE4)), n)
+        for i, r in enumerate(ids):
+            probs[i, SPACE4.index(truth[r])] += bias
+        probs = probs / probs.sum(axis=1, keepdims=True)
+        return PredictionSet(
+            record_ids=ids,
+            probs=probs,
+            provenance=Provenance(
+                model_id="arm",
+                model_version="1",
+                label_space_id=SPACE4.id,
+                label_space_hash=SPACE4.hash,
+                stage=Stage.OUTER,
+                fold_id="f0",
+            ),
+        )
+
+    return build(3.0), build(0.0), truth
+
+
+def test_paired_csmf_difference_favours_the_better_arm():
+    from va.metrics import paired_csmf_difference
+
+    good, poor, truth = _two_arms()
+    interval = paired_csmf_difference(good, poor, truth, SPACE4, n_bootstrap=400, seed=0)
+
+    assert interval.estimate > 0
+    assert interval.low < interval.estimate < interval.high
+    # Note how small the gap is. The two arms differ hugely on individual agreement, and
+    # barely on CSMF accuracy — a population estimate survives individual errors that
+    # cancel. This is why CSMF accuracy alone cannot be a headline metric, and why H5 is a
+    # constraint rather than the thing H1 tests.
+    good_causes, reference = assigned_causes(good, SPACE4, truth)
+    poor_causes, _ = assigned_causes(poor, SPACE4, truth)
+    agreement_gap = (
+        individual_agreement(good_causes, reference).agreement
+        - individual_agreement(poor_causes, reference).agreement
+    )
+    assert agreement_gap > 0.30
+    assert interval.estimate < agreement_gap / 5
+
+
+def test_paired_csmf_difference_resamples_the_reference():
+    """Holding the truth vector fixed treats the true CSMF as known. It is estimated from
+    the same records, so it must move with each resample."""
+    from va.metrics import csmf_from_probs, paired_bootstrap_statistic, paired_csmf_difference
+
+    good, poor, truth = _two_arms()
+    correct = paired_csmf_difference(good, poor, truth, SPACE4, n_bootstrap=400, seed=0)
+
+    fixed_reference = truth_vector(good.record_ids, truth, SPACE4)
+
+    def wrong(idx):
+        return csmf_accuracy(csmf_from_probs(good.probs[idx]), fixed_reference) - csmf_accuracy(
+            csmf_from_probs(poor.probs[idx]), fixed_reference
+        )
+
+    naive = paired_bootstrap_statistic(wrong, len(good), n_bootstrap=400, seed=0)
+    assert (correct.low, correct.high) != (naive.low, naive.high)
+
+
+def test_paired_csmf_difference_reorders_the_second_arm():
+    from va.metrics import paired_csmf_difference
+
+    good, poor, truth = _two_arms(n=80)
+    shuffled = PredictionSet(
+        record_ids=tuple(reversed(poor.record_ids)),
+        probs=poor.probs[::-1],
+        provenance=poor.provenance,
+    )
+    a = paired_csmf_difference(good, poor, truth, SPACE4, n_bootstrap=200, seed=3)
+    b = paired_csmf_difference(good, shuffled, truth, SPACE4, n_bootstrap=200, seed=3)
+    assert (a.estimate, a.low, a.high) == pytest.approx((b.estimate, b.low, b.high))
+
+
+def test_paired_csmf_difference_refuses_mismatched_records():
+    from va.metrics import paired_csmf_difference
+
+    good, poor, truth = _two_arms(n=40)
+    short = PredictionSet(
+        record_ids=poor.record_ids[:-1],
+        probs=poor.probs[:-1],
+        provenance=poor.provenance,
+    )
+    with pytest.raises(MetricError, match="same records"):
+        paired_csmf_difference(good, short, truth, SPACE4, n_bootstrap=10)
+
+
+def test_probability_aggregated_csmf_is_exactly_the_column_mean():
+    """The pre-registered definition (HARNESS §5). Nothing else — not a median, not a
+    trimmed mean — may stand in for it, so pin the arithmetic."""
+    probs = np.array(
+        [
+            [0.90, 0.04, 0.03, 0.03],
+            [0.10, 0.70, 0.10, 0.10],
+            [0.10, 0.10, 0.70, 0.10],
+            [0.10, 0.10, 0.10, 0.70],
+        ]
+    )
+    predictions = make_predictions(probs, SPACE4)
+    assert csmf(predictions) == pytest.approx(probs.mean(axis=0))
+    # A median would give [0.10, 0.10, 0.10, 0.10] -> uniform after renormalising, which
+    # still sums to 1 and would pass every shape check.
+    assert not np.allclose(csmf(predictions), np.full(4, 0.25))
+
+
+def test_the_bootstrap_interval_honours_the_level_it_is_asked_for():
+    """The H1 report rests on a 97.5% interval. A narrower one would look like a result."""
+    rng = np.random.default_rng(0)
+    n = 4000
+    a = (rng.uniform(size=n) < 0.55).astype(float)
+    b = (rng.uniform(size=n) < 0.45).astype(float)
+
+    narrow = paired_bootstrap(a, b, level=0.90, n_bootstrap=2000, seed=0)
+    wide = paired_bootstrap(a, b, level=0.975, n_bootstrap=2000, seed=0)
+    assert (wide.high - wide.low) > (narrow.high - narrow.low)
+
+    # Against the analytic half-width for a paired mean: z(1 - (1-level)/2) * SE.
+    from va.metrics.inference import _normal_quantile
+
+    se = (a - b).std(ddof=1) / np.sqrt(n)
+    for level in (0.90, 0.95, 0.975):
+        interval = paired_bootstrap(a, b, level=level, n_bootstrap=4000, seed=1)
+        expected = _normal_quantile(1 - (1 - level) / 2) * se
+        assert (interval.high - interval.low) / 2 == pytest.approx(expected, rel=0.12)
+
+
+def test_a_higher_level_never_narrows_the_csmf_interval():
+    from va.metrics import paired_csmf_difference
+
+    good, poor, truth = _two_arms(n=150)
+    narrow = paired_csmf_difference(good, poor, truth, SPACE4, level=0.90, n_bootstrap=400, seed=0)
+    wide = paired_csmf_difference(good, poor, truth, SPACE4, level=0.975, n_bootstrap=400, seed=0)
+    assert (wide.high - wide.low) >= (narrow.high - narrow.low)
+
+
+def test_csmf_accuracy_normalises_by_the_worst_achievable_error():
+    """Murray et al.: the denominator is 2 * (1 - min(truth)), not 2.
+
+    It only bites when every cause has some records — with any cause at zero the two agree,
+    which is why a truth vector with a gap cannot test this.
+    """
+    truth = np.array([0.4, 0.3, 0.2, 0.1])  # no zeros, so min(truth) = 0.1 matters
+    predicted = np.array([0.3, 0.3, 0.2, 0.2])
+
+    absolute_error = np.abs(predicted - truth).sum()
+    assert absolute_error == pytest.approx(0.2)
+    assert csmf_accuracy(predicted, truth) == pytest.approx(1 - 0.2 / (2 * 0.9))
+    assert csmf_accuracy(predicted, truth) != pytest.approx(1 - 0.2 / 2)
+
+    # And the bound the normaliser exists to enforce: the worst prediction scores 0.
+    worst = np.zeros(4)
+    worst[int(np.argmin(truth))] = 1.0
+    assert csmf_accuracy(worst, truth) == pytest.approx(0.0)
+
+
+def test_csmf_accuracy_is_one_for_a_perfect_match_whatever_the_distribution():
+    for truth in (
+        np.array([0.25] * 4),
+        np.array([0.7, 0.1, 0.1, 0.1]),
+        np.array([0.4, 0.3, 0.2, 0.1]),
+    ):
+        assert csmf_accuracy(truth, truth) == pytest.approx(1.0)

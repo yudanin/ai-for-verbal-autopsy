@@ -23,6 +23,7 @@ inside an engine.
 from __future__ import annotations
 
 import datetime as dt
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -109,7 +110,12 @@ class Provenance:
 
     @property
     def identity(self) -> tuple[str, ...]:
-        """The fields a single prediction set must agree on."""
+        """The fields a single prediction set must agree on.
+
+        ``abstention_policy`` is in here because the out-of-fold matrix is a meta-learner's
+        training input: stitching a thresholded part together with an unthresholded one
+        would train P6.1 or P7 on rows scored under two different rules.
+        """
         return (
             self.model_id,
             self.model_version,
@@ -118,6 +124,7 @@ class Provenance:
             self.stage.value,
             self.config_hash,
             str(self.prompt_hash),
+            str(self.abstention_policy),
         )
 
 
@@ -203,7 +210,7 @@ def validate(
     if n == 0:
         raise ContractError("prediction set is empty")
 
-    dupes = sorted({r for r in predictions.record_ids if predictions.record_ids.count(r) > 1})
+    dupes = sorted(r for r, k in Counter(predictions.record_ids).items() if k > 1)
     if dupes:
         raise ContractError(f"duplicate record ids: {dupes[:5]}{' ...' if len(dupes) > 5 else ''}")
 
@@ -270,15 +277,21 @@ def stack_oof(
 
     identities = {part.provenance.identity for part in parts}
     if len(identities) != 1:
+        policies = {part.provenance.abstention_policy for part in parts}
+        detail = (
+            f" (abstention policies: {sorted(str(p) for p in policies)})"
+            if len(policies) > 1
+            else ""
+        )
         raise ContractError(
-            "stack_oof parts disagree on model/config/label space: "
-            f"{len(identities)} distinct provenances"
+            "stack_oof parts disagree on model/config/label space/abstention policy: "
+            f"{len(identities)} distinct provenances{detail}"
         )
 
     ids: list[str] = []
     for part in parts:
         ids.extend(part.record_ids)
-    seen = sorted({r for r in ids if ids.count(r) > 1})
+    seen = sorted(r for r, k in Counter(ids).items() if k > 1)
     if seen:
         raise ContractError(
             f"record(s) {seen[:5]} appear in more than one out-of-fold part — "

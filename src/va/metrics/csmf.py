@@ -20,6 +20,14 @@ ours does not, since abstention lives in the policy layer. Both paths should be 
 against ours on the same records once the M3 runner exists; until then, comparisons to the
 anchor study carry this caveat.
 
+**CSMF ignores abstention**, and that is the third rule in the harness alongside the two in
+:mod:`va.metrics.agreement`. A CSMF is a population estimate built from the full probability
+vectors, and an arm's belief about a record does not vanish because a threshold declined to
+report a single cause for it. Note this differs from the anchor study, which carries an
+Undetermined category in its CSMF and redistributes it by the InterVA rule; our label space
+has no Undetermined entry, and abstention lives in the policy layer. The comparison to their
+88%/83% carries that difference along with the one noted above.
+
 On the 0.632 constant: it is *not* the CSMF accuracy of any particular prediction against
 any particular truth. That number depends entirely on the true cause distribution — a
 uniform prediction scores 1.00 against a perfectly uniform truth and about 0.03 against a
@@ -63,12 +71,19 @@ def csmf(predictions: PredictionSet, *, method: str = PROBABILITY) -> np.ndarray
     Returns:
         A vector over the label space, summing to 1.
     """
+    return csmf_from_probs(predictions.probs, method=method)
+
+
+def csmf_from_probs(probs: np.ndarray, *, method: str = PROBABILITY) -> np.ndarray:
+    """The CSMF of a raw probability matrix. Used where rows are resampled."""
+    probs = np.asarray(probs, dtype=np.float64)
+    if probs.ndim != 2 or probs.shape[0] == 0:
+        raise MetricError(f"probs must be a non-empty 2-D matrix, got shape {probs.shape}")
     if method == PROBABILITY:
-        fractions = predictions.probs.mean(axis=0)
+        fractions = probs.mean(axis=0)
     elif method == ASSIGNMENT:
-        top = np.argmax(predictions.probs, axis=1)
-        counts = np.bincount(top, minlength=predictions.n_causes).astype(np.float64)
-        fractions = counts / counts.sum()
+        counts = np.bincount(np.argmax(probs, axis=1), minlength=probs.shape[1])
+        fractions = counts.astype(np.float64)
     else:
         raise MetricError(f"unknown CSMF method {method!r}; use {PROBABILITY!r} or {ASSIGNMENT!r}")
     total = fractions.sum()

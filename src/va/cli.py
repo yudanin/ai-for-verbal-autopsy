@@ -40,6 +40,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     verify.add_argument("name")
     verify.add_argument("--data", required=True, help="path to a CSV")
     verify.add_argument("--column", required=True, help="column holding the gold-standard cause")
+    verify.add_argument(
+        "--encoding",
+        default="latin-1",
+        help="file encoding (default latin-1, which the IMMCMC codebook needs)",
+    )
 
     folds = sub.add_parser("folds", help="inspect a fold file")
     folds_sub = folds.add_subparsers(dest="folds_command", required=True)
@@ -62,7 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.labels_command == "show":
             return _show_labels(args.name)
         if args.labels_command == "verify":
-            return _verify_labels(args.name, args.data, args.column)
+            return _verify_labels(args.name, args.data, args.column, args.encoding)
 
     if args.command == "folds" and args.folds_command == "show":
         return _show_folds(args.path)
@@ -72,6 +77,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser.print_help()
     return 1
+
+
+def _strip_bom(field: str) -> str:
+    """Drop a byte-order mark from a header field.
+
+    A CSV exported from Excel often starts with a UTF-8 BOM, and read as latin-1 that turns
+    the first header into 'ï»¿gs_reporting'. Without this, verifying a label space against
+    such a file reports the column as missing when it is present — a confusing failure in
+    the one command that gates every confirmatory run.
+    """
+    return field.lstrip("\ufeff\u00ef\u00bb\u00bf")
 
 
 def _show_labels(name: str) -> int:
@@ -85,14 +101,24 @@ def _show_labels(name: str) -> int:
     return 0
 
 
-def _verify_labels(name: str, data_path: str, column: str) -> int:
+def _verify_labels(name: str, data_path: str, column: str, encoding: str = "latin-1") -> int:
     space = get_label_space(name)
-    with open(data_path, encoding="latin-1", newline="") as fh:
+    try:
+        handle = open(data_path, encoding=encoding, newline="")
+    except OSError as exc:
+        print(f"cannot read {data_path}: {exc}", file=sys.stderr)
+        return 2
+    with handle as fh:
         reader = csv.DictReader(fh)
-        if column not in (reader.fieldnames or []):
+        fieldnames = [_strip_bom(f) for f in (reader.fieldnames or [])]
+        if column not in fieldnames:
             print(f"column {column!r} not in {data_path}", file=sys.stderr)
+            print(f"columns found ({len(fieldnames)}): {fieldnames[:12]}", file=sys.stderr)
+            if any(f.strip() == column for f in fieldnames):
+                print("  (a column matches after trimming whitespace)", file=sys.stderr)
             return 2
-        observed = {row[column].strip() for row in reader if row[column] and row[column].strip()}
+        key = (reader.fieldnames or [])[fieldnames.index(column)]
+        observed = {row[key].strip() for row in reader if row.get(key) and row[key].strip()}
 
     declared = set(space.causes)
     missing = sorted(declared - observed)  # in the file, absent from the data
@@ -123,7 +149,7 @@ def _show_folds(path: str) -> int:
     try:
         assignment = read_folds(path)
     except FoldError as exc:
-        print(f"{path}: {exc}", file=sys.stderr)
+        print(str(exc), file=sys.stderr)
         return 1
     print(coverage_report(assignment))
     if not assignment.stratum_names:

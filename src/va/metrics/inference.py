@@ -21,13 +21,15 @@ Three properties are load-bearing:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
 import numpy as np
 
-from va.metrics.csmf import MetricError
+from va.contract import PredictionSet
+from va.labels import LabelSpace
+from va.metrics.csmf import PROBABILITY, MetricError, csmf_accuracy, csmf_from_probs
 
 #: Bootstrap replicates for a paired difference interval.
 N_BOOTSTRAP = 10_000
@@ -122,9 +124,11 @@ def paired_bootstrap_statistic(
 ) -> Interval:
     """Interval for any paired statistic that is a function of a record index selection.
 
-    Used for CSMF accuracy, which is not a per-record score and so cannot be averaged.
     ``statistic(idx)`` receives an array of record positions and returns the difference
-    between the two arms computed on that resample.
+    between the two arms computed on that resample. Everything that varies with the sample
+    must be recomputed inside it, the reference distribution included — see
+    :func:`paired_csmf_difference`, which is the CSMF case done correctly and the one to use
+    rather than writing it by hand.
     """
     if n_records <= 0:
         raise MetricError("nothing to compare")
@@ -177,6 +181,58 @@ def bootstrap_p_above_margin(
     return max(at_or_below, 1) / n_bootstrap
 
 
+def paired_csmf_difference(
+    predictions_a: PredictionSet,
+    predictions_b: PredictionSet,
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
+    *,
+    method: str = PROBABILITY,
+    level: float = H1_LEVEL,
+    n_bootstrap: int = N_BOOTSTRAP,
+    seed: int = 0,
+) -> Interval:
+    """Interval for the CSMF-accuracy difference ``a - b``, resampling records jointly.
+
+    This exists because CSMF accuracy is not a per-record score, so it cannot go through
+    :func:`paired_bootstrap` — and because the obvious way to write it by hand is wrong. The
+    reference CSMF is estimated from the same records as the predictions, so it must be
+    **recomputed on every resample**. Holding it fixed at the full sample treats the true
+    cause distribution as known and misstates the interval.
+
+    Both arms must cover the same records; B is reordered to match A if needed, so the
+    comparison stays paired.
+    """
+    if set(predictions_a.record_ids) != set(predictions_b.record_ids):
+        raise MetricError(
+            "a paired CSMF comparison needs both arms scored on the same records; "
+            f"{len(set(predictions_a.record_ids) ^ set(predictions_b.record_ids))} differ"
+        )
+    position = {r: i for i, r in enumerate(predictions_b.record_ids)}
+    order = [position[r] for r in predictions_a.record_ids]
+    probs_a = predictions_a.probs
+    probs_b = predictions_b.probs[order]
+
+    missing = [r for r in predictions_a.record_ids if r not in truth]
+    if missing:
+        raise MetricError(f"{len(missing)} record(s) have no reference cause: {missing[:5]}")
+    truth_index = np.array(
+        [label_space.index(truth[r]) for r in predictions_a.record_ids], dtype=np.int64
+    )
+    n_causes = len(label_space)
+
+    def difference(idx: np.ndarray) -> float:
+        counts = np.bincount(truth_index[idx], minlength=n_causes).astype(np.float64)
+        reference = counts / counts.sum()
+        return csmf_accuracy(csmf_from_probs(probs_a[idx], method=method), reference) - (
+            csmf_accuracy(csmf_from_probs(probs_b[idx], method=method), reference)
+        )
+
+    return paired_bootstrap_statistic(
+        difference, len(predictions_a), level=level, n_bootstrap=n_bootstrap, seed=seed
+    )
+
+
 def h1_outcome(
     interval: Interval, *, margin: float = H1_MARGIN, superior: bool | None = None
 ) -> Outcome:
@@ -194,6 +250,10 @@ def h1_outcome(
     Superiority is a formal, corrected test. "Ruled out" is a descriptive statement about
     the 97.5% upper bound. "Inconclusive" is the remainder, and it is a distinct answer from
     "no effect" — the plan requires it to be reported as such rather than read as a null.
+
+    Boundaries are strict: an interval whose bound sits exactly on the margin is
+    inconclusive, not a win and not a rule-out. That is the conservative reading and it is
+    fixed here so it cannot be decided at reporting time.
     """
     if superior if superior is not None else interval.low > margin:
         return Outcome.SUPERIOR
@@ -203,7 +263,10 @@ def h1_outcome(
 
 
 def csmf_non_inferior(interval: Interval, *, margin: float = H5_CSMF_MARGIN) -> bool:
-    """H5: the CSMF difference (arm minus comparator) must not fall below ``-margin``."""
+    """H5: the CSMF difference (arm minus comparator) must not fall below ``-margin``.
+
+    Strict, matching :func:`h1_outcome`: a lower bound sitting exactly on ``-margin`` fails.
+    """
     return interval.low > -margin
 
 

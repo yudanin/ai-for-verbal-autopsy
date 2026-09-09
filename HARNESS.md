@@ -55,11 +55,16 @@ paragraph exists so it is not mistaken for a check.
 
 ## 3. Folds
 
-Generated once, cause-stratified, duplicate-aware; written to `data/folds/folds_v1.csv`
+Generated once, cause-stratified, group-aware; written to `data/folds/folds_v1.csv`
 with a `.meta.yaml` and a hash. Every pipeline card cites the same hash, which is what
 makes A6 − A3 a paired difference with a confidence interval rather than two unrelated
 numbers. Implemented in `va/folds.py`; `va folds show <path>` prints any fold file, and
 reading one re-checks its hash.
+
+"Generated once" is enforced, not merely stated: `write_folds()` refuses to overwrite an
+existing scheme unless asked explicitly. Replacing a file already cited by a card, or already
+used to produce stored results, is what makes a paired comparison quietly stop being one —
+write `folds_v2` instead and let the two hashes record that something changed.
 
 Four properties, and why each is there:
 
@@ -241,7 +246,11 @@ difference to sit above −5 points.
 
 **CSMF intervals are bootstrapped, not taken across folds.** Five outer folds give five
 numbers — too thin. Bootstrap records within the pooled out-of-fold predictions, resampling
-the same records for both arms so the comparison stays paired. Report CCCSMF alongside:
+the same records for both arms so the comparison stays paired. Use
+`metrics.paired_csmf_difference()` rather than writing it by hand: the reference CSMF is
+estimated from the same records as the predictions, so it must be recomputed on every
+resample. Holding it fixed at the full sample treats the true cause distribution as known
+and misstates the interval — which is the natural way to write it wrong. Report CCCSMF alongside:
 CSMF accuracy floors near 0.632 for random assignment, so 5 points near the top of that scale
 is a larger real difference than it looks.
 

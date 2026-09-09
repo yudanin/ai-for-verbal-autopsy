@@ -25,7 +25,13 @@ N_BINS = 10
 
 @dataclass(frozen=True)
 class Bin:
-    """One bin of a reliability curve."""
+    """One bin of a reliability curve.
+
+    Bins are right-closed — ``(lower, upper]`` — with one exception: the first bin also
+    includes its lower edge, so a confidence of exactly 0 has somewhere to go. In practice a
+    probability vector over *C* causes has a maximum of at least ``1/C``, so the first bins
+    are usually empty.
+    """
 
     lower: float
     upper: float

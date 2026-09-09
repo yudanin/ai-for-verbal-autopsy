@@ -16,7 +16,7 @@ What exists:
 - `va/pipelines/base.py` — the plugin interface, `Capabilities`, and the A6/A7 guard
 - `va/pipelines/null.py` — the two null pipelines (the arms that must lose)
 - `va/metrics/` — agreement, CSMF accuracy, CCCSMF, calibration, and the comparison layer
-  (paired bootstrap, Holm, the three-way H1 rule)
+  (paired bootstrap, Holm–Bonferroni, the three-way H1 rule)
 - `va/policy.py` — the single abstention policy; the 0.4 cutoff lives here, not in an engine
 - `va/folds.py` — cause-stratified, group-aware, nested fold construction, hashed
 - data policy enforced by a pre-commit hook and a CI job
@@ -123,3 +123,6 @@ literature, not read off the data. Before it is used for anything reportable:
 ```bash
 uv run va labels verify phmrc_adult_gs34 --data <path-to-IHME-csv> --column gs_reporting
 ```
+
+The file is read as `latin-1`, which the IMMCMC codebook needs; pass `--encoding` for
+anything else. A UTF-8 byte-order mark on the header is handled.

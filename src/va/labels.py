@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -36,7 +37,7 @@ class LabelSpace:
     def __post_init__(self) -> None:
         if not self.causes:
             raise ValueError(f"label space {self.id!r} is empty")
-        dupes = sorted({c for c in self.causes if self.causes.count(c) > 1})
+        dupes = sorted(c for c, k in Counter(self.causes).items() if k > 1)
         if dupes:
             raise ValueError(f"label space {self.id!r} has duplicate causes: {dupes}")
         blank = [c for c in self.causes if not c.strip()]

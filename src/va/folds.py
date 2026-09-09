@@ -1,4 +1,4 @@
-"""Fold construction: cause-stratified, duplicate-aware, generated once, hashed.
+"""Fold construction: cause-stratified, group-aware, generated once, hashed.
 
 The fold file is the artifact that makes A6 − A3 a *paired* difference. Every arm scores
 the same records under the same partition, and every pipeline card cites the same hash, so
@@ -218,7 +218,7 @@ def build_folds(
         raise FoldError(f"{len(ids)} record ids for {len(strata)} strata")
     if not ids:
         raise FoldError("no records to fold")
-    duplicates = sorted({r for r in ids if ids.count(r) > 1})
+    duplicates = sorted(r for r, k in Counter(ids).items() if k > 1)
     if duplicates:
         raise FoldError(f"duplicate record ids: {duplicates[:5]}")
 
@@ -255,32 +255,36 @@ def build_folds(
 
     holdout_groups: set[str] = set()
     outer_of_group: dict[str, int] = {}
+    # Where the continuous deal starts. Seeded, so different seeds give different schemes.
+    position = int(rng.integers(0, config.n_outer))
     for code in sorted(by_stratum):
         shuffled = _shuffled(by_stratum[code], rng)
         n_holdout = int(round(len(shuffled) * config.holdout_fraction))
         holdout_groups.update(shuffled[:n_holdout])
-        # Round-robin the remainder, offset per stratum so fold 0 does not collect every
-        # stratum's first group and end up systematically larger.
-        rest = shuffled[n_holdout:]
-        offset = int(rng.integers(0, config.n_outer))
-        for position, g in enumerate(rest):
-            outer_of_group[g] = (position + offset) % config.n_outer
+        # Deal the remainder round-robin, with the position carried ACROSS strata rather
+        # than restarting (or taking a random offset) per stratum. Restarting makes fold 0
+        # collect every stratum's first group; a per-stratum random offset fixes that on
+        # average but lets two strata collide, which with few groups per stratum can leave a
+        # fold empty. A continuous deal balances fold sizes exactly and cannot collide.
+        for g in shuffled[n_holdout:]:
+            outer_of_group[g] = position % config.n_outer
+            position += 1
 
     inner_of_group: dict[str, list[int]] = {
         g: [NOT_APPLICABLE] * config.n_outer for g in group_stratum
     }
     for outer in range(config.n_outer):
         inner_rng = np.random.default_rng([config.seed, outer])
+        inner_position = int(inner_rng.integers(0, config.n_inner))
         for code in sorted(by_stratum):
             trainable = [
                 g
                 for g in by_stratum[code]
                 if g not in holdout_groups and outer_of_group[g] != outer
             ]
-            shuffled = _shuffled(trainable, inner_rng)
-            offset = int(inner_rng.integers(0, config.n_inner))
-            for position, g in enumerate(shuffled):
-                inner_of_group[g][outer] = (position + offset) % config.n_inner
+            for g in _shuffled(trainable, inner_rng):
+                inner_of_group[g][outer] = inner_position % config.n_inner
+                inner_position += 1
 
     rows = tuple(
         Row(
@@ -358,17 +362,51 @@ def validate_folds(assignment: FoldAssignment) -> FoldAssignment:
             f"group(s) {names} are split across folds. Duplicates must share a fold, or a "
             "model trains on a record's twin and is scored on its sibling."
         )
+
+    # An empty fold is not a small fold: a CV loop over it scores nothing and reports a
+    # number anyway. It means the scheme asks for more folds than the data can fill.
+    empty_outer = [o for o in range(n_outer) if not assignment.outer_test(o)]
+    if empty_outer:
+        raise FoldError(
+            f"outer fold(s) {empty_outer} are empty. {len(assignment)} records over "
+            f"{n_outer} outer folds with a {assignment.config.holdout_fraction:.0%} holdout "
+            "cannot fill them; reduce n_outer or the holdout."
+        )
+    empty_inner = [
+        (o, i) for o in range(n_outer) for i in range(n_inner) if not assignment.inner_test(o, i)
+    ]
+    if empty_inner:
+        raise FoldError(
+            f"{len(empty_inner)} inner fold(s) are empty, first {empty_inner[0]}. "
+            f"Reduce n_inner below {n_inner}, or reduce n_outer."
+        )
     return assignment
 
 
-def write_folds(assignment: FoldAssignment, path: str | Path) -> tuple[Path, Path]:
+def write_folds(
+    assignment: FoldAssignment, path: str | Path, *, overwrite: bool = False
+) -> tuple[Path, Path]:
     """Write ``folds_vN.csv`` and its ``.meta.yaml``. Returns both paths.
 
     The CSV carries record ids, group ids, an opaque stratum code and fold numbers. It
     never carries a cause name; see the module docstring.
+
+    Refuses to overwrite an existing fold file unless ``overwrite=True``. A fold scheme is
+    generated once: silently replacing one already cited by a pipeline card, or already used
+    to produce stored results, is precisely what makes A6 - A3 stop being a paired
+    difference. Write the new scheme to ``folds_v2.csv`` instead, and let the two hashes
+    record that something changed.
     """
     path = Path(path)
     meta_path = path.with_suffix(".meta.yaml")
+    if not overwrite:
+        existing = [p for p in (path, meta_path) if p.exists()]
+        if existing:
+            raise FoldError(
+                f"{', '.join(p.name for p in existing)} already exist(s). A fold scheme is "
+                "generated once; results already produced against it would stop being "
+                "comparable. Write folds_v2 instead, or pass overwrite=True deliberately."
+            )
     path.parent.mkdir(parents=True, exist_ok=True)
 
     n_outer = assignment.config.n_outer
@@ -421,8 +459,21 @@ def read_folds(path: str | Path) -> FoldAssignment:
         raise FoldError(f"{path} has no {meta_path.name}; the hash cannot be checked")
     with meta_path.open(encoding="utf-8") as fh:
         meta = yaml.safe_load(fh)
-
-    config = FoldConfig(**meta["config"])
+    if not isinstance(meta, dict):
+        raise FoldError(f"{meta_path.name} is not a mapping")
+    for key in ("version", "hash", "config"):
+        if key not in meta:
+            raise FoldError(f"{meta_path.name} is missing {key!r}")
+    if meta["version"] != FOLD_FILE_VERSION:
+        raise FoldError(
+            f"{meta_path.name} is fold-file version {meta['version']}, this code reads "
+            f"version {FOLD_FILE_VERSION}. Columns and hash payload may differ between "
+            "versions, so reading it here could misparse silently."
+        )
+    try:
+        config = FoldConfig(**meta["config"])
+    except TypeError as exc:
+        raise FoldError(f"{meta_path.name} has an unreadable config block: {exc}") from exc
     expected = ["record_id", "group", "stratum_code", "holdout", "outer"]
     expected += [f"inner_o{o}" for o in range(config.n_outer)]
     rows: list[Row] = []
