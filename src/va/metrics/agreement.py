@@ -91,11 +91,7 @@ def individual_agreement(
         raise MetricError(f"{len(predicted)} predictions for {len(reference)} reference causes")
     if not predicted:
         raise MetricError("nothing to score")
-    answered = (
-        np.ones(len(predicted), dtype=bool) if abstain is None else ~np.asarray(abstain, dtype=bool)
-    )
-    if answered.shape != (len(predicted),):
-        raise MetricError(f"abstain has shape {answered.shape}, expected ({len(predicted)},)")
+    answered = _answered_mask(abstain, len(predicted))
 
     matched = np.array([p == r for p, r in zip(predicted, reference, strict=True)])
     agreed = matched & answered

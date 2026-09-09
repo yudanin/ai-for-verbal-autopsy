@@ -200,3 +200,36 @@ def test_requires_oof_inputs_only_valid_for_meta_learners():
         consumes=frozenset({PREDICTIONS}),
         requires_oof_inputs=True,
     )
+
+
+def test_a_trained_arm_without_labels_is_refused():
+    """`trains=True` is a claim the harness acts on: it is why P3-P7 need folds and P1/P2
+    do not. An arm that declares it must be handed labels."""
+
+    class Trained(Pipeline):
+        id = "P_trained"
+        version = "1.0.0"
+        capabilities = Capabilities(
+            trains=True, is_conventional=False, consumes=frozenset({STRUCTURED})
+        )
+
+        def predict(self, data, *, stage, fold_id=None):  # pragma: no cover - not reached
+            raise AssertionError("predict should not be reached")
+
+    with pytest.raises(PipelineError, match="given no labels"):
+        Trained(SPACE).fit(RECORDS)
+
+
+def test_a_trained_arm_must_implement_fit():
+    class Incomplete(Pipeline):
+        id = "P_incomplete"
+        version = "1.0.0"
+        capabilities = Capabilities(
+            trains=True, is_conventional=False, consumes=frozenset({STRUCTURED})
+        )
+
+        def predict(self, data, *, stage, fold_id=None):  # pragma: no cover - not reached
+            raise AssertionError("predict should not be reached")
+
+    with pytest.raises(NotImplementedError, match="has no _fit"):
+        Incomplete(SPACE).fit(RECORDS, ["Malaria"] * len(RECORDS))

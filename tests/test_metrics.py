@@ -723,3 +723,47 @@ def test_csmf_accuracy_is_one_for_a_perfect_match_whatever_the_distribution():
         np.array([0.4, 0.3, 0.2, 0.1]),
     ):
         assert csmf_accuracy(truth, truth) == pytest.approx(1.0)
+
+
+# -- guards on the load-bearing artifacts -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "causes, message",
+    [
+        ((), "is empty"),
+        (("Malaria", "Malaria"), "duplicate causes"),
+        (("Malaria", "  "), "blank cause names"),
+    ],
+)
+def test_a_malformed_label_space_is_refused(causes, message):
+    """The cause list is hashed into every prediction's provenance; a duplicate or blank
+    entry would make column k ambiguous everywhere downstream."""
+    with pytest.raises(ValueError, match=message):
+        LabelSpace(id="bad", version="1", causes=causes, verified=False, source="x")
+
+
+def test_csmf_from_probs_rejects_degenerate_input():
+    from va.metrics import csmf_from_probs
+
+    with pytest.raises(MetricError, match="non-empty 2-D"):
+        csmf_from_probs(np.zeros((0, 4)))
+    with pytest.raises(MetricError, match="non-empty 2-D"):
+        csmf_from_probs(np.zeros(4))
+    with pytest.raises(MetricError, match="carries no mass"):
+        csmf_from_probs(np.zeros((3, 4)))
+
+
+@pytest.mark.parametrize(
+    "call, message",
+    [
+        (lambda: individual_agreement([], []), "nothing to score"),
+        (lambda: individual_agreement(["a"], ["a", "b"]), "predictions for"),
+        (lambda: individual_agreement(["a"], ["a"], abstain=[True, False]), "abstain has shape"),
+        (lambda: per_cause_sensitivity(["a"], ["a", "b"], SPACE4), "predictions for"),
+        (lambda: discordance([], [], []), "nothing to score"),
+    ],
+)
+def test_agreement_input_guards(call, message):
+    with pytest.raises(MetricError, match=message):
+        call()
