@@ -15,7 +15,7 @@ reports coverage beside it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -50,15 +50,33 @@ class ThresholdPolicy:
         return predictions.probs.max(axis=1) < self.cutoff
 
     def apply(self, predictions: PredictionSet) -> PredictionSet:
-        """Return a copy of ``predictions`` carrying this policy's abstention flags."""
+        """Return a copy of ``predictions`` carrying this policy's flags and its name.
+
+        Refuses a set a policy has already been applied to. The check is on the recorded
+        policy name, not on whether any flag is set: a policy that happened to abstain on
+        nothing has still been applied, and re-thresholding it would put two rules in one
+        table just as surely.
+        """
+        already = predictions.provenance.abstention_policy
+        if already is not None:
+            raise PolicyError(
+                f"{predictions.provenance.model_id} already carries abstention policy "
+                f"{already!r}. The policy layer decides once, or two different rules end up "
+                "in one table. Re-threshold the engine's output instead."
+            )
         if np.any(predictions.abstain):
             raise PolicyError(
-                f"{predictions.provenance.model_id} arrived with abstention flags already set. "
-                "Engines must emit abstain=False; the policy layer is the only place that "
-                "decides, or two different rules end up in one table."
+                f"{predictions.provenance.model_id} arrived with abstention flags already set "
+                "but no policy recorded. Engines must emit abstain=False."
             )
-        return predictions.with_abstain(self.decide(predictions))
+        thresholded = predictions.with_abstain(self.decide(predictions))
+        return replace(
+            thresholded,
+            provenance=replace(thresholded.provenance, abstention_policy=self.name),
+        )
 
 
-#: Never abstain — for arms and analyses that report over every record.
+#: Never abstain. This is the no-cutoff sensitivity analysis, mirroring the anchor study's
+#: S4 table: the same arms scored with the threshold switched off, reported beside the
+#: cutoff results rather than instead of them.
 ANSWER_ALWAYS = ThresholdPolicy(cutoff=0.0, name="answer-always")

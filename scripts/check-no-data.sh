@@ -50,6 +50,27 @@ while IFS= read -r file; do
   fi
 done <<< "$FILES"
 
+# Fold meta files are YAML, so the extension check above does not see them. The risk is
+# narrow and specific: a fold meta written with public_strata=true carries the stratum ->
+# cause map, which turns the fold CSV beside it into a record-id-to-cause table. YAML is not
+# blocked wholesale — label_spaces/*.yaml must stay committable.
+while IFS= read -r file; do
+  [ -z "$file" ] && continue
+  case "$file" in
+    data/folds/*.meta.yaml|data/folds/*.meta.yml) ;;
+    *) continue ;;
+  esac
+  [ -f "$file" ] || continue
+  if grep -qE '^stratum_names:[[:space:]]*(\[[[:space:]]*[^][:space:]]|$)' "$file"; then
+    echo "BLOCKED: $file"
+    echo "  This fold meta carries a stratum -> cause map, which makes the fold file beside"
+    echo "  it a record-id-to-cause table (DATA_POLICY.md). Rebuild it with"
+    echo "  public_strata=false, or if the taxonomy is genuinely public, commit with"
+    echo "  --no-verify and say so in the commit message."
+    fail=1
+  fi
+done <<< "$FILES"
+
 if [ "$fail" -ne 0 ]; then
   echo
   echo "Refusing to proceed. If you are certain this file is safe, say so explicitly:"

@@ -67,8 +67,29 @@ def test_answer_always_never_abstains():
 
 def test_applying_twice_is_refused():
     once = ThresholdPolicy().apply(make_predictions())
-    with pytest.raises(PolicyError, match="already set"):
+    with pytest.raises(PolicyError, match="already carries abstention policy"):
         ThresholdPolicy(cutoff=0.9).apply(once)
+
+
+def test_a_policy_that_abstained_on_nothing_still_counts_as_applied():
+    """The guard is on the recorded policy, not on whether any flag happens to be set."""
+    once = ANSWER_ALWAYS.apply(make_predictions())
+    assert not np.any(once.abstain)
+    with pytest.raises(PolicyError, match="already carries abstention policy"):
+        ThresholdPolicy().apply(once)
+
+
+def test_the_policy_name_is_recorded_in_provenance():
+    predictions = make_predictions()
+    assert predictions.provenance.abstention_policy is None
+    assert ThresholdPolicy().apply(predictions).provenance.abstention_policy == "anchor-0.4"
+    assert ANSWER_ALWAYS.apply(predictions).provenance.abstention_policy == "answer-always"
+
+
+def test_flags_set_without_a_policy_are_refused():
+    rogue = make_predictions(abstain=[True, False, False, False])
+    with pytest.raises(PolicyError, match="no policy recorded"):
+        ThresholdPolicy().apply(rogue)
 
 
 def test_a_cutoff_outside_the_unit_interval_is_refused():

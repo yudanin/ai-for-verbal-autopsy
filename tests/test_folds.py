@@ -299,3 +299,133 @@ def test_asking_for_a_fold_that_does_not_exist_is_refused():
         assignment.outer_test(9)
     with pytest.raises(FoldError, match="inner fold 9"):
         assignment.inner_test(0, 9)
+
+
+# -- inner-fold invariants ---------------------------------------------------------
+
+
+def _rebuild(assignment, index, **changes):
+    from dataclasses import replace
+
+    rows = list(assignment.rows)
+    rows[index] = replace(rows[index], **changes)
+    return replace(assignment, rows=tuple(rows))
+
+
+def test_a_group_split_across_inner_folds_is_rejected():
+    """Outer-only group checking would let a twin sit in inner-train and inner-test."""
+    ids, strata = make_population(n=200)
+    groups = [f"g{i // 2:03d}" for i in range(len(ids))]
+    strata = [strata[(i // 2) * 2] for i in range(len(ids))]
+    assignment = build_folds(ids, strata, groups=groups)
+
+    first = next(i for i, r in enumerate(assignment.rows) if not r.holdout)
+    twin = next(
+        i
+        for i, r in enumerate(assignment.rows)
+        if r.group == assignment.rows[first].group and i != first
+    )
+    inner = list(assignment.rows[twin].inner)
+    other = next(o for o in range(assignment.config.n_outer) if inner[o] != NOT_APPLICABLE)
+    inner[other] = (inner[other] + 1) % assignment.config.n_inner
+    broken = _rebuild(assignment, twin, inner=tuple(inner))
+
+    with pytest.raises(FoldError, match="split across folds"):
+        validate_folds(broken)
+
+
+def test_a_training_record_with_no_inner_assignment_is_rejected():
+    ids, strata = make_population(n=120)
+    assignment = build_folds(ids, strata)
+    row = next(i for i, r in enumerate(assignment.rows) if not r.holdout)
+    inner = list(assignment.rows[row].inner)
+    other = next(o for o in range(assignment.config.n_outer) if inner[o] != NOT_APPLICABLE)
+    inner[other] = NOT_APPLICABLE
+    with pytest.raises(FoldError, match="outside 0.."):
+        validate_folds(_rebuild(assignment, row, inner=tuple(inner)))
+
+
+def test_an_out_of_range_inner_fold_is_rejected():
+    ids, strata = make_population(n=120)
+    assignment = build_folds(ids, strata)
+    row = next(i for i, r in enumerate(assignment.rows) if not r.holdout)
+    inner = list(assignment.rows[row].inner)
+    other = next(o for o in range(assignment.config.n_outer) if inner[o] != NOT_APPLICABLE)
+    inner[other] = 99
+    with pytest.raises(FoldError, match="inner fold 99"):
+        validate_folds(_rebuild(assignment, row, inner=tuple(inner)))
+
+
+def test_a_holdout_row_carrying_inner_assignments_is_rejected():
+    ids, strata = make_population(n=120)
+    assignment = build_folds(ids, strata)
+    row = next(i for i, r in enumerate(assignment.rows) if r.holdout)
+    inner = list(assignment.rows[row].inner)
+    inner[0] = 0
+    with pytest.raises(FoldError, match="takes no part in the inner loop"):
+        validate_folds(_rebuild(assignment, row, inner=tuple(inner)))
+
+
+# -- hash coverage and mixed groups -------------------------------------------------
+
+
+def test_the_hash_covers_the_stratum_name_map():
+    from dataclasses import replace
+
+    ids, strata = make_population(n=120)
+    assignment = build_folds(ids, strata, config=FoldConfig(public_strata=True))
+    renamed = replace(assignment, stratum_names=("ZZZ",) + assignment.stratum_names[1:])
+    assert renamed.hash != assignment.hash
+
+
+def test_mixed_stratum_groups_are_recorded_and_reported():
+    ids = [f"r{i}" for i in range(12)]
+    strata = ["AIDS", "AIDS", "TB"] + ["Malaria"] * 9
+    groups = ["g0", "g0", "g0"] + [f"g{i}" for i in range(1, 10)]
+    assignment = build_folds(
+        ids, strata, groups=groups, config=FoldConfig(n_outer=2, n_inner=2, holdout_fraction=0.0)
+    )
+    assert assignment.mixed_groups == ("g0",)
+    assert "placed by majority" in coverage_report(assignment)
+
+
+def test_a_mixed_group_tie_break_does_not_depend_on_input_order():
+    """`Counter.most_common` breaks ties by insertion order — the caller's record order,
+    which is the one thing `_shuffled` sorts to keep out of the result. A tied group must
+    land in the same stratum bucket, and so the same fold, either way round."""
+    ids = [f"r{i}" for i in range(20)]
+    groups = ["g0", "g0"] + [f"g{i}" for i in range(1, 19)]
+    filler = ["Alpha"] * 9 + ["Beta"] * 9
+    config = FoldConfig(n_outer=2, n_inner=2, holdout_fraction=0.0)
+
+    forward = build_folds(ids, ["Alpha", "Beta", *filler], groups=groups, config=config)
+    backward = build_folds(ids, ["Beta", "Alpha", *filler], groups=groups, config=config)
+
+    placement = lambda a: {r.group: r.outer for r in a.rows}  # noqa: E731
+    assert placement(forward) == placement(backward)
+    assert forward.mixed_groups == ("g0",) == backward.mixed_groups
+
+
+# -- malformed files ----------------------------------------------------------------
+
+
+def test_a_missing_column_raises_a_fold_error_not_a_key_error(tmp_path):
+    ids, strata = make_population(n=60)
+    csv_path, _ = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    lines = csv_path.read_text().splitlines()
+    lines[0] = lines[0].replace("stratum_code", "stratum")
+    csv_path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(FoldError, match="missing column"):
+        read_folds(csv_path)
+
+
+def test_a_non_numeric_fold_value_raises_a_fold_error(tmp_path):
+    ids, strata = make_population(n=60)
+    csv_path, _ = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    lines = csv_path.read_text().splitlines()
+    fields = lines[1].split(",")
+    fields[2] = "not-a-number"
+    lines[1] = ",".join(fields)
+    csv_path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(FoldError, match="line 2"):
+        read_folds(csv_path)

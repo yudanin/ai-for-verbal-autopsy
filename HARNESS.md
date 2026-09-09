@@ -4,9 +4,9 @@ Shared policy every arm inherits. Pipeline cards point here instead of restating
 five students, ten cards and fifteen weeks otherwise means ten drifting copies of the
 abstention rule.
 
-Status: M1. The output contract, the plugin interface, the metric layer and the abstention
-policy exist; the sections marked *(M2)*, *(M3)* … describe decisions already taken but not
-yet implemented.
+Status: M2. The output contract, the plugin interface, the metric layer, the abstention
+policy and fold construction exist; the sections marked *(M3)*, *(M4)* … describe decisions
+already taken but not yet implemented.
 
 ## 1. The output contract
 
@@ -45,6 +45,14 @@ P1/P2 need no out-of-fold treatment: they do not train on our labels. That is wh
 Standard phrasing for tables and cards: *selected on development folds (tuning/selection
 data) via nested cross-validation.*
 
+**These boundaries are currently labelled, not enforced.** `Provenance` requires a `fold_id`
+for OOF and OUTER, and reports carry the stage — but nothing yet checks that an OUTER
+prediction's records equal `outer_test(k)`, that a DEV set excludes holdout ids, or that the
+holdout is touched once. `fold_scheme_hash` is carried and never compared against a
+`FoldAssignment.hash`. `validate(expected_records=…)` is the primitive for all of it; the
+glue arrives with the runner in M3. Until then the guarantee is a convention, and this
+paragraph exists so it is not mistaken for a check.
+
 ## 3. Folds
 
 Generated once, cause-stratified, duplicate-aware; written to `data/folds/folds_v1.csv`
@@ -58,9 +66,14 @@ Four properties, and why each is there:
 | Property | Why |
 |---|---|
 | **Grouped** — duplicates and near-duplicates share a `group` and always land in the same fold | A near-duplicate split across the boundary lets a model train on a record's twin and score its sibling. It raises every arm's number and looks like success; no metric would reveal it |
-| **Stratified** — causes spread across folds as evenly as the counts allow | With 35 causes and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there |
+| **Stratified** — causes spread across folds as evenly as the counts allow | With the 35-cause study list and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there. (The shipped `phmrc_adult_gs34` space is a different, 34-cause list for the PHMRC stand-in data.) |
 | **Nested** — inner folds are written into the file, not regenerated at run time | An inner split that is not in the hashed artifact is not reproducible |
 | **Hashed** — over the assignment *and* the configuration | A changed knob is a changed scheme. Reading a file whose content no longer matches its recorded hash is refused, because every result produced against the old hash has stopped being comparable |
+
+**Grouping is supplied, not detected.** `build_folds` takes `groups` from the caller and
+defaults to one group per record, so today the scheme is group-*aware*, not duplicate-aware.
+Near-duplicate detection does not exist anywhere yet; it is an ingest task, unowned, and
+belongs on the same list as the WHO 2012 → WHO 2016 conversion.
 
 **Rare causes.** A cause with fewer records than folds cannot reach every fold. That is
 arithmetic, not a bug. `thin_strata()` reports which strata are missing from which folds,
@@ -91,8 +104,23 @@ rules in one table is the failure this prevents.
 Indeterminate output is a first-class endpoint, not a failure mode: undetermined cases are
 NCD-enriched (Chu 2025, ch. 5), so dropping them biases evaluation toward easy causes.
 
-**Causes are mapped before the threshold is applied, not after.** P1 and P2 emit ~61 WHO
-2016 causes that map down to our target list. Suppose two source causes each hold 0.30 and
+**Which rule applies where.** Abstention counts as **disagreement** in the primary
+agreement number: excluding abstained records would let an arm win by abstaining on
+everything hard. Per-cause sensitivity and CCC are **conditional on answering**, with
+coverage printed beside them — this follows the field's convention, where "Undetermined" is
+its own outcome rather than a wrong answer, and it stops a per-cause rate being dragged to
+zero by a policy decision rather than by the model. `discordance()` uses the primary rule,
+because it feeds the power calculation for the primary metric. Calibration ignores
+abstention entirely: it measures the raw probability the policy acts on.
+
+**Every arm is also reported with the cutoff switched off**, using `ANSWER_ALWAYS` — the
+no-cutoff sensitivity analysis, mirroring the anchor study's S4 table. Both sets of numbers
+are reported, not one instead of the other. `ArmReport.abstention_policy` records which run
+produced which, so the two can never be confused.
+
+**Causes are mapped before the threshold is applied, not after.** P1 and P2 emit ~61 of InterVA-5's 64 WHO
+2016 cause categories (`getIndivProb` returns columns 4:64), which map down to our target
+list. Suppose two source causes each hold 0.30 and
 both collapse into one of ours: before mapping the record abstains, after mapping it answers
 at 0.60. The order changes results, so it is fixed here — an arm maps into the target label
 space, emits the contract, and only then does the policy layer threshold it. The threshold
@@ -117,9 +145,9 @@ Four choices are pinned here, because each one changes the numbers:
 
 | Choice | Pinned as | Why |
 |---|---|---|
-| CSMF definition | probability-aggregated (mean of the vectors) | What openVA computes for InterVA-5 and InSilicoVA, so our numbers compare to the anchor study's 88%/83%. Defined identically for every arm, since all emit full vectors. Assignment-based counts are reported as a secondary view. |
-| Abstention | counts as disagreement | See §4. |
-| Per-cause rates | withheld below 10 reference records | A sensitivity of 0.33 on n=3 is noise printed as a number. The denominator is always shown. |
+| CSMF definition | probability-aggregated (mean of the vectors) | Defined identically for every arm, since all emit full vectors, which is what a cross-arm comparison needs. It is *close to* but not identical to what openVA reports: InSilicoVA's `getCSMF()` returns the posterior of a population-level CSMF parameter, not the mean of per-record posteriors, and InterVA-5's `CSMF5()` carries an Undetermined category ours does not. So comparisons to the anchor study's 88%/83% carry that caveat until the M3 runner lets us check both paths on the same records. |
+| Abstention | disagreement in the headline number; conditional-on-answering for per-cause rates and CCC | See §4. One report, two rules, each number saying which — so `sum(per-cause hits)` will not equal `n_agreed` whenever an arm abstains, by design. |
+| Per-cause rates | withheld below 10 *answered* records | A sensitivity of 0.33 on n=3 is noise printed as a number. Both denominators — reference records and answered records — are always shown, so the size of the abstention exclusion is visible. |
 | Paired intervals | 10,000 bootstrap replicates, records resampled jointly, seed recorded | Both arms scored the same records under the same fold file, so the difference is paired. Resampling independently would widen the interval for nothing. |
 
 ### What "chance" means, and what it does not
@@ -150,9 +178,17 @@ Settled 2026-09-05. The reasoning is in
 operative form the harness and the reports follow.
 
 **H1 family.** Two comparisons, both primary: P6.1 versus the best of A1–A3, and P6.2 versus
-the best of A1–A3. **Holm** correction across the family — smaller p-value at 0.025, larger
-at 0.05 only if the first passes. Both differences reported as **97.5% confidence
-intervals**.
+the best of A1–A3. **Holm–Bonferroni** (step-down Bonferroni) across the family: order the
+p-values, reject the smaller at 0.025, and the larger at 0.05 only if the first was rejected.
+It dominates single-step Bonferroni — rejects everything Bonferroni rejects and sometimes one
+more, at no cost — so there is no case for the single-step version.
+
+**Description and decision are kept apart.** Both differences are *always* reported with
+97.5% intervals, at a fixed level, so no reported interval's width depends on the other
+test's outcome. The superiority decision runs Holm–Bonferroni on p-values against the margin,
+from `bootstrap_p_above_margin()` — the share of paired bootstrap replicates at or below the
+margin. `mcnemar_p()` tests a different hypothesis (difference equal to zero) and must not be
+fed to `holm()`.
 
 **The comparator is pinned.** "Best of A1–A3" is the arm with the highest individual-level
 agreement *on the development folds*, selected once, before any outer-fold or holdout run.
@@ -161,17 +197,33 @@ It is not re-picked if the holdout ranking differs.
 **H1 margin: 3 percentage points** of individual-level agreement, from Chu 2025 (tuned
 LightGBM 0.665 to best fusion 0.695).
 
-**H1 is reported as a three-way outcome, not a binary one.** We are underpowered for a
-3-point effect: at n = 876 and α = 0.025, power is roughly 20–30%, and the smallest
-difference detectable at 80% power is about 5–6 points. Inflating the margin to what we can
-detect would be a number chosen for our convenience, so the margin stays at 3 and the
-decision rule absorbs the uncertainty:
+**H1 is reported as a three-way outcome, not a binary one.** Two different power questions
+live here and they must not be confused:
 
-| 97.5% CI for (A6 − best of A1–A3) | Conclusion |
+| Question | Function | 80%-power effect at n=876, 35% discordance |
+|---|---|---|
+| Is the difference distinguishable from **zero**? | `minimum_detectable_effect()` | 6.2 points |
+| Does the **superiority verdict** fire? | `minimum_effect_for_superiority()` | **9.2 points** |
+
+The rule tests the second. Superiority needs the interval to clear the *margin*, not zero, so
+the bar sits roughly one margin higher. Against Chu's 3-point prior:
+
+| True difference | P(superiority verdict) |
 |---|---|
-| Lower bound above 3 points | **Superiority.** H1 supported. |
-| Upper bound below 3 points | **Ruled out.** A relevant gain does not exist here. |
-| Interval spans 3 points | **Inconclusive.** Report the estimate and interval; not a null. |
+| 3 points | **0.01** |
+| 6 points | 0.23 |
+| 9 points | 0.78 |
+
+So "inconclusive" is the expected outcome, and under a true effect of zero the "ruled out"
+verdict fires only 23% of the time. Inflating the margin to what we can detect would be a
+number chosen for our convenience, so the margin stays at 3 and the decision rule absorbs the
+uncertainty:
+
+| Verdict | Rule |
+|---|---|
+| **Superiority** | Holm–Bonferroni rejects H₀: difference ≤ 3 points for that arm |
+| **Ruled out** | 97.5% upper bound below 3 points |
+| **Inconclusive** | Otherwise. Report the estimate and interval; this is not a null |
 
 The power calculation and its discordance assumption belong in the pre-registration. The
 discordance rate is the only unknown in it — measure it early on PHMRC.

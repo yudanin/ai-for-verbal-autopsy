@@ -46,7 +46,7 @@ Engines:
   and may be the strongest A6 variant.
 - **Greedy pairing is not assumed.** Individually-best models are not necessarily the best
   fusion partners; try 2–3 pairings on dev folds.
-- **Cause-list asymmetry is real.** P1/P2 emit ~60/64 WHO causes mapped down via the anchor
+- **Cause-list asymmetry is real.** P1/P2 emit ~61 of InterVA-5's 64 WHO causes, mapped down via the anchor
   study's S1/S3 tables; learned arms predict the target list directly. The baselines carry a
   mapping loss the learned arms do not. Say so in the analysis plan rather than letting a
   reader discover it.
@@ -64,9 +64,14 @@ P6.1 and P6.2 both carry H1. The family is two comparisons:
 * P6.1 versus the best of A1–A3
 * P6.2 versus the best of A1–A3
 
-**Holm** across the family: the smaller p-value is tested at 0.025, and the larger at 0.05
-only if the first passes. Since H1 is stated as a margin plus an interval, both differences
-are reported as **97.5% confidence intervals**.
+**Holm–Bonferroni** (step-down Bonferroni) across the family: the smaller p-value is tested
+at 0.025, and the larger at 0.05 only if the first passes. It dominates single-step
+Bonferroni at no cost, so there is no case for the single-step version.
+
+Description and decision are kept apart: both differences are always reported with **97.5%
+confidence intervals** at a fixed level, while the superiority decision runs Holm–Bonferroni
+on bootstrap p-values against the margin. That way no reported interval's level depends on
+the other test's outcome.
 
 **The comparator is pinned, not chosen later.** "Best of A1–A3" means the arm with the
 highest individual-level agreement *on the development folds*, selected once, before any
@@ -75,10 +80,11 @@ Selecting the comparator after seeing the result is the same error as selecting 
 variant after seeing the result.
 
 The cost of this choice is real and is stated here so it is not discovered later: testing
-twice moves the bar from a 95% to a 97.5% interval, which raises the smallest detectable
-difference from roughly 5.6 to roughly 6.2 points. A fixed-sequence test would have cost no
-power, but it requires a defensible ordering of the two variants in advance, and we do not
-have one strong enough to commit to.
+twice moves the first-step bar from a 95% to a 97.5% interval. Holm–Bonferroni gives the
+second arm the 95% bar back, but only when the first arm has already won — which, at our
+power, is rare. A fixed-sequence test would have cost no power at all, but it requires a
+defensible ordering of the two variants in advance, and we do not have one strong enough to
+commit to.
 
 ### 2. The H1 margin is 3 percentage points of individual-level agreement
 
@@ -107,10 +113,16 @@ Treated as a paired comparison over records, detectable difference depends on th
 discordance rate between the two arms. For models near 45% agreement, 25–45% discordance is
 the plausible range.
 
-| Labelled n | Power to detect 3 points (α = 0.025) | Smallest difference detectable at 80% power |
+| Labelled n | Smallest difference distinguishable from **zero** at 80% power | Smallest difference at which the **superiority verdict** fires at 80% power |
 |---|---|---|
-| 876 | ~20–30% | ~5–6 points |
-| 640 | ~15–25% | ~6–7 points |
+| 876 | 6.2 points | **9.2 points** |
+| 640 | 7.2 points | **10.2 points** |
+
+The second column is the one the decision rule uses, and it is the one that matters.
+Superiority requires the interval to clear the *margin*, not zero, so the bar sits roughly one
+margin higher. At Chu's 3-point prior the superiority verdict fires about **1%** of the time;
+at 6 points, 23%; at 9 points, 78%. Under a true effect of zero, "ruled out" fires 23% of the
+time. So "inconclusive" is the expected outcome whichever way the truth falls.
 
 The response is not to inflate the margin to something we can detect — that would be a
 number chosen for our convenience. The response is to pre-register a three-way outcome, so

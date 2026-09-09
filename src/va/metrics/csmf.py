@@ -5,12 +5,20 @@ Two definitions of a predicted CSMF are defensible, and they give different numb
 * **probability-aggregated** — the mean of the per-record probability vectors;
 * **assignment-based** — the fraction of records whose top cause is each cause.
 
-The harness pins the probability-aggregated form as canonical, for two reasons. openVA
-computes it that way for both InterVA-5 and InSilicoVA, so the anchor study's 88% and 83%
-are that kind and ours are comparable to them. And the output contract guarantees every
-arm emits a full vector, so it is defined identically for every arm rather than only for
-the ones that assign a single cause. The assignment-based form is available as a secondary
-view; a report may show both, but the primary table uses one.
+The harness pins the probability-aggregated form as canonical, because the output contract
+guarantees every arm emits a full vector, so it is defined identically for every arm rather
+than only for the ones that assign a single cause. That is what a cross-arm comparison needs.
+The assignment-based form is available as a secondary view; a report may show both, but the
+primary table uses one.
+
+It is *close to* what openVA reports, not identical, and the difference matters when quoting
+the anchor study's 88% and 83%. InSilicoVA's ``getCSMF()`` returns the posterior of a
+population-level CSMF parameter estimated by the sampler, not the mean of the per-record
+posteriors — the gap between those two is the point of the hierarchical model. InterVA-5's
+``CSMF5()`` is closer to probability-aggregation but carries an Undetermined category that
+ours does not, since abstention lives in the policy layer. Both paths should be checked
+against ours on the same records once the M3 runner exists; until then, comparisons to the
+anchor study carry this caveat.
 
 On the 0.632 constant: it is *not* the CSMF accuracy of any particular prediction against
 any particular truth. That number depends entirely on the true cause distribution — a

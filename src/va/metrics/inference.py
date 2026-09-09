@@ -9,8 +9,12 @@ Three properties are load-bearing:
   A6 minus A3 is a paired difference because both arms scored the same records under the
   same fold file; resampling them independently would throw that away and widen the
   interval for no reason.
-* **Corrected.** P6.1 and P6.2 both carry H1, so the family has two tests. Holm is applied
-  across the family, and intervals are reported at 97.5%.
+* **Corrected.** P6.1 and P6.2 both carry H1, so the family has two tests. Holm-Bonferroni
+  (step-down Bonferroni) is applied across the family. It dominates plain Bonferroni: it
+  rejects everything Bonferroni rejects and sometimes one more, at no cost. Description and
+  decision are kept apart — both differences are always reported with 97.5% intervals, at a
+  fixed level, while the superiority decision runs Holm-Bonferroni on p-values against the
+  margin. That way no reported interval's level depends on the other test's outcome.
 * **Three-way.** We are underpowered for a 3-point margin. An interval that includes zero
   and the margin is *inconclusive*, and saying so is not the same as reporting a null.
 """
@@ -28,8 +32,11 @@ from va.metrics.csmf import MetricError
 #: Bootstrap replicates for a paired difference interval.
 N_BOOTSTRAP = 10_000
 
-#: Interval level for the H1 family: two tests under Holm.
+#: Level at which both H1 differences are always reported. Fixed, for description.
 H1_LEVEL = 0.975
+
+#: Family-wise error rate for the H1 family, spent by Holm-Bonferroni across its members.
+H1_ALPHA = 0.05
 
 #: Pre-registered H1 margin, in points of individual-level agreement (Chu 2025).
 H1_MARGIN = 0.03
@@ -138,14 +145,57 @@ def paired_bootstrap_statistic(
     )
 
 
-def h1_outcome(interval: Interval, *, margin: float = H1_MARGIN) -> Outcome:
+def bootstrap_p_above_margin(
+    values_a: Sequence[float],
+    values_b: Sequence[float],
+    *,
+    margin: float = H1_MARGIN,
+    n_bootstrap: int = N_BOOTSTRAP,
+    seed: int = 0,
+) -> float:
+    """One-sided bootstrap p-value for H0: ``mean(a - b) <= margin``.
+
+    This is the p-value the H1 family is corrected on. :func:`mcnemar_p` tests a different
+    hypothesis — difference equal to zero — and feeding it to :func:`holm` would correct the
+    wrong family. The estimate is the share of paired replicates that fall at or below the
+    margin, floored at ``1 / n_bootstrap`` so a p-value is never reported as exactly zero.
+    """
+    a = np.asarray(values_a, dtype=np.float64)
+    b = np.asarray(values_b, dtype=np.float64)
+    if a.shape != b.shape:
+        raise MetricError(f"paired comparison needs equal lengths: {a.shape} vs {b.shape}")
+    if a.size == 0:
+        raise MetricError("nothing to compare")
+
+    rng = np.random.default_rng(seed)
+    diff = a - b
+    n = a.size
+    at_or_below = 0
+    for _ in range(n_bootstrap):
+        if diff[rng.integers(0, n, size=n)].mean() <= margin:
+            at_or_below += 1
+    return max(at_or_below, 1) / n_bootstrap
+
+
+def h1_outcome(
+    interval: Interval, *, margin: float = H1_MARGIN, superior: bool | None = None
+) -> Outcome:
     """The pre-registered three-way verdict.
 
-    Superior when the whole interval sits above the margin; ruled out when the whole
-    interval sits below it; inconclusive when the interval spans it. "Inconclusive" is a
-    distinct answer from "no effect", and the plan requires it to be reported as such.
+    Args:
+        interval: the paired difference and its 97.5% interval, used for description and
+            for the "ruled out" arm of the rule.
+        margin: the pre-registered H1 margin.
+        superior: the Holm-Bonferroni decision for this family member, from
+            :func:`holm` run on :func:`bootstrap_p_above_margin` values. When omitted the
+            interval's own lower bound is used, which is correct only for a single test
+            outside the family.
+
+    Superiority is a formal, corrected test. "Ruled out" is a descriptive statement about
+    the 97.5% upper bound. "Inconclusive" is the remainder, and it is a distinct answer from
+    "no effect" — the plan requires it to be reported as such rather than read as a null.
     """
-    if interval.low > margin:
+    if superior if superior is not None else interval.low > margin:
         return Outcome.SUPERIOR
     if interval.high < margin:
         return Outcome.RULED_OUT
@@ -182,12 +232,16 @@ class HolmResult:
     rejected: bool
 
 
-def holm(p_values: dict[str, float], *, alpha: float = 0.05) -> list[HolmResult]:
-    """Holm step-down correction across a family of tests.
+def holm(p_values: dict[str, float], *, alpha: float = H1_ALPHA) -> list[HolmResult]:
+    """Holm-Bonferroni step-down correction across a family of tests.
 
     With the two-member H1 family this means: test the smaller p-value at ``alpha/2``, and
-    the larger at ``alpha`` only if the first passes. Holm is uniformly at least as powerful
-    as Bonferroni and needs no independence assumption. Results come back sorted by p-value.
+    the larger at ``alpha`` only if the first passes. It is uniformly at least as powerful as
+    plain Bonferroni and needs no independence assumption, so there is no case for the
+    single-step version. Results come back sorted by p-value.
+
+    Feed it :func:`bootstrap_p_above_margin` values, not :func:`mcnemar_p` values: the H1
+    hypothesis is about the margin, not about zero.
     """
     if not p_values:
         raise MetricError("Holm needs at least one test")
@@ -214,10 +268,16 @@ def holm(p_values: dict[str, float], *, alpha: float = 0.05) -> list[HolmResult]
 def minimum_detectable_effect(
     n: int, discordance_rate: float, *, alpha: float = 0.025, power: float = 0.80
 ) -> float:
-    """The smallest paired difference detectable at the given power.
+    """The smallest paired difference distinguishable from ZERO at the given power.
 
-    This is the calculation behind the power table in HARNESS.md §6. Feed it a *measured*
-    discordance rate as soon as two arms exist, rather than the assumed 0.25-0.45 range.
+    Note what this does and does not answer. It is the classical minimum detectable effect,
+    against a null of no difference. Our pre-registered rule does not test that hypothesis —
+    it asks whether the difference clears the margin. Use
+    :func:`minimum_effect_for_superiority` for the power of the rule we actually run; the two
+    differ by roughly the margin, which is not a rounding error.
+
+    Feed it a *measured* discordance rate as soon as two arms exist, rather than the assumed
+    0.25-0.45 range.
     """
     if n <= 0:
         raise MetricError("n must be positive")
@@ -226,6 +286,56 @@ def minimum_detectable_effect(
     z_alpha = _normal_quantile(1.0 - alpha / 2.0)
     z_power = _normal_quantile(power)
     return (z_alpha + z_power) * np.sqrt(discordance_rate / n)
+
+
+def minimum_effect_for_superiority(
+    n: int,
+    discordance_rate: float,
+    *,
+    margin: float = H1_MARGIN,
+    alpha: float = 0.025,
+    power: float = 0.80,
+) -> float:
+    """The smallest true difference at which the *superiority verdict* fires, at given power.
+
+    This is the power of the rule the pre-registration actually runs. Superiority requires
+    the interval to clear ``margin``, not zero, so this sits roughly ``margin`` above
+    :func:`minimum_detectable_effect`: about 9.2 points at n=876 and 35% discordance, against
+    6.2 for the test-versus-zero question.
+
+    That gap is the reason HARNESS.md §6 reports both numbers. Quoting only the
+    test-versus-zero figure would describe a hypothesis the decision rule does not test.
+    """
+    return margin + minimum_detectable_effect(n, discordance_rate, alpha=alpha, power=power)
+
+
+def superiority_power(
+    true_difference: float,
+    n: int,
+    discordance_rate: float,
+    *,
+    margin: float = H1_MARGIN,
+    alpha: float = 0.025,
+) -> float:
+    """Probability the superiority verdict fires, given a true difference.
+
+    Normal approximation, same one :func:`minimum_detectable_effect` uses. At the margin
+    itself this is close to ``alpha / 2`` by construction: a true effect exactly equal to the
+    margin is not a detectable exceedance of it.
+    """
+    if n <= 0:
+        raise MetricError("n must be positive")
+    if not 0.0 < discordance_rate <= 1.0:
+        raise MetricError(f"discordance rate must lie in (0, 1], got {discordance_rate}")
+    se = np.sqrt(discordance_rate / n)
+    z_alpha = _normal_quantile(1.0 - alpha / 2.0)
+    return float(_normal_cdf((true_difference - margin) / se - z_alpha))
+
+
+def _normal_cdf(z: float) -> float:
+    from math import erf, sqrt
+
+    return 0.5 * (1.0 + erf(z / sqrt(2.0)))
 
 
 def _normal_quantile(p: float) -> float:

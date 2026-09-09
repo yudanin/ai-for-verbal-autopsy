@@ -1,6 +1,6 @@
 """Command-line entry point.
 
-At M0 this exists to prove the package is installed and the contract round-trips:
+Inspection and self-check commands. Nothing here runs an arm; the runner arrives in M3.
 
     va --version
     va labels list

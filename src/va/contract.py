@@ -81,6 +81,11 @@ class Provenance:
     prompt_hash: str | None = None
     fold_scheme_hash: str | None = None
     fold_id: str | None = None
+    #: Name of the threshold policy that set ``abstain``. ``None`` means no policy has run,
+    #: which is what every engine emits; ``va.policy`` fills it in. Without this a report
+    #: cannot say which rule produced its abstentions, and a set cannot be thresholded twice
+    #: safely when the first policy happened not to abstain on anything.
+    abstention_policy: str | None = None
     created_at: dt.datetime = field(
         default_factory=lambda: dt.datetime.now(dt.UTC).replace(microsecond=0)
     )

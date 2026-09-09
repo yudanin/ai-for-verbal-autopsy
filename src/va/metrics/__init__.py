@@ -5,8 +5,9 @@ the same as a number in another. The choices that had to be pinned live in the s
 docstrings and in HARNESS.md §4-§6:
 
 * CSMF is probability-aggregated by default, matching openVA and the anchor study;
-* abstention counts as disagreement in the primary agreement number;
-* per-cause rates below 10 reference records are withheld, with the denominator shown;
+* abstention counts as disagreement in the primary agreement number, and per-cause rates
+  and CCC are conditional on answering, with coverage shown beside them;
+* per-cause rates below 10 answered records are withheld, with the denominators shown;
 * paired differences use a 10,000-replicate bootstrap with records resampled jointly.
 
 The acceptance test for this layer is the null pipelines: an uninformative arm must land at
@@ -51,6 +52,7 @@ from va.metrics.csmf import (
     truth_vector,
 )
 from va.metrics.inference import (
+    H1_ALPHA,
     H1_LEVEL,
     H1_MARGIN,
     H5_CSMF_MARGIN,
@@ -58,18 +60,22 @@ from va.metrics.inference import (
     HolmResult,
     Interval,
     Outcome,
+    bootstrap_p_above_margin,
     csmf_non_inferior,
     h1_outcome,
     holm,
     mcnemar_p,
     minimum_detectable_effect,
+    minimum_effect_for_superiority,
     paired_bootstrap,
     paired_bootstrap_statistic,
+    superiority_power,
 )
 
 __all__ = [
     "ASSIGNMENT",
     "CHANCE_CSMF_ACCURACY",
+    "H1_ALPHA",
     "H1_LEVEL",
     "H1_MARGIN",
     "H5_CSMF_MARGIN",
@@ -88,6 +94,7 @@ __all__ = [
     "Outcome",
     "Reliability",
     "assigned_causes",
+    "bootstrap_p_above_margin",
     "cccsmf",
     "chance_corrected_concordance",
     "csmf",
@@ -101,10 +108,12 @@ __all__ = [
     "individual_agreement",
     "mcnemar_p",
     "minimum_detectable_effect",
+    "minimum_effect_for_superiority",
     "paired_bootstrap",
     "paired_bootstrap_statistic",
     "per_cause_sensitivity",
     "reliability_curve",
+    "superiority_power",
     "top_label_confidence",
     "truth_vector",
 ]
@@ -121,6 +130,9 @@ class ArmReport:
     model_id: str
     stage: str
     fold_id: str | None
+    #: Which threshold policy set the abstention flags. ``None`` when none has run, which
+    #: means every number here is an answer-everything number whether or not it says so.
+    abstention_policy: str | None
     agreement: Agreement
     ccc: float | None
     csmf_accuracy: float
@@ -131,8 +143,9 @@ class ArmReport:
     def summary(self) -> str:
         conditional = self.agreement.conditional_agreement
         conditional_text = "n/a" if conditional is None else f"{conditional:.3f}"
+        policy = self.abstention_policy or "none"
         return (
-            f"{self.model_id} [{self.stage}] "
+            f"{self.model_id} [{self.stage}] policy={policy} "
             f"agreement={self.agreement.agreement:.3f} "
             f"(coverage={self.agreement.coverage:.3f}, answered={conditional_text}) "
             f"CSMFacc={self.csmf_accuracy:.3f} CCCSMF={self.cccsmf:+.3f} "
@@ -153,6 +166,11 @@ def evaluate(
     Records are scored exactly as the prediction set defines them; a record without a
     reference cause is an error, not a silent drop, because dropping records changes the
     CSMF denominator.
+
+    Abstention is applied per the split documented in :mod:`va.metrics.agreement`: as
+    disagreement in the headline agreement number, and conditional-on-answering in the
+    per-cause rates and CCC. The policy that produced the flags is carried into the report,
+    so a cutoff run and a no-cutoff run can never be confused for each other.
     """
     predicted, reference = assigned_causes(predictions, label_space, truth)
     assert reference is not None  # truth was given
@@ -167,7 +185,11 @@ def evaluate(
 
     try:
         ccc = chance_corrected_concordance(
-            predicted, reference, label_space, min_support=min_support
+            predicted,
+            reference,
+            label_space,
+            abstain=predictions.abstain,
+            min_support=min_support,
         )
     except MetricError:
         ccc = None  # no cause reaches the support floor; report the per-cause table instead
@@ -176,12 +198,21 @@ def evaluate(
         model_id=predictions.provenance.model_id,
         stage=predictions.provenance.stage.value,
         fold_id=predictions.provenance.fold_id,
+        abstention_policy=predictions.provenance.abstention_policy,
         agreement=agreement,
         ccc=ccc,
         csmf_accuracy=accuracy,
         cccsmf=cccsmf(accuracy),
+        # Calibration deliberately ignores abstention: it measures the raw probability the
+        # policy acts on, so thresholding its input would be circular.
         calibration=reliability_curve(confidence, matched),
         per_cause=tuple(
-            per_cause_sensitivity(predicted, reference, label_space, min_support=min_support)
+            per_cause_sensitivity(
+                predicted,
+                reference,
+                label_space,
+                abstain=predictions.abstain,
+                min_support=min_support,
+            )
         ),
     )

@@ -54,15 +54,29 @@ class Agreement:
 
 @dataclass(frozen=True)
 class CauseRate:
-    """A per-cause rate and the denominator it rests on."""
+    """A per-cause rate, conditional on answering, with the denominators it rests on.
+
+    Attributes:
+        cause: the cause this row is about.
+        value: sensitivity among answered records, or ``None`` when ``answered`` falls below
+            the support floor.
+        support: reference records for this cause, before abstention.
+        answered: of those, the ones the arm did not abstain on. The rate's denominator.
+    """
 
     cause: str
     value: float | None
     support: int
+    answered: int
 
     @property
     def reportable(self) -> bool:
         return self.value is not None
+
+    @property
+    def coverage(self) -> float | None:
+        """Share of this cause's records the arm answered. ``None`` when it has none."""
+        return None if self.support == 0 else self.answered / self.support
 
 
 def individual_agreement(
@@ -102,26 +116,42 @@ def per_cause_sensitivity(
     reference: Sequence[str],
     label_space: LabelSpace,
     *,
+    abstain: Sequence[bool] | None = None,
     min_support: int = MIN_CAUSE_SUPPORT,
 ) -> list[CauseRate]:
-    """Sensitivity per cause: of the records the reference assigns to *c*, how many matched.
+    """Sensitivity per cause, conditional on answering.
 
-    Causes with fewer than ``min_support`` reference records get ``value=None``. The
-    denominator is always returned, so a reader can see why.
+    Of the records the reference assigns to *c* **and the arm answered**, how many did the
+    arm also assign to *c*. Abstained records leave numerator and denominator both; the
+    ``support`` and ``answered`` counts on each row make the size of that exclusion visible.
+
+    Causes with fewer than ``min_support`` answered records get ``value=None``. The
+    denominators are always returned, so a reader can see why.
     """
     predicted = list(predicted)
     reference = list(reference)
     if len(predicted) != len(reference):
         raise MetricError(f"{len(predicted)} predictions for {len(reference)} reference causes")
+    answered = _answered_mask(abstain, len(predicted))
+
     rates: list[CauseRate] = []
     for cause in label_space.causes:
         idx = [i for i, r in enumerate(reference) if r == cause]
-        support = len(idx)
-        if support < min_support:
-            rates.append(CauseRate(cause=cause, value=None, support=support))
+        answered_idx = [i for i in idx if answered[i]]
+        if len(answered_idx) < min_support:
+            rates.append(
+                CauseRate(cause=cause, value=None, support=len(idx), answered=len(answered_idx))
+            )
             continue
-        hits = sum(1 for i in idx if predicted[i] == cause)
-        rates.append(CauseRate(cause=cause, value=hits / support, support=support))
+        hits = sum(1 for i in answered_idx if predicted[i] == cause)
+        rates.append(
+            CauseRate(
+                cause=cause,
+                value=hits / len(answered_idx),
+                support=len(idx),
+                answered=len(answered_idx),
+            )
+        )
     return rates
 
 
@@ -130,14 +160,17 @@ def chance_corrected_concordance(
     reference: Sequence[str],
     label_space: LabelSpace,
     *,
+    abstain: Sequence[bool] | None = None,
     min_support: int = MIN_CAUSE_SUPPORT,
 ) -> float:
     """Overall chance-corrected concordance (CCC), averaged over reportable causes.
 
-    Per cause: ``(sensitivity - 1/C) / (1 - 1/C)``. This is the metric Lozano et al. and
+    Per cause: ``(sensitivity - 1/C) / (1 - 1/C)``, on the conditional-on-answering
+    sensitivities from :func:`per_cause_sensitivity`. This is the metric Lozano et al. and
     James et al. report, which is why our reference-standard framing has a number attached.
-    Causes below ``min_support`` are excluded from the average rather than contributing a
-    noisy term; the number of causes averaged over should travel with the value.
+    Causes below ``min_support`` answered records are excluded from the average rather than
+    contributing a noisy term; the number of causes averaged over should travel with the
+    value.
     """
     n_causes = len(label_space)
     if n_causes < 2:
@@ -145,13 +178,15 @@ def chance_corrected_concordance(
     chance = 1.0 / n_causes
     rates = [
         r
-        for r in per_cause_sensitivity(predicted, reference, label_space, min_support=min_support)
+        for r in per_cause_sensitivity(
+            predicted, reference, label_space, abstain=abstain, min_support=min_support
+        )
         if r.reportable
     ]
     if not rates:
         raise MetricError(
-            f"no cause reaches {min_support} reference records; CCC would be noise. "
-            "Group rare causes or lower min_support deliberately."
+            f"no cause reaches {min_support} answered records; CCC would be noise. "
+            "Group rare causes, lower min_support deliberately, or check the abstention rate."
         )
     corrected = [(r.value - chance) / (1.0 - chance) for r in rates]
     return float(np.mean(corrected))
@@ -182,22 +217,42 @@ def discordance(
     predicted_a: Sequence[str],
     predicted_b: Sequence[str],
     reference: Sequence[str],
+    *,
+    abstain_a: Sequence[bool] | None = None,
+    abstain_b: Sequence[bool] | None = None,
 ) -> Discordance:
     """Discordance between two arms against the same reference.
 
-    Run this as soon as two arms exist. It replaces the assumed 25-45% range in the H1
-    power table with a measured number.
+    Uses the **primary** rule — an abstained record is a disagreement — because this feeds
+    the power calculation for the primary agreement metric and has to describe the arms as
+    they are actually scored. Passing un-thresholded causes here would report the discordance
+    of two arms nobody is grading.
+
+    Run it as soon as two arms exist. It replaces the assumed 25-45% range in the H1 power
+    table with a measured number.
     """
     a = np.array([p == r for p, r in zip(predicted_a, reference, strict=True)])
     b = np.array([p == r for p, r in zip(predicted_b, reference, strict=True)])
     n = len(a)
     if n == 0:
         raise MetricError("nothing to score")
+    a = a & _answered_mask(abstain_a, n)
+    b = b & _answered_mask(abstain_b, n)
     return Discordance(
         p10=float((a & ~b).sum()) / n,
         p01=float((~a & b).sum()) / n,
         n=n,
     )
+
+
+def _answered_mask(abstain: Sequence[bool] | None, n: int) -> np.ndarray:
+    """Records the arm answered. All True when no abstention decision has been made."""
+    if abstain is None:
+        return np.ones(n, dtype=bool)
+    answered = ~np.asarray(abstain, dtype=bool)
+    if answered.shape != (n,):
+        raise MetricError(f"abstain has shape {answered.shape}, expected ({n},)")
+    return answered
 
 
 def assigned_causes(

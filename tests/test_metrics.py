@@ -387,3 +387,148 @@ def test_evaluate_refuses_records_without_a_reference_cause():
     predictions = make_predictions(np.full((2, 4), 0.25), SPACE4)
     with pytest.raises(MetricError, match="no reference cause"):
         evaluate(predictions, {"r000": "Malaria"}, SPACE4)
+
+
+# -- power for the rule we actually run --------------------------------------------
+
+
+def test_superiority_needs_a_bigger_effect_than_a_test_against_zero():
+    """The two questions differ by roughly the margin. Quoting only the first misleads."""
+    from va.metrics import minimum_effect_for_superiority
+
+    against_zero = minimum_detectable_effect(876, 0.35)
+    for_superiority = minimum_effect_for_superiority(876, 0.35)
+
+    assert against_zero == pytest.approx(0.062, abs=0.002)
+    assert for_superiority == pytest.approx(0.092, abs=0.002)
+    assert for_superiority - against_zero == pytest.approx(0.03, abs=1e-9)
+
+
+def test_superiority_power_is_tiny_at_the_expected_effect_size():
+    """Chu's prior is 3 points. The pre-registered rule fires ~1% of the time there."""
+    from va.metrics import superiority_power
+
+    assert superiority_power(0.03, 876, 0.35) == pytest.approx(0.01, abs=0.01)
+    assert superiority_power(0.06, 876, 0.35) == pytest.approx(0.23, abs=0.02)
+    assert superiority_power(0.09, 876, 0.35) == pytest.approx(0.78, abs=0.02)
+
+
+def test_superiority_power_reaches_80_percent_at_the_documented_effect():
+    from va.metrics import minimum_effect_for_superiority, superiority_power
+
+    mde = minimum_effect_for_superiority(876, 0.35)
+    assert superiority_power(mde, 876, 0.35) == pytest.approx(0.80, abs=0.01)
+
+
+# -- the p-value the H1 family is actually corrected on ------------------------------
+
+
+def test_bootstrap_p_tests_the_margin_not_zero():
+    from va.metrics import bootstrap_p_above_margin
+
+    # A 10-point difference: clearly beats a 3-point margin, so p is small.
+    a = np.r_[np.ones(600), np.zeros(400)]
+    b = np.r_[np.ones(500), np.zeros(500)]
+    assert bootstrap_p_above_margin(a, b, seed=0, n_bootstrap=2000) < 0.01
+
+    # A 2-point difference: below the margin, so it must NOT look significant, even though
+    # a test against zero would.
+    a2 = np.r_[np.ones(520), np.zeros(480)]
+    b2 = np.r_[np.ones(500), np.zeros(500)]
+    assert bootstrap_p_above_margin(a2, b2, seed=0, n_bootstrap=2000) > 0.5
+    assert mcnemar_p(20, 0) < 0.01  # the same data against zero: "significant"
+
+
+def test_bootstrap_p_is_never_exactly_zero():
+    from va.metrics import bootstrap_p_above_margin
+
+    a, b = np.ones(200), np.zeros(200)
+    assert bootstrap_p_above_margin(a, b, seed=0, n_bootstrap=500) == pytest.approx(1 / 500)
+
+
+def test_h1_outcome_uses_the_holm_decision_when_given_one():
+    from va.metrics import bootstrap_p_above_margin, holm
+    from va.metrics.inference import Interval
+
+    wide = Interval(estimate=0.05, low=0.02, high=0.08, level=0.975, n_bootstrap=10, seed=0)
+    # Interval alone would say inconclusive; the corrected test is what decides.
+    assert h1_outcome(wide) is Outcome.INCONCLUSIVE
+    assert h1_outcome(wide, superior=True) is Outcome.SUPERIOR
+    assert h1_outcome(wide, superior=False) is Outcome.INCONCLUSIVE
+
+    a = np.r_[np.ones(600), np.zeros(400)]
+    b = np.r_[np.ones(500), np.zeros(500)]
+    p61 = bootstrap_p_above_margin(a, b, seed=0, n_bootstrap=2000)
+    decisions = {r.name: r.rejected for r in holm({"P6.1": p61, "P6.2": 0.9})}
+    assert decisions["P6.1"] is True and decisions["P6.2"] is False
+
+
+# -- abstention: one rule per number, each saying which -----------------------------
+
+
+def _abstaining_set(n=12, prob=0.30):
+    space = SPACE4
+    probs = np.tile([prob, 0.25, 0.25, 1.0 - prob - 0.50], (n, 1))
+    probs = probs / probs.sum(axis=1, keepdims=True)
+    predictions = make_predictions(probs, space)
+    from va.policy import ThresholdPolicy
+
+    return ThresholdPolicy().apply(predictions), {r: "Malaria" for r in predictions.record_ids}
+
+
+def test_per_cause_and_ccc_are_conditional_on_answering():
+    """The finding: all correct, all abstained, used to give agreement 0.0 but CCC 1.0."""
+    predictions, truth = _abstaining_set()
+    report = evaluate(predictions, truth, SPACE4, min_support=5)
+
+    assert report.agreement.agreement == 0.0  # primary rule: abstention is disagreement
+    malaria = next(c for c in report.per_cause if c.cause == "Malaria")
+    assert malaria.value is None  # conditional rule: nothing was answered
+    assert (malaria.support, malaria.answered) == (12, 0)
+    assert malaria.coverage == 0.0
+    assert report.ccc is None
+
+
+def test_per_cause_denominators_show_the_size_of_the_exclusion():
+    predicted = ["Malaria"] * 20
+    reference = ["Malaria"] * 20
+    abstain = [True] * 8 + [False] * 12
+    rate = next(
+        r
+        for r in per_cause_sensitivity(predicted, reference, SPACE4, abstain=abstain)
+        if r.cause == "Malaria"
+    )
+    assert rate.value == pytest.approx(1.0)
+    assert (rate.support, rate.answered) == (20, 12)
+    assert rate.coverage == pytest.approx(0.6)
+
+
+def test_discordance_uses_the_primary_rule():
+    """An abstained record is a disagreement, because that is how the arm is scored."""
+    reference = ["Malaria"] * 4
+    arm_a = ["Malaria"] * 4
+    arm_b = ["Malaria"] * 4
+    plain = discordance(arm_a, arm_b, reference)
+    assert plain.rate == 0.0
+
+    thresholded = discordance(
+        arm_a, arm_b, reference, abstain_a=[True, True, False, False], abstain_b=[False] * 4
+    )
+    assert thresholded.p01 == pytest.approx(0.5)  # b right, a abstained
+    assert thresholded.rate == pytest.approx(0.5)
+
+
+def test_the_report_records_which_policy_ran():
+    predictions, truth = _abstaining_set()
+    report = evaluate(predictions, truth, SPACE4, min_support=5)
+    assert report.abstention_policy == "anchor-0.4"
+    assert "policy=anchor-0.4" in report.summary()
+
+
+def test_an_unthresholded_report_says_so():
+    probs = np.array([[0.7, 0.1, 0.1, 0.1], [0.6, 0.2, 0.1, 0.1]])
+    report = evaluate(
+        make_predictions(probs, SPACE4), {"r000": "Malaria", "r001": "Malaria"}, SPACE4
+    )
+    assert report.abstention_policy is None
+    assert "policy=none" in report.summary()

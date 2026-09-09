@@ -109,6 +109,9 @@ class FoldAssignment:
     rows: tuple[Row, ...]
     config: FoldConfig
     stratum_names: tuple[str, ...] = field(default=())
+    #: Groups whose members disagreed on stratum. Each was placed by majority; they are
+    #: listed so a data-quality problem is reported rather than quietly resolved.
+    mixed_groups: tuple[str, ...] = field(default=())
 
     def __len__(self) -> int:
         return len(self.rows)
@@ -119,6 +122,7 @@ class FoldAssignment:
         payload = {
             "version": FOLD_FILE_VERSION,
             "config": self.config.as_dict(),
+            "stratum_names": list(self.stratum_names),
             "rows": [
                 [r.record_id, r.group, r.stratum_code, r.holdout, r.outer, list(r.inner)]
                 for r in self.rows
@@ -230,12 +234,18 @@ def build_folds(
     for i, g in enumerate(group_of):
         members[g].append(i)
 
-    # A group is one unit, so it needs one stratum. Mixed groups take the most common,
-    # which is recorded rather than hidden: a group whose members disagree on cause is a
-    # data-quality signal worth seeing in the coverage report.
-    group_stratum = {
-        g: Counter(stratum_code[i] for i in idx).most_common(1)[0][0] for g, idx in members.items()
-    }
+    # A group is one unit, so it needs one stratum. Mixed groups take the most common, and
+    # ties break on the lower stratum code rather than on insertion order — the caller's
+    # record order is exactly what _shuffled() sorts to keep out of the result. A group whose
+    # members disagree on cause is a data-quality signal, so it is recorded and surfaced in
+    # the coverage report and the meta file rather than silently resolved.
+    group_stratum: dict[str, int] = {}
+    mixed: list[str] = []
+    for g, idx in members.items():
+        counts = Counter(stratum_code[i] for i in idx)
+        if len(counts) > 1:
+            mixed.append(g)
+        group_stratum[g] = min(counts, key=lambda code: (-counts[code], code))
 
     by_stratum: dict[int, list[str]] = defaultdict(list)
     for g, code in group_stratum.items():
@@ -288,6 +298,7 @@ def build_folds(
         rows=rows,
         config=config,
         stratum_names=tuple(names) if config.public_strata else (),
+        mixed_groups=tuple(sorted(mixed)),
     )
     validate_folds(assignment)
     return assignment
@@ -296,30 +307,49 @@ def build_folds(
 def validate_folds(assignment: FoldAssignment) -> FoldAssignment:
     """Check the invariants that make a fold scheme usable. Returns it, or raises."""
     seen: set[str] = set()
-    group_folds: dict[str, set[tuple[bool, int]]] = defaultdict(set)
+    # Group consistency is checked over the FULL placement, inner folds included. Checking
+    # only (holdout, outer) would leave a twin free to sit in inner-train and inner-test of
+    # the same split — leakage straight into model selection, which is where the A6 variant
+    # choice and the P4.2 capped search happen.
+    group_folds: dict[str, set[tuple[bool, int, tuple[int, ...]]]] = defaultdict(set)
+    n_outer, n_inner = assignment.config.n_outer, assignment.config.n_inner
     for row in assignment.rows:
         if row.record_id in seen:
             raise FoldError(f"record {row.record_id!r} appears twice in the fold file")
         seen.add(row.record_id)
-        group_folds[row.group].add((row.holdout, row.outer))
+        group_folds[row.group].add((row.holdout, row.outer, row.inner))
+        if len(row.inner) != n_outer:
+            raise FoldError(
+                f"record {row.record_id!r} has {len(row.inner)} inner entries for "
+                f"{n_outer} outer folds"
+            )
         if row.holdout:
             if row.outer != NOT_APPLICABLE:
                 raise FoldError(f"holdout record {row.record_id!r} also carries an outer fold")
-        elif not 0 <= row.outer < assignment.config.n_outer:
+            if set(row.inner) != {NOT_APPLICABLE}:
+                raise FoldError(
+                    f"holdout record {row.record_id!r} carries inner assignments "
+                    f"{row.inner}; the holdout takes no part in the inner loop"
+                )
+            continue
+        if not 0 <= row.outer < n_outer:
             raise FoldError(
-                f"record {row.record_id!r} has outer fold {row.outer}, outside "
-                f"0..{assignment.config.n_outer - 1}"
+                f"record {row.record_id!r} has outer fold {row.outer}, outside 0..{n_outer - 1}"
             )
-        if len(row.inner) != assignment.config.n_outer:
-            raise FoldError(
-                f"record {row.record_id!r} has {len(row.inner)} inner entries for "
-                f"{assignment.config.n_outer} outer folds"
-            )
-        if not row.holdout and row.inner[row.outer] != NOT_APPLICABLE:
-            raise FoldError(
-                f"record {row.record_id!r} is in outer fold {row.outer} but also carries an "
-                "inner assignment for it — it cannot be both test and train"
-            )
+        for outer, inner in enumerate(row.inner):
+            if outer == row.outer:
+                if inner != NOT_APPLICABLE:
+                    raise FoldError(
+                        f"record {row.record_id!r} is in outer fold {row.outer} but also "
+                        "carries an inner assignment for it — it cannot be both test and train"
+                    )
+                continue
+            if not 0 <= inner < n_inner:
+                raise FoldError(
+                    f"record {row.record_id!r} has inner fold {inner} for outer fold {outer}, "
+                    f"outside 0..{n_inner - 1}. A record with no inner assignment silently "
+                    "drops out of every inner fold for that outer fold."
+                )
 
     split = {g: folds for g, folds in group_folds.items() if len(folds) > 1}
     if split:
@@ -367,6 +397,7 @@ def write_folds(assignment: FoldAssignment, path: str | Path) -> tuple[Path, Pat
         "n_holdout": len(assignment.holdout_ids),
         "config": assignment.config.as_dict(),
         "thin_strata": {str(k): v for k, v in assignment.thin_strata().items()},
+        "mixed_groups": list(assignment.mixed_groups),
     }
     if assignment.config.public_strata and assignment.stratum_names:
         meta["stratum_names"] = list(assignment.stratum_names)
@@ -392,26 +423,40 @@ def read_folds(path: str | Path) -> FoldAssignment:
         meta = yaml.safe_load(fh)
 
     config = FoldConfig(**meta["config"])
+    expected = ["record_id", "group", "stratum_code", "holdout", "outer"]
+    expected += [f"inner_o{o}" for o in range(config.n_outer)]
     rows: list[Row] = []
     with path.open(newline="", encoding="utf-8") as fh:
-        for record in csv.DictReader(fh):
-            inner = tuple(
-                NOT_APPLICABLE if record[f"inner_o{o}"] == "" else int(record[f"inner_o{o}"])
-                for o in range(config.n_outer)
-            )
-            rows.append(
-                Row(
-                    record_id=record["record_id"],
-                    group=record["group"],
-                    stratum_code=int(record["stratum_code"]),
-                    holdout=bool(int(record["holdout"])),
-                    outer=NOT_APPLICABLE if record["outer"] == "" else int(record["outer"]),
-                    inner=inner,
+        reader = csv.DictReader(fh)
+        missing = [c for c in expected if c not in (reader.fieldnames or [])]
+        if missing:
+            raise FoldError(f"{path.name} is missing column(s) {missing}; expected {expected}")
+        for line, record in enumerate(reader, start=2):
+            try:
+                inner = tuple(
+                    NOT_APPLICABLE if record[f"inner_o{o}"] == "" else int(record[f"inner_o{o}"])
+                    for o in range(config.n_outer)
                 )
-            )
+                rows.append(
+                    Row(
+                        record_id=record["record_id"],
+                        group=record["group"],
+                        stratum_code=int(record["stratum_code"]),
+                        holdout=bool(int(record["holdout"])),
+                        outer=NOT_APPLICABLE if record["outer"] == "" else int(record["outer"]),
+                        inner=inner,
+                    )
+                )
+            except (TypeError, ValueError) as exc:
+                raise FoldError(f"{path.name} line {line}: {exc}") from exc
 
     names = meta.get("stratum_names") or ()
-    assignment = FoldAssignment(rows=tuple(rows), config=config, stratum_names=tuple(names))
+    assignment = FoldAssignment(
+        rows=tuple(rows),
+        config=config,
+        stratum_names=tuple(names),
+        mixed_groups=tuple(meta.get("mixed_groups") or ()),
+    )
     if assignment.hash != meta["hash"]:
         raise FoldError(
             f"{path.name} hashes to {assignment.hash} but {meta_path.name} records "
@@ -451,6 +496,13 @@ def coverage_report(
         lines.append(
             f"{len(thin)} stratum/strata are absent from at least one outer fold; "
             "per-cause rates are undefined there."
+        )
+    if assignment.mixed_groups:
+        lines.append("")
+        lines.append(
+            f"{len(assignment.mixed_groups)} group(s) had members disagreeing on stratum and "
+            f"were placed by majority: {list(assignment.mixed_groups[:5])}"
+            f"{' ...' if len(assignment.mixed_groups) > 5 else ''}"
         )
     return "\n".join(lines)
 

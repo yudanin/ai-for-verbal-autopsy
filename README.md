@@ -18,7 +18,7 @@ What exists:
 - `va/metrics/` — agreement, CSMF accuracy, CCCSMF, calibration, and the comparison layer
   (paired bootstrap, Holm, the three-way H1 rule)
 - `va/policy.py` — the single abstention policy; the 0.4 cutoff lives here, not in an engine
-- `va/folds.py` — cause-stratified, duplicate-aware, nested fold construction, hashed
+- `va/folds.py` — cause-stratified, group-aware, nested fold construction, hashed
 - data policy enforced by a pre-commit hook and a CI job
 
 Stubs until their milestone: `ingest.py` `store.py` `report.py`.
@@ -37,7 +37,7 @@ scripts/
 src/va/          the package. `src/` is a build-layout directory and is never imported
   contract.py    the output contract and its validator
   labels.py      hash-pinned label spaces
-  folds.py       cause-stratified, duplicate-aware, nested fold construction
+  folds.py       cause-stratified, group-aware, nested fold construction
   ingest.py      readers for PHMRC/IMMCMC now, RHSP later (M3)
   store.py       prediction sets on disk (M3)
   policy.py      the single abstention policy
@@ -104,7 +104,7 @@ rules are in [HARNESS.md §6](HARNESS.md#6-hypotheses-and-decision-rules); the r
 
 | Decision | Choice |
 |---|---|
-| Which A6 variant is primary | Both. H1 family corrected with Holm; 97.5% intervals |
+| Which A6 variant is primary | Both. H1 family corrected with Holm–Bonferroni; 97.5% intervals |
 | H1 margin | 3 percentage points of individual-level agreement (Chu 2025) |
 | A6 selection metric | Individual-level agreement, subject to a 5-point CSMF constraint |
 | P1/P2 knowledge base | Built-in, following the anchor study |
