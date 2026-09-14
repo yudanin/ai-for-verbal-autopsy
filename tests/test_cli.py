@@ -265,3 +265,21 @@ def test_folds_show_reports_a_damaged_meta_file_without_a_traceback(tmp_path, ca
     meta_path.write_text("config: [unclosed\n")
     assert main(["folds", "show", str(csv_path)]) == 1
     assert "cannot read" in capsys.readouterr().err
+
+
+def test_synth_format_twin_is_reachable_from_the_cli(capsys):
+    import pytest
+
+    from va.cli import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["synth", "format-twin", "--help"])
+    assert exc.value.code == 0
+    assert "--out" in capsys.readouterr().out
+
+
+def test_synth_without_a_generator_explains_itself(capsys):
+    from va.cli import main
+
+    assert main(["synth"]) == 2
+    assert "format-twin" in capsys.readouterr().out

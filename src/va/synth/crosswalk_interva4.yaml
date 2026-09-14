@@ -1,0 +1,68 @@
+# Links each of the 34 study causes (anchor study, Table 3) to the InterVA-4.03 causes whose
+# symptom probabilities are used to draw WHO 2012 indicators for a death from that cause.
+#
+# verified: false. Written by hand on 2026-09-13, matching the study's cause names to the
+# cause codes in probbase3's column names. The anchor study's S1 table — its own cause
+# harmonisation — is the authority, and has not been obtained. Replace this file from S1
+# when it is.
+#
+# Where a study cause covers several InterVA-4 causes, a death is given one of them in
+# proportion to InterVA-4.03's prior, with the settings below.
+
+verified: false
+hiv: h
+malaria: h
+
+causes:
+  Acute respiratory infection including pneumonia: [B_PNEUM]
+  Sepsis (non-obstetric): [B_SEPSIS]
+  Diarrhoeal diseases: [B_DIARR]
+  Malaria: [B_MALAR]
+  Meningitis and encephalitis: [B_MENING]
+  Other and unspecified infectious diseases: [B_INF_OU]
+  HIV/AIDS/TB: [B_HIVAIDS, B_TB_PUL]
+  Oral neoplasms: [B_ORAL_M]
+  Digestive neoplasms: [B_DIG_M]
+  Respiratory neoplasms: [B_RESP_M]
+  Breast neoplasms: [B_BREA_M]
+  Reproductive neoplasms: [B_REPR_M]
+  Other and unspecified neoplasms: [B_OU_M]
+  Severe anaemia: [B_ANAEM]
+  Severe malnutrition: [B_MALNUT]
+  Diabetes mellitus: [B_DIABET]
+  Liver disease: [B_LIVER]
+  Acute abdomen: [B_AC_ABD]
+  Renal failure: [B_KIDNEY]
+  # The study list has no stroke row; stroke is circulatory, so it sits with cardiac disease.
+  Cardiac disease: [B_CARD_AC, B_STROKE, B_CARD_OU]
+  # The study list has no chronic respiratory row; COPD and asthma sit with other NCDs.
+  Other and unspecified NCD: [B_NCD_OU, B_COPD, B_ASTHM]
+  Epilepsy: [B_EPILEP]
+  Abortion-related death: [B_ABORT]
+  Obstetric haemorrhage: [B_HAEM]
+  Other and unspecified maternal CoD: [B_MAT_OU, B_ECTOP, B_PIH, B_OBS_LB, B_O_SEPS, B_PANAEM, B_UT_RUP]
+  Transport accident: [B_ACC_TRF, B_ACC_TRO]
+  Accidental poisoning and noxious substance: [B_POIS]
+  Contact with venomous plant or animal: [B_VENOM]
+  Assault: [B_ASSAULT]
+  Accidental drowning and submersion: [B_DROWN]
+  Accidental exposure to smoke fire and flame: [B_FIRE]
+  Intentional self-harm: [B_SUIC]
+  Accidental fall: [B_FALL]
+  Other and unspecified external CoD: [B_EXT_OU, B_FORCE]
+
+# InterVA-4 causes deliberately not used for this adult study, and why.
+excluded:
+  B_MEAS: No study row. Rare in adults; with InterVA-4's priors, measles, tetanus and pertussis would dominate other infections.
+  B_TETAN: No study row. Same reason as B_MEAS.
+  B_PERTUS: No study row. A childhood cause.
+  B_HEMFEV: No study row. Rare.
+  B_SICKLE: No study row. Rare as an adult cause; InterVA-4's malaria setting raises its prior to 0.05, which would overstate it.
+  B_CONGEN: Congenital malformation. A cause of neonatal and child deaths.
+  B_P_SML: Perinatal cause.
+  B_P_ASPH: Perinatal cause.
+  B_P_PNEU: Perinatal cause.
+  B_P_SEPS: Perinatal cause.
+  B_P_OU: Perinatal cause.
+  B_STB_F: Stillbirth.
+  B_STB_M: Stillbirth.

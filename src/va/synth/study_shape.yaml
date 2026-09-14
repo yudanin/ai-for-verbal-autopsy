@@ -1,0 +1,115 @@
+# The real study's shape, transcribed from the anchor study.
+#
+# Nabukalu D, Lutalo T, Mugisha J, Makanga R, Kasamba I, Calvert C, et al. (2026). A comparison
+# of verbal autopsy assignment methods to obtain adult cause-specific mortality in two
+# longitudinal studies in Rakai and Kalungu districts of South Central, Uganda.
+# PLOS Global Public Health. doi:10.1371/journal.pgph.0006223
+#
+# Published aggregate figures only — no record-level data. Transcribed on 2026-09-13 from
+# `pdftotext -layout` output of the published PDF, and checked by va/synth/study_shape.py
+# against each table's own totals. Not yet re-read against the PDF by a person.
+
+source:
+  citation: >-
+    Nabukalu D, et al. (2026). A comparison of verbal autopsy assignment methods to obtain
+    adult cause-specific mortality in two longitudinal studies in Rakai and Kalungu districts
+    of South Central, Uganda. PLOS Global Public Health.
+  doi: 10.1371/journal.pgph.0006223
+  tables_used: [Table 1, Table 2, Table 3, S2 Table]
+  transcribed_on: "2026-09-13"
+  checked_against_pdf_by_a_person: false
+
+population:
+  min_age: 15
+  first_year: 2013
+  last_year: 2021
+
+sites:
+  rakai:
+    code: RAK
+    physician_review: true
+    # Table 1, "VAs (n = 1037)"
+    vas_by_year: {2013: 142, 2014: 108, 2015: 111, 2016: 117, 2017: 115, 2018: 110, 2019: 113, 2020: 124, 2021: 97}
+    # Table 1, "PCVA (n = 876)"
+    reviewed_by_year: {2013: 124, 2014: 98, 2015: 96, 2016: 101, 2017: 108, 2018: 104, 2019: 98, 2020: 92, 2021: 55}
+    # Table 2, "Deaths with a VA" — footnotes give Rakai N = 551 men, 486 women
+    vas_by_sex_age:
+      male: {"15-29": 67, "30-49": 176, "50+": 308}
+      female: {"15-29": 59, "30-49": 109, "50+": 318}
+    # Table 2, "Deaths with a VA and a physician review CoD" — Rakai N = 457 men, 419 women
+    reviewed_by_sex_age:
+      male: {"15-29": 54, "30-49": 145, "50+": 258}
+      female: {"15-29": 52, "30-49": 93, "50+": 274}
+    declared: {vas: 1037, reviewed: 876, vas_male: 551, vas_female: 486, reviewed_male: 457, reviewed_female: 419}
+
+  kyamulibwa:
+    code: KYA
+    physician_review: false
+    # Table 1, "VAs (n = 527)"
+    vas_by_year: {2013: 0, 2014: 55, 2015: 44, 2016: 76, 2017: 54, 2018: 0, 2019: 25, 2020: 116, 2021: 157}
+    # Table 2, "Deaths with a VA" — footnotes give Masaka N = 285 men, 242 women
+    vas_by_sex_age:
+      male: {"15-29": 27, "30-49": 45, "50+": 213}
+      female: {"15-29": 19, "30-49": 37, "50+": 186}
+    declared: {vas: 527, vas_male: 285, vas_female: 242}
+
+physician_review:
+  # S2 Table: "Classification of undetermined Physician CoD (N = 236) by the algorithms".
+  # The paper does not say whether these deaths are among the 876 reviewed deaths. At least
+  # 75 must be: only 1,037 - 876 = 161 Rakai VAs have no physician review.
+  undetermined: 236
+
+  # Table 3, "Physician reviews" columns, Rakai: percent of determinate deaths, by sex.
+  # The broad rows sum to exactly 100.00 for each sex.
+  broad_totals_percent:
+    Communicable diseases: {male: 14.85, female: 17.54}
+    HIV/AIDS/TB: {male: 19.63, female: 17.54}
+    Non-communicable diseases: {male: 46.95, female: 51.38}
+    Maternal causes of death: {male: 0.0, female: 7.08}
+    External causes of death: {male: 18.57, female: 6.46}
+
+  # Table 3, specific causes. 34 rows; with "Undetermined" they form the 35-cause list.
+  causes_percent:
+    - {broad: Communicable diseases, cause: Acute respiratory infection including pneumonia, male: 5.04, female: 7.69}
+    - {broad: Communicable diseases, cause: Sepsis (non-obstetric), male: 1.33, female: 1.23}
+    - {broad: Communicable diseases, cause: Diarrhoeal diseases, male: 0.0, female: 1.23}
+    - {broad: Communicable diseases, cause: Malaria, male: 5.04, female: 5.54}
+    - {broad: Communicable diseases, cause: Meningitis and encephalitis, male: 0.79, female: 0.0}
+    - {broad: Communicable diseases, cause: Other and unspecified infectious diseases, male: 2.65, female: 1.85}
+    - {broad: HIV/AIDS/TB, cause: HIV/AIDS/TB, male: 19.63, female: 17.54}
+    - {broad: Non-communicable diseases, cause: Oral neoplasms, male: 0.0, female: 0.62}
+    - {broad: Non-communicable diseases, cause: Digestive neoplasms, male: 4.24, female: 3.38}
+    - {broad: Non-communicable diseases, cause: Respiratory neoplasms, male: 0.53, female: 0.31}
+    - {broad: Non-communicable diseases, cause: Breast neoplasms, male: 0.0, female: 0.92}
+    - {broad: Non-communicable diseases, cause: Reproductive neoplasms, male: 2.65, female: 2.15}
+    - {broad: Non-communicable diseases, cause: Other and unspecified neoplasms, male: 5.04, female: 2.77}
+    - {broad: Non-communicable diseases, cause: Severe anaemia, male: 0.53, female: 0.0}
+    - {broad: Non-communicable diseases, cause: Severe malnutrition, male: 0.0, female: 0.31}
+    - {broad: Non-communicable diseases, cause: Diabetes mellitus, male: 4.24, female: 3.08}
+    - {broad: Non-communicable diseases, cause: Liver disease, male: 3.18, female: 2.77}
+    - {broad: Non-communicable diseases, cause: Acute abdomen, male: 1.86, female: 1.23}
+    - {broad: Non-communicable diseases, cause: Renal failure, male: 1.06, female: 0.92}
+    - {broad: Non-communicable diseases, cause: Cardiac disease, male: 9.81, female: 24.31}
+    - {broad: Non-communicable diseases, cause: Other and unspecified NCD, male: 9.81, female: 4.31}
+    - {broad: Non-communicable diseases, cause: Epilepsy, male: 3.98, female: 4.31}
+    - {broad: Maternal causes of death, cause: Abortion-related death, male: 0.0, female: 1.54}
+    - {broad: Maternal causes of death, cause: Obstetric haemorrhage, male: 0.0, female: 2.15}
+    - {broad: Maternal causes of death, cause: Other and unspecified maternal CoD, male: 0.0, female: 3.38}
+    - {broad: External causes of death, cause: Transport accident, male: 6.10, female: 1.54}
+    - {broad: External causes of death, cause: Accidental poisoning and noxious substance, male: 0.79, female: 0.62}
+    - {broad: External causes of death, cause: Contact with venomous plant or animal, male: 3.18, female: 0.31}
+    - {broad: External causes of death, cause: Assault, male: 3.18, female: 0.62}
+    - {broad: External causes of death, cause: Accidental drowning and submersion, male: 0.53, female: 0.31}
+    - {broad: External causes of death, cause: Accidental exposure to smoke fire and flame, male: 0.27, female: 0.31}
+    - {broad: External causes of death, cause: Intentional self-harm, male: 3.44, female: 0.62}
+    - {broad: External causes of death, cause: Accidental fall, male: 0.79, female: 0.31}
+    - {broad: External causes of death, cause: Other and unspecified external CoD, male: 3.18, female: 1.85}
+
+known_inconsistencies:
+  - >-
+    Table 1: Rakai deaths by year sum to 1,244, but the column header says n = 1243. The
+    generator does not use the deaths column.
+  - >-
+    Table 3: the nine male external-cause rows sum to 21.46%, but the broad row says 18.57%,
+    and the broad rows sum to exactly 100%. The generator keeps the broad totals and rescales
+    the specific rows within each broad group (va/synth/study_shape.py).

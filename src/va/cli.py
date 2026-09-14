@@ -7,6 +7,7 @@ Inspection and self-check commands. Nothing here runs an arm; the runner arrives
     va labels show phmrc_adult_gs34
     va labels verify phmrc_adult_gs34 --data <csv> --column gs_reporting
     va folds show <path>/folds_v1.csv
+    va synth format-twin --out <folder outside the repository>
     va selfcheck
 """
 
@@ -25,6 +26,13 @@ from va.pipelines.null import NullRandom, NullUniform
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:2] == ["synth", "format-twin"]:
+        # Its own argument parser; imported lazily so the rest of the CLI does not need rdata.
+        from va.synth.build import main as build_format_twin
+
+        return build_format_twin(arguments[2:])
+
     parser = argparse.ArgumentParser(prog="va", description=__doc__.splitlines()[0])
     parser.add_argument("--version", action="version", version=f"va {__version__}")
     sub = parser.add_subparsers(dest="command")
@@ -53,9 +61,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     folds_show.add_argument("path", help="path to folds_vN.csv")
 
+    sub.add_parser("synth", help="build a stand-in dataset: va synth format-twin --out <folder>")
+
     sub.add_parser("selfcheck", help="run the null pipelines through the contract")
 
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
 
     if args.command == "labels":
         if args.labels_command == "list":
@@ -77,6 +87,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "folds" and args.folds_command == "show":
         return _show_folds(args.path)
+
+    if args.command == "synth":
+        print("usage: va synth format-twin --out <folder outside the repository> [--help]")
+        return 2
 
     if args.command == "selfcheck":
         return _selfcheck()
