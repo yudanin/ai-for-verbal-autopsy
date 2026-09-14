@@ -480,6 +480,12 @@ def validate_folds(assignment: FoldAssignment) -> FoldAssignment:
                 f"stratum code(s) {unmapped[:5]} have no entry in the "
                 f"{len(assignment.stratum_names)}-name stratum map"
             )
+        unused = [name for i, name in enumerate(assignment.stratum_names) if i not in codes]
+        if unused:
+            raise FoldError(
+                f"stratum name(s) {unused[:5]} are used by no record. The names are exactly the "
+                "causes that occur, so an extra name moves every later code onto the wrong cause."
+            )
 
     split = {g: folds for g, folds in group_folds.items() if len(folds) > 1}
     if split:

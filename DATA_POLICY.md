@@ -48,7 +48,8 @@ beside the data, outside the working tree. Under `data/folds/` the data guard al
   it names a label space on the allow-list (`PUBLIC_LABEL_SPACES` in
   `scripts/check-no-data.sh`, which must equal `va.folds.PUBLIC_LABEL_SPACES`; today only
   `phmrc_adult_gs34`). Another YAML spelling of the same data — flow style, a repeated key, a
-  comment — is refused, because the guard's line parser and PyYAML could read it differently;
+  comment — is refused, because the guard's line parser and PyYAML could read it differently.
+  A quoted value that spans lines is the one spelling the line parser cannot follow (below);
 - the CSV has exactly the fold-file columns, in order — record id, group, stratum code,
   holdout, outer fold, then `inner_o0`, `inner_o1`, …, one per outer fold — and every row has
   one cell per column, so no other column can travel with it. A row with a quote character is
@@ -62,10 +63,15 @@ reordered column, a row with the wrong number of cells, a repeated meta key, and
 `write_folds` never writes.
 
 **What the guard cannot check** is the content of the cells, the values in the meta file
-outside its `config` block, and where the records come from. A well-formed fold file that
-declares `phmrc_adult_gs34` but holds RHSP record ids, or text in its id columns or in a meta
-list, would pass. Declaring a public label space for private data is the one mistake left to
-the person building the folds.
+outside its `config` block, a quoted meta value that spans lines, and where the records come
+from. A hand-edited meta file can use such a quoted value to show the guard a public label
+space while PyYAML reads another. So a test that CI runs
+(`test_every_fold_file_in_the_repository_reads_back_as_public` in `tests/test_folds.py`) reads
+every fold file in `data/folds/` with `read_folds`, as PyYAML reads it, and fails unless its
+label space is public. CI runs after a push, so this catches the file in the pull request, not
+before it leaves the machine. A well-formed fold file that declares `phmrc_adult_gs34` but
+holds RHSP record ids, or text in its id columns or in a meta list, would pass both. Declaring
+a public label space for private data is the one mistake left to the person building the folds.
 
 ## Results are data
 

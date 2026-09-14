@@ -16,7 +16,7 @@ Engines:
 | P2: InSilicoVA | A2 | Structured | InSilicoVA-v1.4, same settings; full probability vectors | InSilicoVA re-run through harness |
 | P3: Structured supervised | A3 | Structured | Penalised multinomial / RF / XGBoost / small NN on coded responses; choose best | Supervised learned baseline |
 | P4.1: Frozen embedding + classifier | A4 (primary) | Narrative | Embeddings unchanged during training + classifier head | Embedding classifier |
-| P4.2: LoRA-tuned LLM classifier | A4 (secondary, own holdout, capped search) | Narrative | QLoRA fine-tune of the pinned local model; output constrained to the cause list | Fine-tuned narrative classifier |
+| P4.2: LoRA-tuned LLM classifier | A4 (secondary, capped search) | Narrative | QLoRA fine-tune of the pinned local model; output constrained to the cause list | Fine-tuned narrative classifier |
 | P5: Prompted LLM | A5 | Narrative | Locked prompt, pinned version, fixed decoding. Two backends behind one interface: hosted and local | Prompted LLM, locked and pinned |
 | P6.1: Learned fusion | A6 (primary, Holm–Bonferroni family) | Both | Prediction-level (OOF probs → meta-learner) or feature-level (embedding + structured → one classifier) | Fusion model |
 | P6.2: Data-level LLM fusion | A6 (primary, Holm–Bonferroni family) | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LA-VA / Chu style) | Fusion model (data-level) |
@@ -41,7 +41,8 @@ Engines:
   opposite directions; a penalised meta-learner does the per-cause weighting and shrinks
   useless inputs toward zero. "Use both" contains "choose one" as a special case.
 - **P4.2 is A4, not A5.** A5 is defined by no training. Fine-tuning is a labelled secondary
-  analysis with its own holdout.
+  analysis. It uses the shared fold file and holdout, like every arm (HARNESS.md §2–§3), which
+  is also what lets it feed P6.1 and P7.
 - **P6.2 is A6, not A7.** No conventional algorithm is involved; it is data-level fusion,
   and may be the strongest A6 variant.
 - **Greedy pairing is not assumed.** Individually-best models are not necessarily the best
@@ -133,7 +134,7 @@ decided on pooled outer-fold predictions for the non-holdout records (HARNESS.md
 holdout's labels add no power. At n ≈ 700, when the other variant has no effect, the
 superiority verdict fires about **1%** of the time at Chu's 3-point prior, 18% at 6 points and
 67% at 9 points. When both variants carry the same effect, Holm's second step lifts these to
-about 2%, 21% and 75% (simulated through the decision functions; HARNESS.md §6). Under a true
+about 2%, 20% and 75% (simulated through `h1_decision()`; HARNESS.md §6). Under a true
 effect of zero, "ruled out" fires 19% of the time. So "inconclusive" is the expected outcome
 whichever way the truth falls.
 
@@ -147,11 +148,11 @@ the study is informative whichever way it lands:
 | Otherwise, and the 97.5% upper bound is below 3 points | **Ruled out.** A relevant gain does not exist here — a real negative finding. |
 | Otherwise | **Inconclusive.** Underpowered. Report the estimate and its 97.5% interval; do not call it a null. |
 
-Every row is read on the 0.4-cutoff run, where abstention counts as disagreement
-(HARNESS.md §4, §6). The no-cutoff run is reported beside it and is not tested.
+Every row is read on the no-cutoff run: top-1 agreement, as Chu measured the margin
+(HARNESS.md §6). The 0.4-cutoff run is reported beside it and is not tested.
 
 The power calculation and its discordance assumption go into the pre-registration. Measure
-the actual discordance rate early on PHMRC, on the 0.4-cutoff run: it is the only unknown in
+the actual discordance rate early on PHMRC, on the no-cutoff run: it is the only unknown in
 the table, it is cheap, and it turns these ranges into numbers.
 
 ### 3. Agreement selects each A6 variant's configuration, subject to a 5-point CSMF constraint
@@ -238,16 +239,17 @@ path still requires `convert.type` to be pinned — it defaults silently to `qua
 |---|---|
 | Searched | LoRA rank `r ∈ {8, 16}` × learning rate `∈ {1e-4, 2e-4}` = 4 configurations |
 | Inner selection | one inner split per outer fold — inner fold 0 of the pre-registered 5 — not all 5 inner folds |
-| Out-of-fold predictions | the chosen configuration is also fit on inner folds 1–4 of each outer fold, so P4.2 has a full out-of-fold matrix and can feed P6.1 and P7 (`require_oof()`, HARNESS.md §2) |
+| Out-of-fold predictions | the chosen configuration is also fit on inner folds 1–4 of each outer fold, so P4.2 has a full out-of-fold matrix and can feed P6.1 and P7 (`require_oof()`, HARNESS.md §2). Inner fold 0's rows carry some selection optimism, because the configuration was chosen on them (1 of 5 folds) |
 | Fits | 5 outer × 4 configs = 20 on inner fold 0, plus 5 × 4 = 20 for the chosen configuration on inner folds 1–4, plus 5 refits on the full training partition = **45** |
-| Fixed, not searched | 4-bit NF4, double quantisation, adapters on all linear layers, bf16 compute, epochs by early stopping on the inner split, max sequence length from the narrative length distribution, one seed |
+| Fixed, not searched | 4-bit NF4, double quantisation, adapters on all linear layers, bf16 compute, epochs by early stopping on inner fold 0 during the search, and that epoch count reused for the chosen configuration's fits on inner folds 1–4 and its refits, so no fit stops early on the rows it predicts, max sequence length from the narrative length distribution, one seed |
 | Estimated cost | ~22.5 GPU-h, down from 52.5 for a full search over the 5 inner folds, which gives out-of-fold predictions for every configuration (5 × 4 × 5 + 5 = 105 fits) |
 
 Why this cap and not a larger one:
 
-1. **P4.2 is secondary and cannot carry H1.** No conclusion rests on its hyperparameters
-   being optimal. Spending more than half of the GPU budget on precision no hypothesis depends
-   on is a poor trade.
+1. **P4.2 carries no hypothesis of its own.** Spending more than half of the full search's
+   52.5 GPU-h on tuning precision for a secondary arm is a poor trade. The cost is stated, not
+   hidden: when P6.1's pairing includes P4.2, P6.1's H1 result inherits this capped search, and
+   P6.1's card says so (below).
 2. **The arm is data-limited, not tuning-limited.** Chu's curves plateau near 1,500 deaths,
    and at ~500 training samples a fine-tuned model performs at roughly the InSilicoVA
    baseline. With about 560 records in each outer training partition (about 450 once the inner
@@ -263,15 +265,23 @@ Two conditions attached:
 
 * **Gate the cap on a real measurement.** The 0.5 GPU-h per fit figure is untested. Time one
   real fit on the actual data before committing. If it exceeds 1.0 GPU-h, drop to 2
-  configurations. This is the cheapest high-value measurement in the compute plan.
+  configurations: 35 fits, because the 20 out-of-fold fits and 5 refits stay — about 35 GPU-h,
+  or about 11.7 days at 8×. This is the cheapest high-value measurement in the compute plan.
 * **Checkpoint every fit.** It makes spot and preemptible instances usable (roughly −75% on
-  the cloud GPU line) and means an 11-hour run that dies at hour 9 is not lost.
+  the cloud GPU line) and means a long run that dies near its end is not lost.
 
 **Required sentence in the P4.2 card's results section**, to stop the predictable misreading:
 
 > The hyperparameter search for this arm was capped in advance at 4 configurations with a
 > single inner split. A weak result for P4.2 reflects a capped search on a data-limited arm
 > and is not evidence that fine-tuning does not work for this task.
+
+**Required sentence in the P6.1 card's results section**, when P6.1's pairing includes P4.2 in
+any outer fold:
+
+> P6.1's base models include P4.2, whose hyperparameter search was capped in advance at 4
+> configurations with a single inner split (docs/pipelines.md §5). P6.1's result carries that
+> cap.
 
 ## Risks to carry into the cards
 

@@ -59,6 +59,9 @@ H1_FIRST_STEP_ALPHA = H1_ONE_SIDED_ALPHA / 2
 #: Pre-registered H1 margin, in points of individual-level agreement (Chu 2025).
 H1_MARGIN = 0.03
 
+#: The H1 family: both A6 variants are primary, so Holm corrects over exactly these two.
+H1_FAMILY = ("P6.1", "P6.2")
+
 #: Level of the CSMF-difference interval H5 is decided on. Two-sided, so its lower bound is a
 #: one-sided 0.0125 test. Each primary A6 variant is tested on its own: H5 is a constraint on
 #: each variant, not a claim across them, so it carries no multiplicity correction.
@@ -187,7 +190,8 @@ def bootstrap_p_above_margin(
     This is the p-value the H1 family is corrected on. :func:`mcnemar_p` tests a different
     hypothesis — difference equal to zero — and feeding it to :func:`holm` would correct the
     wrong family. The estimate is the share of paired replicates that fall at or below the
-    margin, floored at ``1 / n_bootstrap`` so a p-value is never reported as exactly zero.
+    margin, floored at ``1 / n_bootstrap`` so a p-value is never reported as exactly zero. The H1
+    decision itself calls it through :func:`h1_decision`, at :data:`H1_MARGIN`.
     """
     diff = _paired_differences(values_a, values_b)
     _check_margin(margin)
@@ -265,37 +269,81 @@ def paired_csmf_difference(
     )
 
 
-def h1_outcome(interval: Interval, *, superior: bool | None = None) -> Outcome:
-    """The pre-registered three-way verdict, against :data:`H1_MARGIN`.
+@dataclass(frozen=True)
+class H1Result:
+    """One member of the H1 family: what the report prints, and the verdict it carries."""
 
-    Args:
-        interval: the paired difference and its 97.5% interval, used for description and
-            for the "ruled out" arm of the rule.
-        superior: the Holm-Bonferroni decision for this family member, from
-            :func:`holm` run on :func:`bootstrap_p_above_margin` values. Pass it whenever
-            there is one: the pre-registered decision is the p-value rule. When omitted, the
-            interval's own lower bound decides. For the 97.5% interval that approximates
-            Holm's first step (one-sided 0.0125) but can differ when the count of replicates
-            at or below the margin sits exactly on the bar, and it is stricter than Holm for
-            the member that faces 0.025 once the first has been rejected.
+    name: str
+    interval: Interval
+    p_value: float
+    adjusted: float
+    outcome: Outcome
 
-    Superiority is a formal, corrected test. "Ruled out" is a descriptive statement about
-    the 97.5% upper bound. "Inconclusive" is the remainder, and it is a distinct answer from
-    "no effect" — the plan requires it to be reported as such rather than read as a null.
 
-    Boundaries are strict: an interval whose bound sits exactly on the margin is
-    inconclusive, not a win and not a rule-out. That is the conservative reading and it is
-    fixed here so it cannot be decided at reporting time. For the same reason neither the
-    margin nor the level is an argument: the margin is :data:`H1_MARGIN`, and an interval at any
-    level but :data:`H1_LEVEL` is refused. A margin sensitivity analysis needs its own, separately
-    named function.
+def h1_decision(
+    variant_scores: Mapping[str, Sequence[float]],
+    comparator_scores: Sequence[float],
+    *,
+    n_bootstrap: int = N_BOOTSTRAP,
+    seed: int = 0,
+) -> dict[str, H1Result]:
+    """The pre-registered H1 decision, end to end (HARNESS.md §6).
+
+    ``variant_scores`` maps each member of :data:`H1_FAMILY` to its per-record scores on the
+    pooled outer-fold records of the no-cutoff run — 1.0 where the variant's top cause matched
+    the reference, 0.0 otherwise — in the same record order as ``comparator_scores``.
+
+    For each variant this computes the paired difference and its :data:`H1_LEVEL` interval,
+    and the one-sided p-value against :data:`H1_MARGIN` from the same replicates. Holm then
+    runs at :data:`H1_ONE_SIDED_ALPHA` across the family, and each variant gets its verdict.
+    Every variant is resampled with the same seed, so the whole family rests on the same
+    resamples of records.
+
+    Nothing that moves a verdict is an argument. The margin, the level, the family-wise alpha
+    and the family are the pre-registered constants, so no verdict can be decided at reporting
+    time; a sensitivity analysis needs its own, separately named function. ``n_bootstrap`` and
+    ``seed`` change only the Monte Carlo error, and both are recorded in each interval.
     """
-    if interval.level != H1_LEVEL:
+    if set(variant_scores) != set(H1_FAMILY):
         raise MetricError(
-            f"H1 is reported with the {H1_LEVEL:.1%} interval; got a {interval.level:.1%} "
-            "interval, which would move the ruled-out bar"
+            f"the H1 family is exactly {list(H1_FAMILY)}; got {sorted(variant_scores)}. "
+            "Testing any other family would move Holm's bars."
         )
-    if superior if superior is not None else interval.low > H1_MARGIN:
+    intervals = {
+        name: paired_bootstrap(
+            scores, comparator_scores, level=H1_LEVEL, n_bootstrap=n_bootstrap, seed=seed
+        )
+        for name, scores in variant_scores.items()
+    }
+    p_values = {
+        name: bootstrap_p_above_margin(
+            scores, comparator_scores, margin=H1_MARGIN, n_bootstrap=n_bootstrap, seed=seed
+        )
+        for name, scores in variant_scores.items()
+    }
+    corrected = {r.name: r for r in holm(p_values, alpha=H1_ONE_SIDED_ALPHA)}
+    return {
+        name: H1Result(
+            name=name,
+            interval=intervals[name],
+            p_value=corrected[name].p_value,
+            adjusted=corrected[name].adjusted,
+            outcome=_h1_outcome(intervals[name], superior=corrected[name].rejected),
+        )
+        for name in H1_FAMILY
+    }
+
+
+def _h1_outcome(interval: Interval, *, superior: bool) -> Outcome:
+    """The three-way verdict for one family member, given its Holm decision.
+
+    Superiority is the formal, corrected test: ``superior`` is Holm's rejection of "difference
+    ≤ margin". "Ruled out" is a descriptive statement about the 97.5% upper bound.
+    "Inconclusive" is the remainder, and it is a distinct answer from "no effect" — the plan
+    requires it to be reported as such rather than read as a null. The upper-bound boundary is
+    strict: an upper bound exactly on the margin is inconclusive, not a rule-out.
+    """
+    if superior:
         return Outcome.SUPERIOR
     if interval.high < H1_MARGIN:
         return Outcome.RULED_OUT
@@ -306,10 +354,10 @@ def csmf_non_inferior(interval: Interval) -> bool:
     """H5: the CSMF difference (arm minus comparator) must not fall below -:data:`H5_CSMF_MARGIN`.
 
     Decided on the lower bound of an :data:`H5_LEVEL` interval from
-    :func:`paired_csmf_difference`. Strict, matching :func:`h1_outcome`: a lower bound sitting
-    exactly on -5 points fails. Like :func:`h1_outcome`, it takes no margin argument and refuses
-    an interval at any other level. Development-fold selection is looser on purpose: it uses
-    point estimates and admits a configuration exactly 5 points below (HARNESS.md §6).
+    :func:`paired_csmf_difference`. Strict, like the H1 boundaries: a lower bound sitting
+    exactly on -5 points fails. Like :func:`h1_decision`, it takes no margin argument, and it
+    refuses an interval at any other level. Development-fold selection is looser on purpose:
+    it uses point estimates and admits a configuration exactly 5 points below (HARNESS.md §6).
     """
     if interval.level != H5_LEVEL:
         raise MetricError(
@@ -354,7 +402,7 @@ def holm(p_values: Mapping[str, float], *, alpha: float = H1_ONE_SIDED_ALPHA) ->
     version. Results come back sorted by p-value.
 
     Rejection is strict: an adjusted p-value exactly equal to ``alpha`` is not rejected,
-    matching the strict boundaries of :func:`h1_outcome` and :func:`csmf_non_inferior`.
+    matching the strict boundaries of :func:`h1_decision` and :func:`csmf_non_inferior`.
 
     Feed it :func:`bootstrap_p_above_margin` values, not :func:`mcnemar_p` values: the H1
     hypothesis is about the margin, not about zero.

@@ -25,7 +25,7 @@ Rules, and why each one is there:
 | Stage declared on every prediction | Dev-fold numbers must never be reportable as outer-fold numbers |
 | `oof`/`outer` require a `fold_id` | A prediction that cannot say which fold held it out cannot be shown to be leak-free |
 | `predict` forbids a `fold_id` | At deployment there are no folds |
-| One model, one config, one label space per set | Provenance is meaningless if a set is a mixture. The one mixed set is the pooled outer-fold predictions H1 and H5 are decided on (§2), which keep each outer fold's provenance |
+| One model, one config, one label space per set | Provenance is meaningless if a set is a mixture. The one exception is the pooled outer-fold set H1 and H5 are decided on (§2) |
 
 ## 2. Evaluation tiers
 
@@ -39,10 +39,11 @@ Three tiers, plus deployment. Nested CV: the inner loop selects, the outer loop 
    inner split per outer fold, then fits the chosen one on the other four for its out-of-fold
    predictions; docs/pipelines.md §5.) H1 and H5 (§6) are decided once, on the outer-fold
    predictions pooled across all 5 folds: every non-holdout record, about 700 at n = 876 and
-   512 at n = 640. Pooling them into one set is runner glue that arrives in M3; `stack_oof()`
-   below is for `Stage.OOF` only. The pooled set is the one mixture §1 allows: each outer fold
-   tunes its own configurations and picks its own comparator, so the set keeps each fold's
-   provenance, and reports name each fold's picks.
+   512 at n = 640. The M3 runner pools each arm's per-fold sets into one set per arm, because
+   `h1_decision()` and `paired_csmf_difference()` compare one arm with another; `stack_oof()`
+   below is for `Stage.OOF` only. That pooled set is the one exception to §1's one-model rule —
+   each outer fold tunes its own configurations and picks its own comparator — so M3 records
+   each fold's model, config hash and pick beside it, and reports name them.
 3. **Sequestered holdout** (`Stage.HOLDOUT`) — touched once, after the analysis plan locks.
    It is reported as a confirmation — the estimate and its 97.5% interval — and carries no
    second test.
@@ -136,23 +137,23 @@ beside it, so nothing is hidden — but the headline number is over all records.
 sensitivity and CCC are **conditional on answering**, with coverage printed beside them —
 this follows the field's convention, where "Undetermined" is its own outcome rather than a
 wrong answer, and it stops a per-cause rate being dragged to zero by a policy decision rather
-than by the model. `discordance()` uses the primary rule, because it feeds the power
-calculation for the primary metric. Calibration ignores abstention entirely: it measures the
-raw probability the policy acts on.
+than by the model. `discordance()` uses the same rule; for the power calculation it is
+measured on the no-cutoff run (§6), where no record abstains. Calibration ignores abstention
+entirely: it measures the raw probability the policy acts on.
 
-**Every arm is also reported with the cutoff switched off**, using `ANSWER_ALWAYS` — the
-no-cutoff sensitivity analysis, mirroring the anchor study's S4 table. Both sets of numbers
-are reported, not one instead of the other, but only the 0.4-cutoff run decides anything (§6).
-`ArmReport.abstention_policy` records which run produced which, so the two can never be
-confused.
+**Every arm is also reported with the cutoff switched off**, using `ANSWER_ALWAYS`, as in the
+anchor study's S4 table. Both sets of numbers are reported, not one instead of the other. The
+hypotheses are decided on the no-cutoff run (§6); the 0.4-cutoff run is the comparison with the
+anchor study. `ArmReport.abstention_policy` records which run produced which, so the two can
+never be confused.
 
 **Causes are mapped before the threshold is applied, not after.** P1 and P2 emit ~61 of
 InterVA-5's 64 WHO 2016 cause categories (`getIndivProb` returns columns 4:64), which map
-down to our target list. Suppose two source causes each hold 0.30 and
-both collapse into one of ours: before mapping the record abstains, after mapping it answers
-at 0.60. The order changes results, so it is fixed here — an arm maps into the target label
-space, emits the contract, and only then does the policy layer threshold it. The threshold
-applies to the causes we actually report.
+down to our target list. Suppose two source causes each hold 0.30 and both collapse into one
+of ours: before mapping the record abstains, after mapping it answers at 0.60. The order
+changes results, so it is fixed here — an arm maps into the target label space, emits the
+contract, and only then does the policy layer threshold it. The threshold applies to the
+causes we actually report.
 
 ## 5. Metrics
 
@@ -221,6 +222,7 @@ smaller p-value they almost always agree: Holm rejects when the 97.5% lower boun
 exactly on a bar, which is rare, and then the p-value rule decides. The other arm is tested at
 0.025 once the first has won, so it can be declared superior while its 97.5% interval still
 includes 3 points. That is Holm's second step working as designed, not an error.
+`h1_decision()` runs this whole path with the pre-registered constants.
 `mcnemar_p()` tests a different hypothesis (difference equal to zero) and must not be fed to
 `holm()`.
 
@@ -234,16 +236,19 @@ would choose on the records that decide H1, which biases the comparator upward a
 exception: their inner-fold agreement is agreement on the outer fold's training records, never
 on its test records. The rule is not re-run if the holdout ranking differs.
 
-**The 0.4-cutoff run decides.** Every arm is reported twice (§4). H1, the comparator pick, the
-A6 selection and the measured discordance rate all use the run under the 0.4 cutoff
-(`ThresholdPolicy`), where abstention counts as disagreement. The `ANSWER_ALWAYS` run is
-reported beside it and is not tested. H5 is the same in both runs, because CSMF accuracy
-ignores abstention.
+**The no-cutoff run decides.** Every arm is reported twice (§4). H1, the comparator pick, the
+A6 selection and the measured discordance rate all use the `ANSWER_ALWAYS` run: top-1
+agreement, which is what the 3-point margin was measured on (Chu 2025 applies no cutoff).
+Under the 0.4 cutoff a correct top cause below 0.4 counts as a disagreement, so agreement there
+also rewards sharp probabilities: two arms with the same top cause on every record can differ
+by many points. How well an arm's probabilities are calibrated is H4's question, not H1's. The
+0.4-cutoff run and each arm's coverage are reported beside the verdict and are not tested. H5
+is the same in both runs, because CSMF accuracy ignores abstention.
 
 **H1 margin: 3 percentage points** of individual-level agreement, from Chu 2025 (tuned
-LightGBM 0.665 to best fusion 0.695). `h1_outcome()` and `csmf_non_inferior()` use the two
-pre-registered margins and take no margin argument, so neither can be changed at reporting
-time.
+LightGBM 0.665 to best fusion 0.695). `h1_decision()` and `csmf_non_inferior()` use the
+pre-registered margins, level and family-wise alpha and take none of them as an argument, so
+none can be changed at reporting time.
 
 **H1 is reported as a three-way outcome, not a binary one.** It is decided on the non-holdout
 records (§2): about 700 at n = 876, and 512 if the labelled n is 640. Two different power
@@ -261,11 +266,11 @@ so the bar sits one margin higher. Against Chu's 3-point prior, at n ≈ 700:
 | True difference | P(superiority verdict), other variant has no effect | Both variants have this effect |
 |---|---|---|
 | 3 points | **0.01** | 0.02 |
-| 6 points | 0.18 | 0.21 |
+| 6 points | 0.18 | 0.20 |
 | 9 points | 0.67 | 0.75 |
 
 The first column is `superiority_power()`. The second needs Holm's second step, so it comes
-from simulating studies through the decision functions themselves
+from simulating studies through the decision function itself, `h1_decision()`
 (`scripts/simulate_h1_power.py`: 2,000 studies per row, 2,000 bootstrap replicates each rather
 than the pre-registered 10,000, comparator agreement 0.45). The same simulation reproduces the
 first column within sampling error (0.012, 0.180, 0.666).

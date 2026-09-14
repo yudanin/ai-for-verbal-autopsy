@@ -1,15 +1,16 @@
-"""Simulate how often each H1 verdict fires, through the functions that decide it.
+"""Simulate how often each H1 verdict fires, through the function that decides it.
 
 HARNESS.md §6 and docs/pipelines.md §2 quote these numbers. The power helper in
 ``va.metrics.inference`` is a normal approximation; this checks it against the decision path
-itself — ``paired_bootstrap``, ``bootstrap_p_above_margin``, ``holm`` and ``h1_outcome`` — as
-the pre-registration runs them.
+itself — ``h1_decision``, which runs ``paired_bootstrap``, ``bootstrap_p_above_margin`` and
+``holm`` with the pre-registered constants — as the pre-registration runs it.
 
 Each simulated study draws per-record outcomes for a comparator (agreement 0.45) and for the
 two A6 variants. Each variant disagrees with the comparator on 35% of records and differs
 from it by a stated true difference; the two variants are independent given the comparator.
-The variant reported gets a 97.5% paired interval and a one-sided margin p-value from the same
-replicates, and Holm runs over both variants' p-values at the pre-registered level.
+``h1_decision`` gives each variant a 97.5% paired interval and a one-sided margin p-value from
+the same replicates, with one seed for the whole family, and runs Holm over both p-values. The
+table reports the first variant.
 
 Usage (about two minutes on 12 cores at the defaults):
 
@@ -27,11 +28,8 @@ import numpy as np
 from va.metrics.inference import (
     H1_MARGIN,
     Outcome,
-    bootstrap_p_above_margin,
-    h1_outcome,
-    holm,
+    h1_decision,
     minimum_effect_for_superiority,
-    paired_bootstrap,
     superiority_power,
 )
 
@@ -78,19 +76,15 @@ def _study(args: tuple[int, float, float, int, int]) -> tuple[bool, bool, bool]:
         [n, round(difference * 10_000), round(other_difference * 10_000), study]
     )
     comparator = (rng.random(n) < AGREEMENT).astype(float)
-    variant = _variant(comparator, difference, rng)
-    other = _variant(comparator, other_difference, rng)
-
-    interval = paired_bootstrap(variant, comparator, n_bootstrap=n_bootstrap, seed=study)
-    p_variant = bootstrap_p_above_margin(variant, comparator, n_bootstrap=n_bootstrap, seed=study)
-    p_other = bootstrap_p_above_margin(
-        other, comparator, n_bootstrap=n_bootstrap, seed=study + 1_000_000
-    )
-    decision = {r.name: r.rejected for r in holm({"variant": p_variant, "other": p_other})}
+    family = {
+        "P6.1": _variant(comparator, difference, rng),
+        "P6.2": _variant(comparator, other_difference, rng),
+    }
+    result = h1_decision(family, comparator, n_bootstrap=n_bootstrap, seed=study)["P6.1"]
     return (
-        h1_outcome(interval, superior=decision["variant"]) is Outcome.SUPERIOR,
-        h1_outcome(interval) is Outcome.SUPERIOR,
-        interval.high < H1_MARGIN,
+        result.outcome is Outcome.SUPERIOR,
+        result.interval.low > H1_MARGIN,
+        result.outcome is Outcome.RULED_OUT,
     )
 
 

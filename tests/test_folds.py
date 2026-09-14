@@ -13,6 +13,7 @@ import yaml
 from va.folds import (
     META_KEYS,
     NOT_APPLICABLE,
+    PUBLIC_LABEL_SPACES,
     FoldConfig,
     FoldError,
     build_folds,
@@ -620,6 +621,7 @@ def _replace_in(path, old, new):
         (lambda csv, meta: meta.write_text("config: [unclosed\n"), "cannot read"),
         (lambda csv, meta: meta.write_bytes(b"version: 1\nhash: \xff\n"), "cannot read"),
         (lambda csv, meta: meta.write_text(meta.read_text() + "hash: abc\n"), "repeated key"),
+        (lambda csv, meta: meta.write_text(meta.read_text() + "? [x, y]\n: 1\n"), "cannot read"),
         (lambda csv, meta: csv.unlink(), "cannot read"),
         (lambda csv, meta: csv.write_bytes(csv.read_bytes() + b"\xff\xfe\n"), "cannot read"),
         (
@@ -860,3 +862,56 @@ def test_reading_a_scheme_whose_label_space_cannot_be_parsed_raises_a_fold_error
             read_folds(csv_path)
     finally:
         labels.get_label_space.cache_clear()
+
+
+def test_every_stratum_name_must_be_used_by_a_record(tmp_path):
+    """build_folds names only the causes that occur. A sorted list with one more cause moves
+    every later code onto the wrong cause, so a public meta file would map records wrongly."""
+    from dataclasses import replace
+
+    ids, strata = make_population(n=120)
+    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    assignment = build_folds(ids, strata, config=config)
+    padded = tuple(sorted((*assignment.stratum_names, "Acute Myocardial Infarction")))
+    damaged = replace(assignment, stratum_names=padded)
+    with pytest.raises(FoldError, match="used by no record"):
+        validate_folds(damaged)
+    with pytest.raises(FoldError, match="used by no record"):
+        write_folds(damaged, tmp_path / "folds_v1.csv")
+
+
+def _fold_file_problems(directory):
+    """Why each fold file in ``directory`` may not stay in the repository, read as PyYAML reads
+    it. The data guard's line parser cannot follow a quoted meta value that spans lines."""
+    problems = []
+    for csv_path in sorted(directory.glob("*.csv")):
+        try:
+            label_space = read_folds(csv_path).config.label_space
+        except FoldError as exc:
+            problems.append(f"{csv_path.name}: {exc}")
+            continue
+        if label_space not in PUBLIC_LABEL_SPACES:
+            problems.append(f"{csv_path.name}: label space {label_space!r} is not public")
+    return problems
+
+
+def test_every_fold_file_in_the_repository_reads_back_as_public():
+    """DATA_POLICY.md: CI runs this, so a fold file that gets past the guard's line parser is
+    still refused before it is merged."""
+    from pathlib import Path
+
+    folds = Path(__file__).resolve().parents[1] / "data" / "folds"
+    assert _fold_file_problems(folds) == []
+
+
+def test_the_repository_fold_file_check_refuses_private_and_unreadable_files(tmp_path):
+    ids, strata = make_population(n=120)
+    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    write_folds(build_folds(ids, strata, config=config), tmp_path / "folds_v1.csv")
+    assert _fold_file_problems(tmp_path) == []
+
+    write_folds(build_folds(ids, strata), tmp_path / "folds_v2.csv")  # declares no label space
+    _, meta_path = write_folds(build_folds(ids, strata, config=config), tmp_path / "folds_v3.csv")
+    meta_path.write_text(meta_path.read_text() + "hash: abc\n")  # PyYAML alone keeps the last
+    problems = _fold_file_problems(tmp_path)
+    assert [problem.split(":")[0] for problem in problems] == ["folds_v2.csv", "folds_v3.csv"]

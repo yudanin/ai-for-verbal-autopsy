@@ -219,10 +219,9 @@ def discordance(
 ) -> Discordance:
     """Discordance between two arms against the same reference.
 
-    Uses the **primary** rule — an abstained record is a disagreement — because this feeds
-    the power calculation for the primary agreement metric and has to describe the arms as
-    they are actually scored. Passing un-thresholded causes here would report the discordance
-    of two arms nobody is grading.
+    Uses the **primary** rule — an abstained record is a disagreement — so the rate describes
+    the arms as they are scored. For the H1 power calculation, pass the no-cutoff run
+    (``ANSWER_ALWAYS``): H1 is decided on it (HARNESS.md §6), and no record abstains there.
 
     Run it as soon as two arms exist. It replaces the assumed 25-45% range in the H1 power
     table with a measured number.

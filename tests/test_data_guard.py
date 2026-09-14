@@ -301,18 +301,24 @@ def test_the_hook_checks_staged_files_and_ci_checks_tracked_files():
     assert re.search(r"^\s+run: bash scripts/check-no-data\.sh --tracked\s*$", ci, re.MULTILINE)
 
 
+@pytest.mark.parametrize("crlf_meta", [False, True], ids=["LF meta", "CRLF meta"])
 @pytest.mark.parametrize("public_strata", [True, False], ids=["names written", "names withheld"])
-def test_real_write_folds_output_passes_in_both_modes(repo, public_strata):
-    """The guard's idea of a fold file must match what write_folds writes, CRLF line ends
-    included, with the stratum names written or withheld, or the one fold file the policy
-    allows could never be committed."""
+def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_meta):
+    """The guard's idea of a fold file must match what write_folds writes, with the stratum
+    names written or withheld, or the one fold file the policy allows could never be committed.
+    csv.writer ends every CSV line with CRLF; the meta file has CRLF line ends when write_folds
+    runs on Windows."""
     from va.folds import build_folds, write_folds
 
     causes = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia"]
     ids = [f"Adult{i}" for i in range(1, 301)]
     strata = [causes[i % len(causes)] for i in range(len(ids))]
     config = FoldConfig(public_strata=public_strata, label_space=PUBLIC)
-    write_folds(build_folds(ids, strata, config=config), repo / "data" / "folds" / "folds_v1.csv")
+    _, meta_path = write_folds(
+        build_folds(ids, strata, config=config), repo / "data" / "folds" / "folds_v1.csv"
+    )
+    if crlf_meta:
+        meta_path.write_bytes(meta_path.read_bytes().replace(b"\n", b"\r\n"))
     _git(repo, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
     assert _both_modes(repo) == (0, 0)
 
@@ -339,6 +345,10 @@ def test_real_write_folds_output_passes_in_both_modes(repo, public_strata):
         META.format(label=PUBLIC) + "-notes: rhsp-1\n",
         "---\n" + META.format(label=PUBLIC),
         "version: 1\nhash: abc\n",
+        META.format(label=PUBLIC).replace("version: 1\nhash: abc\n", ""),
+        META.format(label=PUBLIC).replace("hash: abc\n", ""),
+        META.format(label=PUBLIC).replace("version: 1\n", ""),
+        META.format(label=PUBLIC).replace("  seed: 0\n", "  seed: 0 # rhsp extract, 2026\n"),
         "version: 1\nconfig:\n  n_outer: 5\n    label_space: phmrc_adult_gs34\n",
         "version: 1\nconfig:\n  n_outer: 5\nthin_strata:\n  label_space: phmrc_adult_gs34\n",
     ],
@@ -357,6 +367,10 @@ def test_real_write_folds_output_passes_in_both_modes(repo, public_strata):
         "a top-level key starting with a dash",
         "a document marker",
         "no config block",
+        "only a config block",
+        "no hash",
+        "no version",
+        "a comment on the seed line",
         "nested label_space",
         "label_space outside config",
     ],
@@ -424,3 +438,13 @@ def test_a_fold_file_name_needs_a_version_number(repo):
     _stage(repo, "data/folds/folds_v.csv", FOLD_CSV)
     code, out = _guard(repo)
     assert code == 1 and "Only folds_vN.csv" in out
+
+
+def test_a_fold_file_with_one_outer_fold_is_blocked(repo):
+    """FoldConfig refuses n_outer below 2, so no write_folds output has it."""
+    meta = META.format(label=PUBLIC).replace("n_outer: 2", "n_outer: 1")
+    _stage(repo, "data/folds/folds_v1.meta.yaml", meta)
+    header = "record_id,group,stratum_code,holdout,outer,inner_o0"
+    _stage(repo, "data/folds/folds_v1.csv", header + "\nr1,r1,0,0,0,\n")
+    code, out = _guard(repo)
+    assert code == 1 and "no usable n_outer" in out

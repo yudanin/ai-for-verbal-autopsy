@@ -26,7 +26,7 @@ from va.metrics import (
     csmf_non_inferior,
     discordance,
     evaluate,
-    h1_outcome,
+    h1_decision,
     holm,
     individual_agreement,
     mcnemar_p,
@@ -304,19 +304,14 @@ def test_paired_bootstrap_rejects_unequal_lengths():
         paired_bootstrap([1.0, 0.0], [1.0])
 
 
-def test_h1_outcome_has_three_answers():
-    def interval(low, high):
-        from va.metrics.inference import Interval
+def test_an_h1_verdict_has_three_answers():
+    from va.metrics.inference import _h1_outcome
 
-        return Interval(
-            estimate=(low + high) / 2, low=low, high=high, level=0.975, n_bootstrap=10, seed=0
-        )
-
-    assert h1_outcome(interval(0.04, 0.08)) is Outcome.SUPERIOR
-    assert h1_outcome(interval(-0.01, 0.02)) is Outcome.RULED_OUT
-    assert h1_outcome(interval(-0.01, 0.06)) is Outcome.INCONCLUSIVE
+    assert _h1_outcome(_interval(0.02, 0.08), superior=True) is Outcome.SUPERIOR
+    assert _h1_outcome(_interval(-0.01, 0.02), superior=False) is Outcome.RULED_OUT
+    assert _h1_outcome(_interval(-0.01, 0.06), superior=False) is Outcome.INCONCLUSIVE
     # A positive, significant, but sub-margin effect is "ruled out", not "superior".
-    assert h1_outcome(interval(0.005, 0.02)) is Outcome.RULED_OUT
+    assert _h1_outcome(_interval(0.005, 0.02), superior=False) is Outcome.RULED_OUT
 
 
 def test_csmf_non_inferiority_uses_the_lower_bound():
@@ -454,21 +449,50 @@ def test_bootstrap_p_is_never_exactly_zero():
     assert bootstrap_p_above_margin(a, b, seed=0, n_bootstrap=500) == pytest.approx(1 / 500)
 
 
-def test_h1_outcome_uses_the_holm_decision_when_given_one():
-    from va.metrics import bootstrap_p_above_margin, holm
-    from va.metrics.inference import Interval
+def test_h1_decision_is_holm_on_the_margin_p_values_at_the_pre_registered_constants():
+    """The superiority verdict is Holm on bootstrap_p_above_margin, at the pre-registered
+    margin, level and alpha, not the interval's lower bound."""
+    from va.metrics import H1_LEVEL, H1_MARGIN, H1_ONE_SIDED_ALPHA
+    from va.metrics.inference import _h1_outcome
 
-    wide = Interval(estimate=0.05, low=0.02, high=0.08, level=0.975, n_bootstrap=10, seed=0)
-    # Interval alone would say inconclusive; the corrected test is what decides.
-    assert h1_outcome(wide) is Outcome.INCONCLUSIVE
-    assert h1_outcome(wide, superior=True) is Outcome.SUPERIOR
-    assert h1_outcome(wide, superior=False) is Outcome.INCONCLUSIVE
+    wide = _interval(0.02, 0.08)
+    # The interval alone does not decide superiority; the corrected test does.
+    assert _h1_outcome(wide, superior=True) is Outcome.SUPERIOR
+    assert _h1_outcome(wide, superior=False) is Outcome.INCONCLUSIVE
 
-    a = np.r_[np.ones(600), np.zeros(400)]
-    b = np.r_[np.ones(500), np.zeros(500)]
-    p61 = bootstrap_p_above_margin(a, b, seed=0, n_bootstrap=2000)
-    decisions = {r.name: r.rejected for r in holm({"P6.1": p61, "P6.2": 0.9})}
-    assert decisions["P6.1"] is True and decisions["P6.2"] is False
+    comparator = np.r_[np.ones(500), np.zeros(500)]
+    scores = {"P6.1": np.r_[np.ones(600), np.zeros(400)], "P6.2": comparator.copy()}
+    results = h1_decision(scores, comparator, n_bootstrap=2000, seed=0)
+    p_values = {
+        name: bootstrap_p_above_margin(s, comparator, margin=H1_MARGIN, n_bootstrap=2000, seed=0)
+        for name, s in scores.items()
+    }
+    corrected = {r.name: r for r in holm(p_values, alpha=H1_ONE_SIDED_ALPHA)}
+    for name, result in results.items():
+        assert result.p_value == p_values[name]
+        assert result.adjusted == corrected[name].adjusted
+        assert result.interval == paired_bootstrap(
+            scores[name], comparator, level=H1_LEVEL, n_bootstrap=2000, seed=0
+        )
+    assert results["P6.1"].outcome is Outcome.SUPERIOR
+    assert results["P6.2"].outcome is Outcome.RULED_OUT
+
+
+def test_holms_second_step_can_win_while_the_interval_includes_the_margin():
+    """HARNESS.md §6: once the first variant has won, the other is tested at 0.025, so it can be
+    superior while its 97.5% interval still includes 3 points. The verdict must come from Holm,
+    not from the interval's lower bound."""
+    from va.metrics import H1_MARGIN
+
+    comparator = np.r_[np.ones(500), np.zeros(500)]
+    family = {
+        "P6.1": np.r_[np.ones(700), np.zeros(300)],
+        "P6.2": np.r_[np.ones(543), np.zeros(457)],
+    }
+    second = h1_decision(family, comparator, n_bootstrap=2000, seed=0)["P6.2"]
+    assert 0.0125 <= second.p_value < 0.025
+    assert second.interval.low <= H1_MARGIN
+    assert second.outcome is Outcome.SUPERIOR
 
 
 # -- abstention: one rule per number, each saying which -----------------------------
@@ -822,6 +846,10 @@ def test_holm_is_strict_at_each_step():
     assert {r.name: r for r in holm({"P6.1": 0.001, "P6.2": 0.0249})}["P6.2"].rejected is True
 
 
+_FAMILY = {"P6.1": [1.0, 0.0], "P6.2": [0.0, 0.0]}
+_OTHER_FAMILY = {"arm": [1.0, 0.0], "other": [0.0, 0.0]}
+
+
 def _interval(low, high):
 
     return _interval_at(0.975, low, high)
@@ -839,9 +867,10 @@ def test_every_verdict_boundary_is_strict():
     """A bound exactly on the margin is neither a win nor a rule-out, and a CSMF bound exactly
     on -5 points fails H5."""
     from va.metrics import H1_MARGIN, H5_CSMF_MARGIN
+    from va.metrics.inference import _h1_outcome
 
-    assert h1_outcome(_interval(H1_MARGIN, 0.08)) is Outcome.INCONCLUSIVE
-    assert h1_outcome(_interval(-0.02, H1_MARGIN)) is Outcome.INCONCLUSIVE
+    # Superiority is Holm's decision, strict at each bar (test_holm_is_strict_at_each_step).
+    assert _h1_outcome(_interval(-0.02, H1_MARGIN), superior=False) is Outcome.INCONCLUSIVE
     assert csmf_non_inferior(_interval(-H5_CSMF_MARGIN, 0.0)) is False
 
 
@@ -873,7 +902,8 @@ def test_the_interval_and_the_p_value_rest_on_the_same_replicates():
 
 def test_the_power_helper_matches_the_decision_path():
     """superiority_power() is what HARNESS §6 quotes. Check it against the functions that
-    decide — bootstrap_p_above_margin, holm, h1_outcome — not against its own formula.
+    decide — h1_decision, which runs bootstrap_p_above_margin and holm — not against its
+    own formula.
 
     The other variant has no effect here, so this one faces Holm's first step. At the n ≈ 700
     records that decide H1, the helper gives 0.18; a decision path run at one-sided 0.025
@@ -893,10 +923,10 @@ def test_the_power_helper_matches_the_decision_path():
         arm[~right] = rng.random(int((~right).sum())) < ((discordance_rate + difference) / 2) / (
             1 - agreement
         )
-        p = bootstrap_p_above_margin(arm, comparator, n_bootstrap=n_bootstrap, seed=study)
-        decision = {r.name: r.rejected for r in holm({"arm": p, "other": 1.0})}
-        interval = paired_bootstrap(arm, comparator, n_bootstrap=n_bootstrap, seed=study)
-        fired += h1_outcome(interval, superior=decision["arm"]) is Outcome.SUPERIOR
+        # The other variant has no effect: its scores equal the comparator's, so its p is 1.
+        family = {"P6.1": arm, "P6.2": comparator}
+        results = h1_decision(family, comparator, n_bootstrap=n_bootstrap, seed=study)
+        fired += results["P6.1"].outcome is Outcome.SUPERIOR
 
     expected = superiority_power(difference, n, discordance_rate)
     assert expected == pytest.approx(0.18, abs=0.01)
@@ -989,7 +1019,8 @@ def test_the_report_says_how_many_causes_ccc_averages_over():
         (lambda: paired_bootstrap([1.0, 0.0], [0.0, 0.0], seed=None), "seed"),
         (lambda: bootstrap_p_above_margin([1.0, 0.0], [0.0, 0.0], seed=-1), "seed"),
         (lambda: paired_bootstrap_statistic(lambda idx: 0.0, 5, seed=None), "seed"),
-        (lambda: h1_outcome(_interval_at(0.5, 0.04, 0.08)), "reported with the 97.5%"),
+        (lambda: h1_decision({"P6.1": [1.0, 0.0]}, [0.0, 0.0], n_bootstrap=10), "H1 family"),
+        (lambda: h1_decision(_OTHER_FAMILY, [0.0, 0.0], n_bootstrap=10), "H1 family"),
         (lambda: csmf_non_inferior(_interval_at(0.95, -0.01, 0.02)), "decided on the 97.5%"),
         (lambda: superiority_power(0.06, 700.5, 0.35), "positive integer"),
         (lambda: minimum_detectable_effect(True, 0.35), "positive integer"),
@@ -1002,12 +1033,20 @@ def test_the_decision_path_refuses_inputs_that_would_read_as_evidence(call, mess
         call()
 
 
-@pytest.mark.parametrize("verdict", [h1_outcome, csmf_non_inferior])
-def test_the_verdicts_take_no_margin_argument(verdict):
-    """HARNESS.md §6: the margins are pre-registered. A verdict that took a margin could be
-    moved at reporting time, the same way an interval at another level would move it."""
-    with pytest.raises(TypeError, match="margin"):
-        verdict(_interval(-0.01, 0.08), margin=0.02)
+@pytest.mark.parametrize(
+    "call, argument",
+    [
+        (lambda: h1_decision(_FAMILY, [0.0, 0.0], margin=0.02), "margin"),
+        (lambda: h1_decision(_FAMILY, [0.0, 0.0], alpha=0.10), "alpha"),
+        (lambda: h1_decision(_FAMILY, [0.0, 0.0], level=0.95), "level"),
+        (lambda: csmf_non_inferior(_interval(-0.01, 0.08), margin=0.02), "margin"),
+    ],
+)
+def test_the_verdicts_take_no_margin_level_or_alpha(call, argument):
+    """HARNESS.md §6: the margins, the level and the family-wise alpha are pre-registered. A
+    verdict that took one of them could be moved at reporting time."""
+    with pytest.raises(TypeError, match=argument):
+        call()
 
 
 def test_paired_csmf_difference_checks_the_contract_like_evaluate():
@@ -1064,7 +1103,7 @@ def _finite_once_then_nan():
 
 def test_the_ruled_out_rate_at_zero_effect_matches_the_documents():
     """HARNESS.md §6: with no true difference, "ruled out" fires about 19% of the time at the
-    n ≈ 700 records that decide H1. Checked through paired_bootstrap and h1_outcome, with
+    n ≈ 700 records that decide H1. Checked through h1_decision, with
     enough studies to tell 19% from the 23% the table stated at n = 876."""
     rng = np.random.default_rng(7)
     n, discordance_rate, agreement = 700, 0.35, 0.45
@@ -1076,7 +1115,9 @@ def test_the_ruled_out_rate_at_zero_effect_matches_the_documents():
         right = comparator == 1
         arm[right] = rng.random(int(right.sum())) >= (discordance_rate / 2) / agreement
         arm[~right] = rng.random(int((~right).sum())) < (discordance_rate / 2) / (1 - agreement)
-        interval = paired_bootstrap(arm, comparator, n_bootstrap=n_bootstrap, seed=study)
-        ruled_out += h1_outcome(interval, superior=False) is Outcome.RULED_OUT
+        results = h1_decision(
+            {"P6.1": arm, "P6.2": comparator}, comparator, n_bootstrap=n_bootstrap, seed=study
+        )
+        ruled_out += results["P6.1"].outcome is Outcome.RULED_OUT
 
     assert abs(ruled_out / studies - 0.19) < 3 * np.sqrt(0.19 * 0.81 / studies)

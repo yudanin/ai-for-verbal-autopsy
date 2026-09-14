@@ -18,7 +18,8 @@
 # Everything else with a data-shaped extension (EXTENSIONS) is blocked.
 #
 # What this cannot check: the cell values of a fold file, the values in its meta file outside
-# the config block, and where its records come from.
+# the config block, a quoted meta value that spans lines, and where its records come from. For
+# the quoted value, tests/test_folds.py reads every fold file in data/folds/ with read_folds in CI.
 #
 # Both modes read what git commits - the index - not the working copy, so a file edited
 # after `git add` cannot hide what is staged.
@@ -97,7 +98,8 @@ has_word() {
 # The file must be in the form yaml.safe_dump gives write_folds' dict: each top-level key once,
 # and a block-style config with each FoldConfig key once. Any other YAML spelling of the same
 # data - flow style, a repeated key, a quoted key, an anchor, a comment - is refused, because
-# this line parser and PyYAML could read it differently.
+# this line parser and PyYAML could read it differently. A quoted value that spans lines is the
+# one spelling this parser cannot follow; see the header.
 fold_meta_problem() {
   local meta="$1" content line key value size allowed
   local label="" in_config=0 top_seen="" config_seen=""
@@ -157,7 +159,12 @@ fold_meta_problem() {
       fi
     fi
   done <<<"$content"
-  # No config block at all leaves every config key missing, so this also refuses that.
+  for key in version hash config; do
+    if ! has_word "$key" "$top_seen"; then
+      echo "$meta has no $key, and write_folds always writes one"
+      return
+    fi
+  done
   for key in $CONFIG_KEYS; do
     if ! has_word "$key" "$config_seen"; then
       echo "the config block of $meta has no $key"

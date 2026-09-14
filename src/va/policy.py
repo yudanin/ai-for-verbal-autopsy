@@ -97,7 +97,7 @@ class ThresholdPolicy:
         )
 
 
-#: Never abstain. This is the no-cutoff sensitivity analysis, mirroring the anchor study's
-#: S4 table: the same arms scored with the threshold switched off, reported beside the
-#: cutoff results rather than instead of them.
+#: Never abstain: the same arms scored with the threshold switched off, as in the anchor
+#: study's S4 table. The hypotheses are decided on this run (HARNESS.md §6); the 0.4-cutoff
+#: run is reported beside it, for the comparison with the anchor study.
 ANSWER_ALWAYS = ThresholdPolicy(cutoff=0.0)
