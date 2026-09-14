@@ -227,12 +227,14 @@ def test_labels_commands_report_a_malformed_label_space_without_a_traceback(
 
     (tmp_path / "broken.yaml").write_text("id: broken\ncauses: [unclosed\n")
     (tmp_path / "empty.yaml").write_text("")
+    (tmp_path / "numbers.yaml").write_text("id: numbers\nversion: 1\ncauses: [1, 2]\n")
     monkeypatch.setattr(labels, "LABEL_SPACE_DIR", tmp_path)
     labels.get_label_space.cache_clear()
     try:
         assert main(["labels", "list"]) == 1
         out = capsys.readouterr().out
-        assert "broken  UNREADABLE" in out and "empty  UNREADABLE" in out
+        for name in ("broken", "empty", "numbers"):
+            assert f"{name}  UNREADABLE" in out
         assert main(["labels", "show", "broken"]) == 2
         assert "cannot read the label space" in capsys.readouterr().err
     finally:

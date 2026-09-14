@@ -46,10 +46,10 @@ Engines:
   and may be the strongest A6 variant.
 - **Greedy pairing is not assumed.** Individually-best models are not necessarily the best
   fusion partners; try 2–3 pairings on dev folds.
-- **Cause-list asymmetry is real.** P1/P2 emit ~61 of InterVA-5's 64 WHO causes, mapped down via the anchor
-  study's S1/S3 tables; learned arms predict the target list directly. The baselines carry a
-  mapping loss the learned arms do not. Say so in the analysis plan rather than letting a
-  reader discover it.
+- **Cause-list asymmetry is real.** P1/P2 emit ~61 of InterVA-5's 64 WHO causes, mapped down
+  via the anchor study's S1/S3 tables; learned arms predict the target list directly. The
+  baselines carry a mapping loss the learned arms do not. Say so in the analysis plan rather
+  than letting a reader discover it.
 
 ## Decisions taken — 2026-09-05
 
@@ -77,18 +77,21 @@ almost always agree, but the decision is the p-value rule: the two can disagree 
 replicate count sits exactly on a bar. The other arm, once the first has won, is tested at
 0.025, so it can be superior while its 97.5% interval includes 3 points.
 
-**The comparator is pinned, not chosen later.** "Best of A1–A3" means the arm with the
-highest individual-level agreement *on the development folds*, selected once, before any
-outer-fold or holdout run. If the ranking changes on the holdout, we do not re-pick.
+**The comparator selection is pinned, not chosen later.** "Best of A1–A3" means the arm with
+the highest individual-level agreement on the inner folds of each outer fold, chosen before
+that fold's test records are scored. H1 is decided on the pooled outer-fold predictions
+(HARNESS.md §2), so choosing on all development folds at once would choose on the deciding
+records and bias the comparator upward. The pooled comparator is each fold's pick; reports
+name them. If the ranking changes on the holdout, we do not re-pick.
 Selecting the comparator after seeing the result is the same error as selecting the A6
 variant after seeing the result.
 
 The cost of this choice is real and is stated here so it is not discovered later: testing
 twice moves the first-step bar from one-sided 0.025 to 0.0125 — roughly, from a 95% to a 97.5%
 interval. Holm–Bonferroni gives the second arm 0.025 back, but only when the first arm has
-already won — which, at our power, is rare. A fixed-sequence test would have cost no power at all, but it requires a
-defensible ordering of the two variants in advance, and we do not have one strong enough to
-commit to.
+already won — which, at our power, is rare. A fixed-sequence test would have cost no power
+at all, but it requires a defensible ordering of the two variants in advance, and we do not
+have one strong enough to commit to.
 
 ### 2. The H1 margin is 3 percentage points of individual-level agreement
 
@@ -172,16 +175,16 @@ mode and the reason H5 exists.
 
 Application differs between selection and test:
 
-* **Selection** (development folds) uses point estimates, to filter eligible variants. A
-  variant exactly 5 points below is eligible.
+* **Selection** (the inner folds of each outer fold, like the comparator) uses point estimates,
+  to filter eligible variants. A variant exactly 5 points below is eligible.
 * **H5** uses the interval, on the same pooled outer-fold predictions as H1: the lower bound of
   the two-sided 97.5% CI on the CSMF difference must sit strictly above −5 points. The holdout
-  reports the difference and its interval as a confirmation, without a second test. Each primary variant is tested
-  on its own, with no multiplicity correction, because H5 is a constraint every variant must
-  meet rather than a claim made across them.
+  reports the difference and its interval as a confirmation, without a second test. Each
+  primary variant is tested on its own, with no multiplicity correction, because H5 is a
+  constraint every variant must meet rather than a claim made across them.
 
 CSMF accuracy is one number per population, so 5 outer folds give 5 numbers — too thin for
-an interval. Compute it by bootstrapping records within the pooled out-of-fold predictions,
+an interval. Compute it by bootstrapping records within the pooled outer-fold predictions,
 resampling the same records for both arms so the comparison stays paired. Report **CCCSMF
 alongside**: an uninformative arm's CSMF accuracy averages about 0.632 over random true CSMFs
 (HARNESS.md §5), so 5 points near the top of the scale is a larger real difference than it
@@ -227,10 +230,10 @@ path still requires `convert.type` to be pinned — it defaults silently to `qua
 | Item | Decision |
 |---|---|
 | Searched | LoRA rank `r ∈ {8, 16}` × learning rate `∈ {1e-4, 2e-4}` = 4 configurations |
-| Inner selection | one inner split per outer fold, not 3 inner folds |
+| Inner selection | one inner split per outer fold — inner fold 0 of the pre-registered 5 — not all 5 inner folds |
 | Fits | 5 outer × 4 configs = 20, plus 5 refits on the full training partition = **25** |
 | Fixed, not searched | 4-bit NF4, double quantisation, adapters on all linear layers, bf16 compute, epochs by early stopping on the inner split, max sequence length from the narrative length distribution, one seed |
-| Estimated cost | ~12.5 GPU-h, down from 33 |
+| Estimated cost | ~12.5 GPU-h, down from 52.5 for a full search over the 5 inner folds (5 × 4 × 5 + 5 = 105 fits) |
 
 Why this cap and not a larger one:
 
@@ -239,14 +242,14 @@ Why this cap and not a larger one:
    poor trade.
 2. **The arm is data-limited, not tuning-limited.** Chu's curves plateau near 1,500 deaths,
    and at ~500 training samples a fine-tuned model performs at roughly the InSilicoVA
-   baseline. With ~700 records in training we are on the steep part. Search does not rescue
-   that.
+   baseline. With about 560 records in each outer training partition (about 450 once the inner
+   split is held out) we are on the steep part. Search does not rescue that.
 3. **QLoRA is not very sensitive to rank in this range.** Which modules carry adapters
    matters more than whether `r` is 8, 16 or 32, so a 2×2 over rank and learning rate is the
    honest sweep rather than a token one.
-4. **Calendar is the constraint, not dollars.** At the Mac's 8× multiplier, 33 GPU-hours is
-   about 11 days continuous; 12.5 is about 4. The project costs less than a laptop either
-   way. What cannot be bought back is weeks in a 15-week term.
+4. **Calendar is the constraint, not dollars.** At the Mac's 8× multiplier, the full 52.5
+   GPU-hours is about 17.5 days continuous; 12.5 is about 4. The project costs less than a
+   laptop either way. What cannot be bought back is weeks in a 15-week term.
 
 Two conditions attached:
 

@@ -129,8 +129,9 @@ def test_a_fold_file_for_a_public_label_space_passes(repo):
 
 
 def test_a_full_size_public_fold_file_passes_but_not_above_1_mb(repo):
-    """A PHMRC adult fold file is about 360 KB, above the 256 KB fixture limit; fold files
-    get 1 MB, because for them the allow-list is the control, not size."""
+    """A PHMRC adult fold file is about 300-360 KB, depending on the record ids: above the
+    256 KB fixture limit. Fold files get 1 MB, because for them the allow-list is the control,
+    not size."""
     _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
     _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV.encode() + b"r," * (360 * 1024 // 2))
     assert _both_modes(repo) == (0, 0)
@@ -277,3 +278,70 @@ def test_the_hook_checks_staged_files_and_ci_checks_tracked_files():
     assert re.search(r'check-no-data\.sh"?\s+--staged\s*$', hook, re.MULTILINE)
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
     assert re.search(r"^\s+run: bash scripts/check-no-data\.sh --tracked\s*$", ci, re.MULTILINE)
+
+
+def test_real_write_folds_output_passes_in_both_modes(repo):
+    """The guard's idea of a fold file must match what write_folds writes, CRLF line ends
+    included, or the one fold file the policy allows could never be committed."""
+    from va.folds import FoldConfig, build_folds, write_folds
+
+    causes = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia"]
+    ids = [f"Adult{i}" for i in range(1, 301)]
+    strata = [causes[i % len(causes)] for i in range(len(ids))]
+    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    write_folds(build_folds(ids, strata, config=config), repo / "data" / "folds" / "folds_v1.csv")
+    _git(repo, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
+    assert _both_modes(repo) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        META.format(label=PUBLIC) + "notes:\n  - rhsp-1: Tuberculosis, 34 y, cough\n",
+        # A second config block that names no label space: only the block count can refuse it.
+        META.format(label=PUBLIC) + "config:\n  n_outer: 3\n",
+        "version: 1\nconfig:\n  n_outer: 5\n    label_space: phmrc_adult_gs34\n",
+        "version: 1\nconfig:\n  n_outer: 5\nthin_strata:\n  label_space: phmrc_adult_gs34\n",
+    ],
+    ids=["unknown key", "two config blocks", "nested label_space", "label_space outside config"],
+)
+def test_a_meta_file_not_in_write_folds_form_is_blocked(repo, meta):
+    _stage(repo, "data/folds/folds_v1.meta.yaml", meta)
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
+    assert _guard(repo)[0] == 1
+
+
+def test_a_meta_file_without_its_fold_file_is_blocked(repo):
+    _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
+    code, out = _guard(repo)
+    assert code == 1 and "no data/folds/folds_v1.csv beside it" in out
+
+
+def test_an_oversized_meta_file_is_blocked(repo):
+    names = "stratum_names:\n" + "- AIDS\n" * 10_000
+    _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC) + names)
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
+    code, out = _guard(repo)
+    assert code == 1 and "stays below 65536" in out
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "record_id,group,stratum_code,holdout,outer,inner_o7,inner_o8",
+        "record_id,group,stratum_code,holdout,outer,inner_o1,inner_o0",
+        "record_id,group,stratum_code,holdout,outer,inner_o0",
+    ],
+)
+def test_a_fold_csv_whose_inner_columns_are_not_in_order_is_blocked(repo, header):
+    _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
+    _stage(repo, "data/folds/folds_v1.csv", header + "\nr1,r1,0,0,0,,\n")
+    code, out = _guard(repo)
+    assert code == 1 and "exactly the columns" in out
+
+
+def test_a_fold_file_name_needs_a_version_number(repo):
+    _stage(repo, "data/folds/folds_v.meta.yaml", META.format(label=PUBLIC))
+    _stage(repo, "data/folds/folds_v.csv", FOLD_CSV)
+    code, out = _guard(repo)
+    assert code == 1 and "Only folds_vN.csv" in out

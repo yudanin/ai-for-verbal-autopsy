@@ -823,10 +823,15 @@ def test_holm_is_strict_at_each_step():
 
 
 def _interval(low, high):
+
+    return _interval_at(0.975, low, high)
+
+
+def _interval_at(level, low, high):
     from va.metrics.inference import Interval
 
     return Interval(
-        estimate=(low + high) / 2, low=low, high=high, level=0.975, n_bootstrap=10, seed=0
+        estimate=(low + high) / 2, low=low, high=high, level=level, n_bootstrap=10, seed=0
     )
 
 
@@ -982,6 +987,11 @@ def test_the_report_says_how_many_causes_ccc_averages_over():
         (lambda: minimum_detectable_effect(700, 0.35, power=1.5), "power"),
         (lambda: paired_bootstrap([1.0, 0.0], [0.0, 0.0], seed=None), "seed"),
         (lambda: bootstrap_p_above_margin([1.0, 0.0], [0.0, 0.0], seed=-1), "seed"),
+        (lambda: paired_bootstrap_statistic(lambda idx: 0.0, 5, seed=None), "seed"),
+        (lambda: h1_outcome(_interval_at(0.5, 0.04, 0.08)), "reported with the 97.5%"),
+        (lambda: csmf_non_inferior(_interval_at(0.95, -0.01, 0.02)), "decided on the 97.5%"),
+        (lambda: superiority_power(0.06, 700.5, 0.35), "positive integer"),
+        (lambda: minimum_detectable_effect(True, 0.35), "positive integer"),
     ],
 )
 def test_the_decision_path_refuses_inputs_that_would_read_as_evidence(call, message):
@@ -1045,10 +1055,11 @@ def _finite_once_then_nan():
 
 def test_the_ruled_out_rate_at_zero_effect_matches_the_documents():
     """HARNESS.md §6: with no true difference, "ruled out" fires about 19% of the time at the
-    n ≈ 700 records that decide H1. Checked through paired_bootstrap and h1_outcome."""
+    n ≈ 700 records that decide H1. Checked through paired_bootstrap and h1_outcome, with
+    enough studies to tell 19% from the 23% the table stated at n = 876."""
     rng = np.random.default_rng(7)
     n, discordance_rate, agreement = 700, 0.35, 0.45
-    studies, n_bootstrap = 500, 400
+    studies, n_bootstrap = 1500, 300
     ruled_out = 0
     for study in range(studies):
         comparator = (rng.random(n) < agreement).astype(float)

@@ -66,7 +66,7 @@ class FoldConfig:
     """The knobs. All of them travel into the hash, so a changed knob is a changed scheme.
 
     Attributes:
-        n_outer: outer folds. The honest dev-time estimate is measured across these.
+        n_outer: outer folds. H1 and H5 are decided on their pooled predictions (HARNESS.md §2).
         n_inner: inner folds within each outer training partition, for tuning and selection.
         holdout_fraction: share of records sequestered before any folds are cut. Touched
             once, after the analysis plan locks.
@@ -160,7 +160,7 @@ class FoldAssignment:
 
         The meta file's derived counts (``n_records``, ``n_holdout``, ``thin_strata``,
         ``holdout_missing_strata``) are not hashed; :func:`read_folds` recomputes them and
-        refuses a file whose meta disagrees."""
+        refuses a meta file that records a different value."""
         payload = {
             "version": FOLD_FILE_VERSION,
             "config": self.config.as_dict(),
@@ -427,6 +427,21 @@ def validate_folds(assignment: FoldAssignment) -> FoldAssignment:
                     "drops out of every inner fold for that outer fold."
                 )
 
+    config = assignment.config
+    if config.label_space is not None and assignment.stratum_names:
+        # build_folds checks this too, but a scheme can be assembled or edited without it, and
+        # the guard trusts the declared label space.
+        try:
+            space = get_label_space(config.label_space)
+        except (FileNotFoundError, ValueError) as exc:
+            raise FoldError(f"label_space {config.label_space!r} cannot be loaded: {exc}") from exc
+        foreign = [name for name in assignment.stratum_names if name not in space.causes]
+        if foreign:
+            raise FoldError(
+                f"{len(foreign)} stratum names are not causes of label space "
+                f"{config.label_space!r}: {foreign[:5]}"
+            )
+
     codes = {row.stratum_code for row in assignment.rows}
     if any(code < 0 for code in codes):
         raise FoldError(f"negative stratum code(s) {sorted(c for c in codes if c < 0)[:5]}")
@@ -480,6 +495,7 @@ def write_folds(
     difference. Write the new scheme to ``folds_v2.csv`` instead, and let the two hashes
     record that something changed.
     """
+    validate_folds(assignment)  # never write a scheme that reading would refuse
     path = Path(path)
     meta_path = path.with_suffix(".meta.yaml")
     if not overwrite:
@@ -577,6 +593,11 @@ def read_folds(path: str | Path) -> FoldAssignment:
             missing = [c for c in expected if c not in (reader.fieldnames or [])]
             if missing:
                 raise FoldError(f"{path.name} is missing column(s) {missing}; expected {expected}")
+            extra = [c for c in (reader.fieldnames or []) if c not in expected]
+            if extra:
+                # A fold file carries these columns and nothing else; the data guard refuses
+                # any other column, so reading must too.
+                raise FoldError(f"{path.name} has column(s) a fold file never has: {extra[:5]}")
             for line, record in enumerate(reader, start=2):
                 try:
                     if record["holdout"] not in ("0", "1"):

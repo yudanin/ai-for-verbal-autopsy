@@ -44,7 +44,8 @@ class Stage(StrEnum):
     ``DEV``      inner-loop predictions used for tuning and model selection.
     ``OOF``      out-of-fold predictions stitched across inner folds; the only input a
                  meta-learner (P6.1, P7) may train on. Requires ``fold_id``.
-    ``OUTER``    outer-fold predictions; the honest dev-time estimate. Requires ``fold_id``.
+    ``OUTER``    outer-fold predictions. Pooled across the outer folds, they are the set H1
+                 and H5 are decided on (HARNESS.md §2). Requires ``fold_id``.
     ``HOLDOUT``  the sequestered holdout. Touched once, after the plan locks.
     ``PREDICT``  deployment-time inference. No fold structure exists.
     """

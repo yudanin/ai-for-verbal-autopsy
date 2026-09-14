@@ -31,12 +31,14 @@ Rules, and why each one is there:
 
 Three tiers, plus deployment. Nested CV: the inner loop selects, the outer loop measures.
 
-1. **Development folds** (`Stage.DEV`) — tuning and model selection. Not reportable.
+1. **Development folds** (`Stage.DEV`) — the inner folds of each outer fold: tuning, model
+   selection, and the choice of comparator and A6 variant (§6). Not reportable.
 2. **Outer folds** (`Stage.OUTER`) — the honest estimate, and the records the confirmatory
-   tests use. 5 outer folds, each with 5 inner folds for tuning and selection (P4.2's capped
-   search uses one inner split per outer fold; docs/pipelines.md §5). H1 and H5 (§6) are
-   decided once, on out-of-fold predictions
-   pooled across them: every non-holdout record, about 700 at n = 876 and 512 at n = 640.
+   tests use. 5 outer folds, each with 5 inner folds (P4.2's capped search uses one inner split
+   per outer fold; docs/pipelines.md §5). H1 and H5 (§6) are decided once, on the outer-fold
+   predictions pooled across all 5 folds: every non-holdout record, about 700 at n = 876 and
+   512 at n = 640. Pooling them into one set is runner glue that arrives in M3; `stack_oof()`
+   below is for `Stage.OOF` only.
 3. **Sequestered holdout** (`Stage.HOLDOUT`) — touched once, after the analysis plan locks.
    It is reported as a confirmation — the estimate and its 97.5% interval — and carries no
    second test.
@@ -63,10 +65,10 @@ paragraph exists so it is not mistaken for a check.
 
 Generated once, cause-stratified, group-aware; written as `folds_v1.csv` with a `.meta.yaml`
 and a hash — under `data/folds/` for a public label space, and beside the data, outside the
-working tree, for the RHSP extract (see the stratum column below). Every pipeline card cites the same hash, which is what
-makes A6 − A3 a paired difference with a confidence interval rather than two unrelated
-numbers. Implemented in `va/folds.py`; `va folds show <path>` prints any fold file, and
-reading one re-checks its hash.
+working tree, for the RHSP extract (see the stratum column below). Every pipeline card cites
+the same hash, which is what makes A6 − A3 a paired difference with a confidence interval
+rather than two unrelated numbers. Implemented in `va/folds.py`; `va folds show <path>` prints
+any fold file, and reading one re-checks its hash.
 
 "Generated once" is enforced, not merely stated: `write_folds()` refuses to overwrite an
 existing scheme unless asked explicitly. Replacing a file already cited by a card, or already
@@ -140,9 +142,9 @@ no-cutoff sensitivity analysis, mirroring the anchor study's S4 table. Both sets
 are reported, not one instead of the other. `ArmReport.abstention_policy` records which run
 produced which, so the two can never be confused.
 
-**Causes are mapped before the threshold is applied, not after.** P1 and P2 emit ~61 of InterVA-5's 64 WHO
-2016 cause categories (`getIndivProb` returns columns 4:64), which map down to our target
-list. Suppose two source causes each hold 0.30 and
+**Causes are mapped before the threshold is applied, not after.** P1 and P2 emit ~61 of
+InterVA-5's 64 WHO 2016 cause categories (`getIndivProb` returns columns 4:64), which map
+down to our target list. Suppose two source causes each hold 0.30 and
 both collapse into one of ours: before mapping the record abstains, after mapping it answers
 at 0.60. The order changes results, so it is fixed here — an arm maps into the target label
 space, emits the contract, and only then does the policy layer threshold it. The threshold
@@ -201,8 +203,9 @@ family-wise error rate of **0.05, two-sided**. The p-values against the margin a
 so Holm runs at 0.025: order the two p-values, reject the smaller if it is below 0.0125, and
 the larger if it is below 0.025 — only if the first was rejected. Equality is not a rejection,
 as for every boundary in this section. The decision is this p-value rule. In interval terms
-the two bars are close to those of a two-sided 97.5% and a 95% interval, but not identical. Holm dominates single-step Bonferroni — it rejects everything Bonferroni rejects and
-sometimes one more, at no cost — so there is no case for the single-step version.
+the two bars are close to those of a two-sided 97.5% and a 95% interval, but not identical.
+Holm dominates single-step Bonferroni — it rejects everything Bonferroni rejects and sometimes
+one more, at no cost — so there is no case for the single-step version.
 
 **Description and decision are kept apart.** Both differences are *always* reported with
 97.5% intervals, at a fixed level, so no reported interval's width depends on the other
@@ -210,17 +213,23 @@ test's outcome. The superiority decision runs Holm–Bonferroni on p-values agai
 from `bootstrap_p_above_margin()` — the share of paired bootstrap replicates at or below the
 margin. The p-value and the interval are read off the same replicates, so for the arm with the
 smaller p-value they almost always agree: Holm rejects when the 97.5% lower bound is above
-3 points. They can disagree when the count of replicates at or below the margin sits exactly
-on a bar — 5 of 3,000 simulated studies — and then the p-value rule decides. The other arm is
+3 points. They can disagree only when the count of replicates at or below the margin sits
+exactly on a bar, which is rare, and then the p-value rule decides. The other arm is
 tested at 0.025 once the first has won, so it can be declared superior while its 97.5%
 interval still includes 3 points. That is Holm's second step working as designed, not an
 error.
 `mcnemar_p()` tests a different hypothesis (difference equal to zero) and must not be fed to
 `holm()`.
 
-**The comparator is pinned.** "Best of A1–A3" is the arm with the highest individual-level
-agreement *on the development folds*, selected once, before any outer-fold or holdout run.
-It is not re-picked if the holdout ranking differs.
+**The comparator selection is pinned, not one comparator.** "Best of A1–A3" is chosen inside
+each outer fold: the arm with the highest individual-level agreement on that fold's inner
+folds, chosen before that fold's test records are scored. The pooled comparator for H1 and H5
+is each record's prediction from the arm its own outer fold picked. The picks may differ
+between folds, and reports name each fold's pick. Choosing on all development folds at once
+would choose on the records that decide H1, which biases the comparator upward and makes
+"ruled out" fire more often than the rates below. Arms that do not train (P1, P2) are no
+exception: their inner-fold agreement is agreement on the outer fold's training records, never
+on its test records. The rule is not re-run if the holdout ranking differs.
 
 **H1 margin: 3 percentage points** of individual-level agreement, from Chu 2025 (tuned
 LightGBM 0.665 to best fusion 0.695).
@@ -269,18 +278,21 @@ discordance rate is the only unknown in it — measure it early on PHMRC.
 > The A6 variant is selected on development folds by individual-level agreement, among
 > variants whose CSMF accuracy is no more than 5 percentage points below the comparator's.
 
+Like the comparator, it is selected inside each outer fold, on that fold's inner folds.
+
 **H5 CSMF constraint: 5 percentage points.** Set by what the field already tolerates, not by
 what we hope to achieve — the anchor study reports 88% (InterVA-5) against 83% (InSilicoVA)
-on our own populations, and openVA ships both. Selection uses point estimates on development
-folds and admits a variant exactly 5 points below. H5 uses the interval on the same records as
-H1 — out-of-fold predictions pooled across the outer folds (§2): the lower bound of the
+on our own populations, and openVA ships both. Selection uses point estimates on the inner
+folds of each outer fold and admits a variant exactly 5 points below. H5 uses the interval on
+the same records as H1 — the pooled outer-fold predictions (§2): the lower bound of the
 two-sided **97.5%** interval on the CSMF difference (`H5_LEVEL`, a one-sided 0.0125 test) must
 sit strictly above −5 points; a bound exactly on −5 fails. The holdout reports the CSMF
-difference and its interval as a confirmation, without a second test. Each primary A6 variant is tested on its own, with no multiplicity correction: H5 is a
-constraint every variant must meet, not a claim made across them.
+difference and its interval as a confirmation, without a second test. Each primary A6
+variant is tested on its own, with no multiplicity correction: H5 is a constraint every
+variant must meet, not a claim made across them.
 
 **CSMF intervals are bootstrapped, not taken across folds.** Five outer folds give five
-numbers — too thin. Bootstrap records within the pooled out-of-fold predictions, resampling
+numbers — too thin. Bootstrap records within the pooled outer-fold predictions, resampling
 the same records for both arms so the comparison stays paired. Use
 `metrics.paired_csmf_difference()` rather than writing it by hand: the reference CSMF is
 estimated from the same records as the predictions, so it must be recomputed on every

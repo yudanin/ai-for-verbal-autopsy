@@ -5,5 +5,5 @@ code, holdout flag and fold numbers — no other column) with a `folds_vN.meta.y
 config names the label space. No symptoms, no narratives.
 
 The stratum code can be decoded by anyone who knows which causes occur in the data, so a fold
-file for private data — the RHSP extract — never goes here. See `DATA_POLICY.md`; `scripts/check-no-data.sh`
-enforces it.
+file for private data — the RHSP extract — never goes here. See `DATA_POLICY.md`;
+`scripts/check-no-data.sh` enforces it.

@@ -291,6 +291,11 @@ def h1_outcome(
     fixed here so it cannot be decided at reporting time.
     """
     _check_margin(margin)
+    if interval.level != H1_LEVEL:
+        raise MetricError(
+            f"H1 is reported with the {H1_LEVEL:.1%} interval; got a {interval.level:.1%} "
+            "interval, which would move the ruled-out bar"
+        )
     if superior if superior is not None else interval.low > margin:
         return Outcome.SUPERIOR
     if interval.high < margin:
@@ -307,6 +312,10 @@ def csmf_non_inferior(interval: Interval, *, margin: float = H5_CSMF_MARGIN) -> 
     point estimates and admits a variant exactly 5 points below (HARNESS.md §6).
     """
     _check_margin(margin)
+    if interval.level != H5_LEVEL:
+        raise MetricError(
+            f"H5 is decided on the {H5_LEVEL:.1%} interval; got a {interval.level:.1%} interval"
+        )
     return interval.low > -margin
 
 
@@ -388,7 +397,7 @@ def minimum_detectable_effect(
     """The smallest paired difference distinguishable from ZERO at the given power.
 
     ``alpha`` is one-sided. The default is Holm's first-step bar for the H1 family, 0.0125 —
-    the bar of a two-sided 97.5% interval.
+    close to the bar a two-sided 97.5% interval applies.
 
     Note what this does and does not answer. It is the classical minimum detectable effect,
     against a null of no difference. Our pre-registered rule does not test that hypothesis —
@@ -495,8 +504,8 @@ def _check_margin(margin: float) -> None:
 
 
 def _check_power_inputs(n: int, discordance_rate: float, alpha: float) -> None:
-    if n <= 0:
-        raise MetricError("n must be positive")
+    if isinstance(n, bool) or not isinstance(n, Integral) or n < 1:
+        raise MetricError(f"n must be a positive integer count of records, got {n!r}")
     if not 0.0 < discordance_rate <= 1.0:
         raise MetricError(f"discordance rate must lie in (0, 1], got {discordance_rate}")
     if not _is_number(alpha) or not 0.0 < alpha < 0.5:

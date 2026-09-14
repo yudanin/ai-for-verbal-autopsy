@@ -570,13 +570,21 @@ def test_the_hash_covers_mixed_groups(tmp_path):
         read_folds(csv_path)
 
 
-def test_reading_a_file_revalidates_the_scheme(tmp_path):
-    """A file whose hash matches can still hold an invalid scheme, if it was written that way.
-    Reading must run the same checks as building."""
+def test_reading_and_writing_a_file_both_validate_the_scheme(tmp_path, monkeypatch):
+    """write_folds refuses an invalid scheme, and read_folds re-checks one written anyway (by
+    an older version of this code, say): a matching hash does not make a scheme valid."""
+    from va import folds as folds_module
+
     ids, strata = make_population(n=120)
     assignment = build_folds(ids, strata)
     row = next(i for i, r in enumerate(assignment.rows) if r.holdout)
-    csv_path, _ = write_folds(_rebuild(assignment, row, outer=0), tmp_path / "folds_v1.csv")
+    broken = _rebuild(assignment, row, outer=0)
+    with pytest.raises(FoldError, match="also carries an outer fold"):
+        write_folds(broken, tmp_path / "refused.csv")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(folds_module, "validate_folds", lambda a: a)
+        csv_path, _ = write_folds(broken, tmp_path / "folds_v1.csv")
     with pytest.raises(FoldError, match="also carries an outer fold"):
         read_folds(csv_path)
 
@@ -675,12 +683,59 @@ def test_a_stratum_code_outside_the_name_map_is_refused(tmp_path):
 
     ids, strata = make_population(n=120)
     config = FoldConfig(public_strata=True, label_space=PUBLIC)
-    truncated = replace(build_folds(ids, strata, config=config), stratum_names=("AIDS", "Drowning"))
-    with pytest.raises(FoldError, match="no entry in the 2-name stratum map"):
+    assignment = build_folds(ids, strata, config=config)
+    # One name short: the highest code, exactly len(names), has no entry.
+    truncated = replace(assignment, stratum_names=assignment.stratum_names[:-1])
+    n_names = len(truncated.stratum_names)
+    assert max(r.stratum_code for r in truncated.rows) == n_names
+    with pytest.raises(FoldError, match=f"no entry in the {n_names}-name stratum map"):
         validate_folds(truncated)
-    csv_path, _ = write_folds(truncated, tmp_path / "folds_v1.csv")
     with pytest.raises(FoldError, match="stratum map"):
+        write_folds(truncated, tmp_path / "folds_v1.csv")
+
+
+def test_a_negative_stratum_code_is_refused():
+    ids, strata = make_population(n=120)
+    with pytest.raises(FoldError, match="negative stratum code"):
+        validate_folds(_rebuild(build_folds(ids, strata), 0, stratum_code=-1))
+
+
+def test_stratum_names_outside_the_declared_label_space_are_refused_on_write(tmp_path):
+    """The guard trusts the declared label space, so a scheme assembled or edited without
+    build_folds must not be written with foreign names either."""
+    from dataclasses import replace
+
+    ids, strata = make_population(n=120)
+    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    assignment = build_folds(ids, strata, config=config)
+    foreign = tuple(f"rhsp_cause_{i}" for i in range(len(assignment.stratum_names)))
+    with pytest.raises(FoldError, match="not causes of label space"):
+        write_folds(replace(assignment, stratum_names=foreign), tmp_path / "folds_v1.csv")
+
+
+def test_a_fold_csv_with_an_extra_column_is_refused(tmp_path):
+    ids, strata = make_population(n=60)
+    csv_path, _ = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    lines = csv_path.read_text().splitlines()
+    lines = [lines[0] + ",narrative"] + [line + ",cough for months" for line in lines[1:]]
+    csv_path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(FoldError, match="never has"):
         read_folds(csv_path)
+
+
+def test_a_malformed_label_space_file_raises_a_fold_error(tmp_path, monkeypatch):
+    from va import labels
+
+    (tmp_path / "broken.yaml").write_text("id: broken\ncauses: [unclosed\n")
+    monkeypatch.setattr(labels, "LABEL_SPACE_DIR", tmp_path)
+    labels.get_label_space.cache_clear()
+    try:
+        with pytest.raises(FoldError, match="cannot be loaded"):
+            build_folds(
+                [f"r{i}" for i in range(40)], ["AIDS"] * 40, config=FoldConfig(label_space="broken")
+            )
+    finally:
+        labels.get_label_space.cache_clear()
 
 
 @pytest.mark.parametrize(
