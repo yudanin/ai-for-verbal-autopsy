@@ -4,7 +4,8 @@ Defined once and used by every arm and every report, so that a number in one tab
 the same as a number in another. The choices that had to be pinned live in the submodule
 docstrings and in HARNESS.md §4-§6:
 
-* CSMF is probability-aggregated by default, matching openVA and the anchor study;
+* CSMF is probability-aggregated by default — close to, but not identical to, what openVA
+  reports (see :mod:`va.metrics.csmf`);
 * abstention counts as disagreement in the primary agreement number, and per-cause rates
   and CCC are conditional on answering, with coverage shown beside them;
 * per-cause rates below 10 answered records are withheld, with the denominators shown;
@@ -54,9 +55,12 @@ from va.metrics.csmf import (
 )
 from va.metrics.inference import (
     H1_ALPHA,
+    H1_FIRST_STEP_ALPHA,
     H1_LEVEL,
     H1_MARGIN,
+    H1_ONE_SIDED_ALPHA,
     H5_CSMF_MARGIN,
+    H5_LEVEL,
     N_BOOTSTRAP,
     HolmResult,
     Interval,
@@ -78,9 +82,12 @@ __all__ = [
     "ASSIGNMENT",
     "CHANCE_CSMF_ACCURACY",
     "H1_ALPHA",
+    "H1_FIRST_STEP_ALPHA",
     "H1_LEVEL",
     "H1_MARGIN",
+    "H1_ONE_SIDED_ALPHA",
     "H5_CSMF_MARGIN",
+    "H5_LEVEL",
     "MIN_CAUSE_SUPPORT",
     "N_BINS",
     "N_BOOTSTRAP",
@@ -138,7 +145,12 @@ class ArmReport:
     #: means every number here is an answer-everything number whether or not it says so.
     abstention_policy: str | None
     agreement: Agreement
+    #: Chance-corrected concordance, averaged over the causes that reach the support floor.
+    #: ``None`` when no cause does.
     ccc: float | None
+    #: How many causes :attr:`ccc` averages over. A CCC over 3 causes and one over 30 are
+    #: different numbers, so the count travels with the value. 0 when ``ccc`` is ``None``.
+    ccc_n_causes: int
     csmf_accuracy: float
     cccsmf: float
     calibration: Reliability
@@ -204,6 +216,15 @@ def evaluate(
     except MetricError:
         ccc = None  # no cause reaches the support floor; report the per-cause table instead
 
+    per_cause = tuple(
+        per_cause_sensitivity(
+            predicted,
+            reference,
+            label_space,
+            abstain=predictions.abstain,
+            min_support=min_support,
+        )
+    )
     return ArmReport(
         model_id=predictions.provenance.model_id,
         stage=predictions.provenance.stage.value,
@@ -211,18 +232,12 @@ def evaluate(
         abstention_policy=predictions.provenance.abstention_policy,
         agreement=agreement,
         ccc=ccc,
+        # The same rows CCC averaged over: same abstention flags, same support floor.
+        ccc_n_causes=0 if ccc is None else sum(rate.reportable for rate in per_cause),
         csmf_accuracy=accuracy,
         cccsmf=cccsmf(accuracy),
         # Calibration deliberately ignores abstention: it measures the raw probability the
         # policy acts on, so thresholding its input would be circular.
         calibration=reliability_curve(confidence, matched),
-        per_cause=tuple(
-            per_cause_sensitivity(
-                predicted,
-                reference,
-                label_space,
-                abstain=predictions.abstain,
-                min_support=min_support,
-            )
-        ),
+        per_cause=per_cause,
     )

@@ -70,7 +70,7 @@ class Provenance:
 
     ``config_hash`` and ``prompt_hash`` are the hashes recorded in the pipeline card's
     machine-readable header. The harness refuses confirmatory runs whose card is still
-    ``proposed`` (M6); at M0 the fields are carried, not yet checked.
+    ``proposed`` (M6); until then the fields are carried, not yet checked.
     """
 
     model_id: str

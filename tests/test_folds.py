@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import yaml
 
 from va.folds import (
     NOT_APPLICABLE,
@@ -19,6 +20,9 @@ from va.folds import (
     validate_folds,
     write_folds,
 )
+
+#: A label space on the allow-list, so public_strata=True is accepted.
+PUBLIC = "phmrc_adult_gs34"
 
 CAUSES = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia", "Rare1", "Rare2"]
 WEIGHTS = [0.30, 0.20, 0.20, 0.15, 0.10, 0.03, 0.02]
@@ -162,7 +166,7 @@ def test_thin_strata_are_reported_rather_than_hidden():
 
 def test_coverage_report_names_strata_only_when_they_are_public():
     ids, strata = make_population(n=200)
-    public = build_folds(ids, strata, config=FoldConfig(public_strata=True))
+    public = build_folds(ids, strata, config=FoldConfig(public_strata=True, label_space=PUBLIC))
     assert "AIDS" in coverage_report(public)
 
     private = build_folds(ids, strata, config=FoldConfig(public_strata=False))
@@ -211,7 +215,7 @@ def test_changing_a_knob_changes_the_hash():
 
 def test_write_and_read_round_trip(tmp_path):
     ids, strata = make_population(n=300)
-    assignment = build_folds(ids, strata, config=FoldConfig(public_strata=True))
+    assignment = build_folds(ids, strata, config=FoldConfig(public_strata=True, label_space=PUBLIC))
     csv_path, meta_path = write_folds(assignment, tmp_path / "folds_v1.csv")
 
     assert csv_path.exists() and meta_path.exists()
@@ -250,7 +254,7 @@ def test_the_file_never_carries_a_cause_name(tmp_path):
 
 def test_public_strata_writes_the_map(tmp_path):
     ids, strata = make_population(n=120)
-    assignment = build_folds(ids, strata, config=FoldConfig(public_strata=True))
+    assignment = build_folds(ids, strata, config=FoldConfig(public_strata=True, label_space=PUBLIC))
     _, meta_path = write_folds(assignment, tmp_path / "folds_v1.csv")
     assert "AIDS" in meta_path.read_text()
 
@@ -288,6 +292,14 @@ def test_an_empty_population_is_refused():
         ({"n_inner": 1}, "n_inner"),
         ({"holdout_fraction": 1.0}, "holdout_fraction"),
         ({"holdout_fraction": -0.1}, "holdout_fraction"),
+        ({"n_outer": 5.0}, "n_outer must be an integer"),
+        ({"n_inner": True}, "n_inner must be an integer"),
+        ({"seed": -1}, "seed must be non-negative"),
+        ({"holdout_fraction": "0.2"}, "holdout_fraction must be a number"),
+        ({"public_strata": "yes"}, "public_strata must be true or false"),
+        ({"label_space": 3}, "label_space must be"),
+        ({"public_strata": True}, "public label space"),
+        ({"public_strata": True, "label_space": "rhsp_study35"}, "public label space"),
     ],
 )
 def test_impossible_configurations_are_refused(kwargs, message):
@@ -376,7 +388,7 @@ def test_the_hash_covers_the_stratum_name_map():
     from dataclasses import replace
 
     ids, strata = make_population(n=120)
-    assignment = build_folds(ids, strata, config=FoldConfig(public_strata=True))
+    assignment = build_folds(ids, strata, config=FoldConfig(public_strata=True, label_space=PUBLIC))
     renamed = replace(assignment, stratum_names=("ZZZ",) + assignment.stratum_names[1:])
     assert renamed.hash != assignment.hash
 
@@ -462,7 +474,8 @@ def test_the_continuous_deal_balances_fold_sizes_exactly():
     ids, strata = make_population(n=876)
     assignment = build_folds(ids, strata, config=FoldConfig(holdout_fraction=0.0))
     sizes = [len(assignment.outer_test(o)) for o in range(assignment.config.n_outer)]
-    assert max(sizes) - min(sizes) <= 3  # records, not groups; groups are balanced exactly
+    # One group per record here, so balance in groups is balance in records.
+    assert max(sizes) - min(sizes) <= 1
 
 
 def test_one_group_per_stratum_still_fills_every_fold():
@@ -517,3 +530,107 @@ def test_write_folds_refuses_to_overwrite_a_scheme(tmp_path):
     # Deliberate replacement stays possible, and a new version is the ordinary path.
     write_folds(build_folds(ids, strata, config=FoldConfig(seed=2)), target, overwrite=True)
     write_folds(build_folds(ids, strata, config=FoldConfig(seed=3)), tmp_path / "folds_v2.csv")
+
+
+# -- documented defaults and the allow-list ------------------------------------------
+
+
+def test_the_defaults_are_the_documented_ones():
+    """HARNESS.md §2-§3: 5 outer folds and a 20% holdout. A changed default is a changed scheme."""
+    config = FoldConfig()
+    assert config.n_outer == 5
+    assert config.holdout_fraction == 0.2
+    assert config.public_strata is False
+    assert config.label_space is None
+
+
+def test_the_label_space_is_written_to_the_meta_file(tmp_path):
+    """The data guard reads it there to decide whether the file may be committed."""
+    ids, strata = make_population(n=120)
+    config = FoldConfig(label_space=PUBLIC)
+    _, meta_path = write_folds(build_folds(ids, strata, config=config), tmp_path / "folds_v1.csv")
+    assert yaml.safe_load(meta_path.read_text())["config"]["label_space"] == PUBLIC
+
+
+def test_the_hash_covers_mixed_groups(tmp_path):
+    from dataclasses import replace
+
+    ids, strata = make_population(n=120)
+    assignment = build_folds(ids, strata)
+    assert replace(assignment, mixed_groups=("invented",)).hash != assignment.hash
+
+    csv_path, meta_path = write_folds(assignment, tmp_path / "folds_v1.csv")
+    text = meta_path.read_text()
+    assert "mixed_groups: []" in text
+    meta_path.write_text(text.replace("mixed_groups: []", "mixed_groups:\n- invented"))
+    with pytest.raises(FoldError, match="no longer comparable"):
+        read_folds(csv_path)
+
+
+def test_reading_a_file_revalidates_the_scheme(tmp_path):
+    """A file whose hash matches can still hold an invalid scheme, if it was written that way.
+    Reading must run the same checks as building."""
+    ids, strata = make_population(n=120)
+    assignment = build_folds(ids, strata)
+    row = next(i for i, r in enumerate(assignment.rows) if r.holdout)
+    csv_path, _ = write_folds(_rebuild(assignment, row, outer=0), tmp_path / "folds_v1.csv")
+    with pytest.raises(FoldError, match="also carries an outer fold"):
+        read_folds(csv_path)
+
+
+def test_causes_missing_from_the_holdout_are_reported(tmp_path):
+    """A cause with one or two records gets no holdout record; say so rather than let a
+    holdout rate turn out undefined later."""
+    ids = [f"r{i:03d}" for i in range(102)]
+    strata = ["Common"] * 100 + ["Rare"] * 2
+    assignment = build_folds(ids, strata)
+    rare = next(r.stratum_code for r in assignment.rows if r.record_id == "r101")
+
+    assert assignment.strata_missing_from_holdout() == [rare]
+    assert "no record in the holdout" in coverage_report(assignment)
+    _, meta_path = write_folds(assignment, tmp_path / "folds_v1.csv")
+    assert yaml.safe_load(meta_path.read_text())["holdout_missing_strata"] == [rare]
+
+    no_holdout = build_folds(ids, strata, config=FoldConfig(holdout_fraction=0.0))
+    assert no_holdout.strata_missing_from_holdout() == []
+
+
+def _replace_in(path, old, new):
+    text = path.read_text()
+    assert old in text, f"{old!r} not in {path.name}"
+    path.write_text(text.replace(old, new))
+
+
+@pytest.mark.parametrize(
+    "damage, message",
+    [
+        (lambda csv, meta: _replace_in(meta, "n_outer: 5", "n_outer: 5.0"), "must be an integer"),
+        (lambda csv, meta: meta.write_text("config: [unclosed\n"), "cannot read"),
+        (lambda csv, meta: meta.write_bytes(b"version: 1\nhash: \xff\n"), "cannot read"),
+        (lambda csv, meta: csv.unlink(), "cannot read"),
+        (lambda csv, meta: csv.write_bytes(csv.read_bytes() + b"\xff\xfe\n"), "cannot read"),
+        (
+            lambda csv, meta: _replace_in(meta, "public_strata: false", "public_strata: maybe"),
+            "public_strata must be true or false",
+        ),
+    ],
+)
+def test_a_damaged_fold_file_raises_a_fold_error(tmp_path, damage, message):
+    """Every kind of damage surfaces as FoldError, so `va folds show` never prints a traceback."""
+    ids, strata = make_population(n=120)
+    csv_path, meta_path = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    damage(csv_path, meta_path)
+    with pytest.raises(FoldError, match=message):
+        read_folds(csv_path)
+
+
+def test_a_holdout_flag_other_than_0_or_1_is_refused(tmp_path):
+    ids, strata = make_population(n=60)
+    csv_path, _ = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    lines = csv_path.read_text().splitlines()
+    fields = lines[1].split(",")
+    fields[3] = "2"
+    lines[1] = ",".join(fields)
+    csv_path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(FoldError, match="holdout must be 0 or 1"):
+        read_folds(csv_path)

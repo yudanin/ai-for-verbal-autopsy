@@ -80,13 +80,17 @@ def test_folds_show_prints_the_hash_and_coverage(tmp_path, capsys):
 
     ids = [f"r{i:03d}" for i in range(120)]
     strata = ["AIDS", "Malaria", "TB"] * 40
-    assignment = build_folds(ids, strata, config=FoldConfig(public_strata=True))
+    config = FoldConfig(public_strata=True, label_space="phmrc_adult_gs34")
+    assignment = build_folds(ids, strata, config=config)
     csv_path, _ = write_folds(assignment, tmp_path / "folds_v1.csv")
 
     assert main(["folds", "show", str(csv_path)]) == 0
     out = capsys.readouterr().out
     assert assignment.hash in out
     assert "AIDS" in out
+    # The help text promises the configuration, so all of it is printed.
+    for key, value in config.as_dict().items():
+        assert f"{key}={value}" in out
 
 
 def test_folds_show_reports_a_tampered_file(tmp_path, capsys):
@@ -195,3 +199,41 @@ def test_labels_verify_accepts_an_encoding_flag(tmp_path, capsys):
         == 1
     )
     assert "distinct values" in capsys.readouterr().out
+
+
+def _verify(data, *extra):
+    return main(
+        ["labels", "verify", "phmrc_adult_gs34", "--data", str(data), "--column", "gs_reporting"]
+        + list(extra)
+    )
+
+
+def test_labels_show_reports_an_unknown_label_space_without_a_traceback(capsys):
+    assert main(["labels", "show", "no_such_space"]) == 2
+    assert "no label space 'no_such_space'" in capsys.readouterr().err
+
+
+def test_labels_verify_reports_a_file_in_the_wrong_encoding(tmp_path, capsys):
+    data = tmp_path / "utf16.csv"
+    data.write_text("gs_reporting\nAIDS\n", encoding="utf-16")
+    assert _verify(data, "--encoding", "utf-8") == 2
+    assert "Pass --encoding" in capsys.readouterr().err
+
+
+def test_labels_verify_reports_an_unknown_encoding(tmp_path, capsys):
+    data = tmp_path / "tiny.csv"
+    data.write_text("gs_reporting\nAIDS\n", encoding="utf-8")
+    assert _verify(data, "--encoding", "no-such-codec") == 2
+    assert "unknown encoding" in capsys.readouterr().err
+
+
+def test_folds_show_reports_a_damaged_meta_file_without_a_traceback(tmp_path, capsys):
+    from va.folds import build_folds, write_folds
+
+    ids = [f"r{i:03d}" for i in range(60)]
+    csv_path, meta_path = write_folds(
+        build_folds(ids, ["AIDS", "TB"] * 30), tmp_path / "folds_v1.csv"
+    )
+    meta_path.write_text("config: [unclosed\n")
+    assert main(["folds", "show", str(csv_path)]) == 1
+    assert "cannot read" in capsys.readouterr().err

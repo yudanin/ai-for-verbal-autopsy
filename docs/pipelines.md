@@ -64,14 +64,17 @@ P6.1 and P6.2 both carry H1. The family is two comparisons:
 * P6.1 versus the best of A1–A3
 * P6.2 versus the best of A1–A3
 
-**Holm–Bonferroni** (step-down Bonferroni) across the family: the smaller p-value is tested
-at 0.025, and the larger at 0.05 only if the first passes. It dominates single-step
-Bonferroni at no cost, so there is no case for the single-step version.
+**Holm–Bonferroni** (step-down Bonferroni) across the family, at a family-wise error rate of
+**0.05, two-sided**. The p-values against the margin are one-sided, so the smaller is tested
+at 0.0125 and the larger at 0.025 only if the first passes; equality is not a rejection. It
+dominates single-step Bonferroni at no cost, so there is no case for the single-step version.
 
 Description and decision are kept apart: both differences are always reported with **97.5%
 confidence intervals** at a fixed level, while the superiority decision runs Holm–Bonferroni
 on bootstrap p-values against the margin. That way no reported interval's level depends on
-the other test's outcome.
+the other test's outcome. The arm with the smaller p-value faces the same bar as its 97.5%
+lower bound. The other arm, once the first has won, faces the 95% bar, so it can be superior
+while its 97.5% interval includes 3 points.
 
 **The comparator is pinned, not chosen later.** "Best of A1–A3" means the arm with the
 highest individual-level agreement *on the development folds*, selected once, before any
@@ -119,20 +122,23 @@ the plausible range.
 | 640 | 7.2 points | **10.2 points** |
 
 The second column is the one the decision rule uses, and it is the one that matters.
-Superiority requires the interval to clear the *margin*, not zero, so the bar sits roughly one
-margin higher. At Chu's 3-point prior the superiority verdict fires about **1%** of the time;
-at 6 points, 23%; at 9 points, 78%. Under a true effect of zero, "ruled out" fires 23% of the
-time. So "inconclusive" is the expected outcome whichever way the truth falls.
+Superiority requires the difference to clear the *margin*, not zero, so the bar sits one
+margin higher. Both columns are computed at Holm's first-step bar, one-sided 0.0125. When the
+other variant has no effect, the superiority verdict fires about **1%** of the time at Chu's
+3-point prior, 23% at 6 points and 78% at 9 points. When both variants carry the same effect,
+Holm's second step lifts these to about 2%, 25% and 83% (simulated through the decision
+functions; HARNESS.md §6). Under a true effect of zero, "ruled out" fires 23% of the time. So
+"inconclusive" is the expected outcome whichever way the truth falls.
 
 The response is not to inflate the margin to something we can detect — that would be a
 number chosen for our convenience. The response is to pre-register a three-way outcome, so
 the study is informative whichever way it lands:
 
-| 97.5% CI for (A6 − best of A1–A3) | Conclusion |
+| Holm–Bonferroni decision and 97.5% CI for (A6 − best of A1–A3) | Conclusion |
 |---|---|
-| Lower bound above 3 points | **Superiority.** H1 supported. |
-| Upper bound below 3 points | **Ruled out.** A relevant gain does not exist here — a real negative finding. |
-| Interval spans 3 points | **Inconclusive.** Underpowered. Report the estimate and interval; do not call it a null. |
+| Holm–Bonferroni rejects "difference ≤ 3 points": the 97.5% lower bound is above 3 points for the arm with the smaller p-value; the 95% lower bound, for the other arm once the first has won | **Superiority.** H1 supported. |
+| 97.5% upper bound below 3 points | **Ruled out.** A relevant gain does not exist here — a real negative finding. |
+| Otherwise: the interval spans 3 points | **Inconclusive.** Underpowered. Report the estimate and interval; do not call it a null. |
 
 The power calculation and its discordance assumption go into the pre-registration. Measure
 the actual discordance rate early on PHMRC: it is the only unknown in the table, it is cheap,
@@ -163,15 +169,19 @@ mode and the reason H5 exists.
 
 Application differs between selection and test:
 
-* **Selection** (development folds) uses point estimates, to filter eligible variants.
-* **H5** (outer folds and holdout) uses the interval: the lower bound of the CI on the CSMF
-  difference must sit above −5 points.
+* **Selection** (development folds) uses point estimates, to filter eligible variants. A
+  variant exactly 5 points below is eligible.
+* **H5** (outer folds and holdout) uses the interval: the lower bound of the two-sided 97.5%
+  CI on the CSMF difference must sit strictly above −5 points. Each primary variant is tested
+  on its own, with no multiplicity correction, because H5 is a constraint every variant must
+  meet rather than a claim made across them.
 
 CSMF accuracy is one number per population, so 5 outer folds give 5 numbers — too thin for
 an interval. Compute it by bootstrapping records within the pooled out-of-fold predictions,
 resampling the same records for both arms so the comparison stays paired. Report **CCCSMF
-alongside**: CSMF accuracy has a chance floor near 0.632 (§5), so 5 points near the
-top of that scale is a larger real difference than it looks.
+alongside**: an uninformative arm's CSMF accuracy averages about 0.632 over random true CSMFs
+(HARNESS.md §5), so 5 points near the top of the scale is a larger real difference than it
+looks.
 
 ### 4. P1/P2 use the built-in knowledge base
 
@@ -275,7 +285,8 @@ Two conditions attached:
   Tariff 0.68. We have this dataset; reproducing it is the M2/M3 gate.
 - **`RandomVA5`**, the synthetic WHO-2016 dataset shipped with openVA — exercises P1/P2 plus
   the contract and metric layers before any real data.
-- **Null pipelines** (M0, done) — the arms that must lose. CCCSMF ≈ 0 for random assignment.
+- **Null pipelines** (M0, done) — the arms that must lose. Mean CCCSMF ≈ 0 over many simulated
+  true CSMFs.
 
 ## Candidate arms not yet in the table
 

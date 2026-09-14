@@ -90,8 +90,19 @@ def _strip_bom(field: str) -> str:
     return field.lstrip("\ufeff\u00ef\u00bb\u00bf")
 
 
+def _load_label_space(name: str):
+    """The named label space, or ``None`` after printing why it cannot be loaded."""
+    try:
+        return get_label_space(name)
+    except (FileNotFoundError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return None
+
+
 def _show_labels(name: str) -> int:
-    space = get_label_space(name)
+    space = _load_label_space(name)
+    if space is None:
+        return 2
     print(f"{space.id} v{space.version}  n={len(space)}  hash={space.hash}")
     print(f"verified: {space.verified}")
     if space.source:
@@ -102,23 +113,35 @@ def _show_labels(name: str) -> int:
 
 
 def _verify_labels(name: str, data_path: str, column: str, encoding: str = "latin-1") -> int:
-    space = get_label_space(name)
+    space = _load_label_space(name)
+    if space is None:
+        return 2
     try:
         handle = open(data_path, encoding=encoding, newline="")
+    except LookupError:
+        print(f"unknown encoding {encoding!r}", file=sys.stderr)
+        return 2
     except OSError as exc:
         print(f"cannot read {data_path}: {exc}", file=sys.stderr)
         return 2
-    with handle as fh:
-        reader = csv.DictReader(fh)
-        fieldnames = [_strip_bom(f) for f in (reader.fieldnames or [])]
-        if column not in fieldnames:
-            print(f"column {column!r} not in {data_path}", file=sys.stderr)
-            print(f"columns found ({len(fieldnames)}): {fieldnames[:12]}", file=sys.stderr)
-            if any(f.strip() == column for f in fieldnames):
-                print("  (a column matches after trimming whitespace)", file=sys.stderr)
-            return 2
-        key = (reader.fieldnames or [])[fieldnames.index(column)]
-        observed = {row[key].strip() for row in reader if row.get(key) and row[key].strip()}
+    try:
+        with handle as fh:
+            reader = csv.DictReader(fh)
+            fieldnames = [_strip_bom(f) for f in (reader.fieldnames or [])]
+            if column not in fieldnames:
+                print(f"column {column!r} not in {data_path}", file=sys.stderr)
+                print(f"columns found ({len(fieldnames)}): {fieldnames[:12]}", file=sys.stderr)
+                if any(f.strip() == column for f in fieldnames):
+                    print("  (a column matches after trimming whitespace)", file=sys.stderr)
+                return 2
+            key = (reader.fieldnames or [])[fieldnames.index(column)]
+            observed = {row[key].strip() for row in reader if row.get(key) and row[key].strip()}
+    except (UnicodeDecodeError, csv.Error) as exc:
+        print(
+            f"cannot read {data_path} as {encoding}: {exc}. Pass --encoding to match the file.",
+            file=sys.stderr,
+        )
+        return 2
 
     declared = set(space.causes)
     missing = sorted(declared - observed)  # in the file, absent from the data
@@ -152,6 +175,8 @@ def _show_folds(path: str) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     print(coverage_report(assignment))
+    config = ", ".join(f"{key}={value}" for key, value in assignment.config.as_dict().items())
+    print(f"\nconfig: {config}")
     if not assignment.stratum_names:
         print("\nStrata are shown as codes: this file was written with public_strata=false.")
     return 0

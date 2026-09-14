@@ -10,10 +10,10 @@ NCD-enriched (Chu 2025, ch. 5), so dropping them biases evaluation toward easy c
 Coverage and the conditional agreement among answered records are reported alongside, so
 nothing is hidden — but the headline number is over all records.
 
-**Per-cause rates carry their denominator.** With 35 causes and at most 876 labels, some
-causes hold three or four records. A sensitivity of 0.33 on n=3 is noise printed as a
-number, so rates below :data:`MIN_CAUSE_SUPPORT` are withheld and the count is shown
-instead.
+**Per-cause rates carry their denominator.** With the 35-cause study list and at most 876
+labels, some causes hold three or four records. A sensitivity of 0.33 on n=3 is noise
+printed as a number, so a rate on fewer than :data:`MIN_CAUSE_SUPPORT` answered records is
+withheld, and both denominators — reference records and answered records — are shown.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from va.contract import PredictionSet
 from va.labels import LabelSpace
 from va.metrics.csmf import MetricError
 
-#: Below this many reference records, a per-cause rate is withheld rather than reported.
+#: Below this many answered records, a per-cause rate is withheld rather than reported.
 MIN_CAUSE_SUPPORT = 10
 
 
@@ -165,8 +165,8 @@ def chance_corrected_concordance(
     sensitivities from :func:`per_cause_sensitivity`. This is the metric Lozano et al. and
     James et al. report, which is why our reference-standard framing has a number attached.
     Causes below ``min_support`` answered records are excluded from the average rather than
-    contributing a noisy term; the number of causes averaged over should travel with the
-    value.
+    contributing a noisy term. The number of causes averaged over travels with the value as
+    :attr:`va.metrics.ArmReport.ccc_n_causes`.
     """
     n_causes = len(label_space)
     if n_causes < 2:

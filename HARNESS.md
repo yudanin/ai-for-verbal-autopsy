@@ -83,14 +83,19 @@ belongs on the same list as the WHO 2012 → WHO 2016 conversion.
 **Rare causes.** A cause with fewer records than folds cannot reach every fold. That is
 arithmetic, not a bug. `thin_strata()` reports which strata are missing from which folds,
 and `coverage_report()` prints it, so it is stated rather than discovered later when a
-per-cause rate turns out to be undefined.
+per-cause rate turns out to be undefined. `strata_missing_from_holdout()` does the same for
+the holdout, where a cause with one or two records gets no record at all; the coverage report
+and the meta file both show it.
 
-**The stratum column is a code, not a cause name.** Folds are cause-stratified, so the
-stratum *is* the cause — and a fold file carrying cause names is a table of record id to
-cause of death, which is the labelled dataset itself. The CSV therefore holds an opaque
-integer, and the code-to-cause map is written to the meta file only when the caller passes
-`public_strata=True`. True for PHMRC; false for the RHSP extract, whose fold file is not
-committed at all. See DATA_POLICY.md.
+**The stratum column is a code, not a cause name — and the code is not a protection.** Folds
+are cause-stratified, so the stratum *is* the cause. The CSV holds an integer code, and the
+code-to-cause map is written to the meta file only when the caller passes
+`public_strata=True`, which `FoldConfig` allows only for a public label space. The code is the
+cause's position in the sorted cause names, so anyone with the label space can reverse it: a
+fold file for private data is a table of record id to cause of death either way. So the RHSP
+fold file is never committed, and the data guard allows a committed fold file only when its
+meta file names a public label space (`FoldConfig(label_space=…)`; today only
+`phmrc_adult_gs34`). See DATA_POLICY.md.
 
 **Holdout size is 20% by default and is a pre-registration decision, not a default to
 inherit.** At n = 876 it costs about 175 labels; if the 876/236 question resolves to 640,
@@ -111,7 +116,9 @@ NCD-enriched (Chu 2025, ch. 5), so dropping them biases evaluation toward easy c
 
 **Which rule applies where.** Abstention counts as **disagreement** in the primary
 agreement number: excluding abstained records would let an arm win by abstaining on
-everything hard. Per-cause sensitivity and CCC are **conditional on answering**, with
+everything hard. Coverage and the conditional agreement among answered records are reported
+beside it, so nothing is hidden — but the headline number is over all records. Per-cause
+sensitivity and CCC are **conditional on answering**, with
 coverage printed beside them — this follows the field's convention, where "Undetermined" is
 its own outcome rather than a wrong answer, and it stops a per-cause rate being dragged to
 zero by a policy decision rather than by the model. `discordance()` uses the primary rule,
@@ -131,18 +138,14 @@ at 0.60. The order changes results, so it is fixed here — an arm maps into the
 space, emits the contract, and only then does the policy layer threshold it. The threshold
 applies to the causes we actually report.
 
-**Abstention counts as disagreement in the primary agreement number.** Excluding abstained
-records would let an arm win by abstaining on everything hard. Coverage and the conditional
-agreement among answered records are reported beside it, so nothing is hidden — but the
-headline number is over all records.
-
 ## 5. Metrics
 
 Defined once, used by every arm and every report:
 
 - individual-level agreement with the physician-assigned cause (never "accuracy");
 - CSMF accuracy;
-- CCCSMF (chance-corrected), where an uninformative arm sits at ~0;
+- CCCSMF (chance-corrected), where an uninformative arm averages ~0 over random true CSMFs
+  (see below);
 - per-cause sensitivity, always with its denominator;
 - calibration: reliability curves and ECE, reported for all arms (H4).
 
@@ -151,13 +154,13 @@ Four choices are pinned here, because each one changes the numbers:
 | Choice | Pinned as | Why |
 |---|---|---|
 | CSMF definition | probability-aggregated (mean of the vectors) | Defined identically for every arm, since all emit full vectors, which is what a cross-arm comparison needs. It is *close to* but not identical to what openVA reports: InSilicoVA's `getCSMF()` returns the posterior of a population-level CSMF parameter, not the mean of per-record posteriors, and InterVA-5's `CSMF5()` carries an Undetermined category ours does not. So comparisons to the anchor study's 88%/83% carry that caveat until the M3 runner lets us check both paths on the same records. |
-| Abstention | disagreement in the headline number; conditional-on-answering for per-cause rates and CCC | See §4. One report, two rules, each number saying which — so `sum(per-cause hits)` will not equal `n_agreed` whenever an arm abstains, by design. |
+| Abstention | disagreement in the headline number; conditional-on-answering for per-cause rates and CCC | See §4. One report, two rules, each number saying which. The counts agree — per-cause hits and `n_agreed` both count answered records only — but the denominators differ: per-cause rates divide by answered records, headline agreement by all records. |
 | Per-cause rates | withheld below 10 *answered* records | A sensitivity of 0.33 on n=3 is noise printed as a number. Both denominators — reference records and answered records — are always shown, so the size of the abstention exclusion is visible. |
 | Paired intervals | 10,000 bootstrap replicates, records resampled jointly, seed recorded | Both arms scored the same records under the same fold file, so the difference is paired. Resampling independently would widen the interval for nothing. |
 
 ### What "chance" means, and what it does not
 
-The chance floor for CCCSMF is **0.632**. It is *not* the CSMF accuracy of an uninformative
+The chance constant for CCCSMF is **0.632**. It is *not* the CSMF accuracy of an uninformative
 prediction against any particular truth — that number depends entirely on the true cause
 distribution:
 
@@ -183,17 +186,24 @@ Settled 2026-09-05. The reasoning is in
 operative form the harness and the reports follow.
 
 **H1 family.** Two comparisons, both primary: P6.1 versus the best of A1–A3, and P6.2 versus
-the best of A1–A3. **Holm–Bonferroni** (step-down Bonferroni) across the family: order the
-p-values, reject the smaller at 0.025, and the larger at 0.05 only if the first was rejected.
-It dominates single-step Bonferroni — rejects everything Bonferroni rejects and sometimes one
-more, at no cost — so there is no case for the single-step version.
+the best of A1–A3. **Holm–Bonferroni** (step-down Bonferroni) across the family, at a
+family-wise error rate of **0.05, two-sided**. The p-values against the margin are one-sided,
+so Holm runs at 0.025: order the two p-values, reject the smaller if it is below 0.0125, and
+the larger if it is below 0.025 — only if the first was rejected. These are the bars of a
+two-sided 97.5% and a 95% interval. Equality is not a rejection, as for every boundary in this
+section. Holm dominates single-step Bonferroni — it rejects everything Bonferroni rejects and
+sometimes one more, at no cost — so there is no case for the single-step version.
 
 **Description and decision are kept apart.** Both differences are *always* reported with
 97.5% intervals, at a fixed level, so no reported interval's width depends on the other
 test's outcome. The superiority decision runs Holm–Bonferroni on p-values against the margin,
 from `bootstrap_p_above_margin()` — the share of paired bootstrap replicates at or below the
-margin. `mcnemar_p()` tests a different hypothesis (difference equal to zero) and must not be
-fed to `holm()`.
+margin. The p-value and the interval are read off the same replicates, so for the arm with the
+smaller p-value the decision and the 97.5% lower bound apply the same bar. The other arm faces
+the 95% bar once the first has won, so it can be declared superior while its 97.5% interval
+still includes 3 points. That is Holm's second step working as designed, not an error.
+`mcnemar_p()` tests a different hypothesis (difference equal to zero) and must not be fed to
+`holm()`.
 
 **The comparator is pinned.** "Best of A1–A3" is the arm with the highest individual-level
 agreement *on the development folds*, selected once, before any outer-fold or holdout run.
@@ -203,21 +213,27 @@ It is not re-picked if the holdout ranking differs.
 LightGBM 0.665 to best fusion 0.695).
 
 **H1 is reported as a three-way outcome, not a binary one.** Two different power questions
-live here and they must not be confused:
+live here and they must not be confused. Both are computed at Holm's first-step bar,
+one-sided 0.0125:
 
 | Question | Function | 80%-power effect at n=876, 35% discordance |
 |---|---|---|
 | Is the difference distinguishable from **zero**? | `minimum_detectable_effect()` | 6.2 points |
 | Does the **superiority verdict** fire? | `minimum_effect_for_superiority()` | **9.2 points** |
 
-The rule tests the second. Superiority needs the interval to clear the *margin*, not zero, so
-the bar sits roughly one margin higher. Against Chu's 3-point prior:
+The rule tests the second. Superiority needs the difference to clear the *margin*, not zero,
+so the bar sits one margin higher. Against Chu's 3-point prior:
 
-| True difference | P(superiority verdict) |
-|---|---|
-| 3 points | **0.01** |
-| 6 points | 0.23 |
-| 9 points | 0.78 |
+| True difference | P(superiority verdict), other variant has no effect | Both variants have this effect |
+|---|---|---|
+| 3 points | **0.01** | 0.02 |
+| 6 points | 0.23 | 0.25 |
+| 9 points | 0.78 | 0.83 |
+
+The first column is `superiority_power()`. The second needs Holm's second step, so it comes
+from simulating studies through the decision functions themselves
+(`scripts/simulate_h1_power.py`: 2,000 studies per row, comparator agreement 0.45). The same
+simulation reproduces the first column within sampling error (0.011, 0.221, 0.767).
 
 So "inconclusive" is the expected outcome, and under a true effect of zero the "ruled out"
 verdict fires only 23% of the time. Inflating the margin to what we can detect would be a
@@ -226,7 +242,7 @@ uncertainty:
 
 | Verdict | Rule |
 |---|---|
-| **Superiority** | Holm–Bonferroni rejects H₀: difference ≤ 3 points for that arm |
+| **Superiority** | Holm–Bonferroni rejects H₀: difference ≤ 3 points for that arm — one-sided p below 0.0125 for the smaller p-value, below 0.025 for the other once the first is rejected |
 | **Ruled out** | 97.5% upper bound below 3 points |
 | **Inconclusive** | Otherwise. Report the estimate and interval; this is not a null |
 
@@ -241,8 +257,11 @@ discordance rate is the only unknown in it — measure it early on PHMRC.
 **H5 CSMF constraint: 5 percentage points.** Set by what the field already tolerates, not by
 what we hope to achieve — the anchor study reports 88% (InterVA-5) against 83% (InSilicoVA)
 on our own populations, and openVA ships both. Selection uses point estimates on development
-folds; H5 uses the interval on outer folds and holdout, requiring the lower bound of the CSMF
-difference to sit above −5 points.
+folds and admits a variant exactly 5 points below. H5 uses the interval on outer folds and
+holdout: the lower bound of the two-sided **97.5%** interval on the CSMF difference
+(`H5_LEVEL`, a one-sided 0.0125 test) must sit strictly above −5 points; a bound exactly on −5
+fails. Each primary A6 variant is tested on its own, with no multiplicity correction: H5 is a
+constraint every variant must meet, not a claim made across them.
 
 **CSMF intervals are bootstrapped, not taken across folds.** Five outer folds give five
 numbers — too thin. Bootstrap records within the pooled out-of-fold predictions, resampling
@@ -251,8 +270,8 @@ the same records for both arms so the comparison stays paired. Use
 estimated from the same records as the predictions, so it must be recomputed on every
 resample. Holding it fixed at the full sample treats the true cause distribution as known
 and misstates the interval — which is the natural way to write it wrong. Report CCCSMF alongside:
-CSMF accuracy floors near 0.632 for random assignment, so 5 points near the top of that scale
-is a larger real difference than it looks.
+an uninformative arm's CSMF accuracy averages about 0.632 over random true CSMFs (§5), so 5
+points near the top of the scale is a larger real difference than it looks.
 
 ## 7. Calibration *(M3)*
 

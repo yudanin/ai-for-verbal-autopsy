@@ -33,6 +33,12 @@ results/*
 !results/README.md
 *.log
 
+# Tool output. A coverage database records absolute local paths.
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
 # OS / editor
 .DS_Store
 .idea/

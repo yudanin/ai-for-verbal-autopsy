@@ -48,7 +48,8 @@ from va.contract import PredictionSet
 from va.labels import LabelSpace
 
 #: Expected CSMF accuracy of an uninformative prediction (Murray et al.; Flaxman et al.).
-#: The chance floor the CCCSMF correction subtracts. See the module docstring.
+#: The chance constant the CCCSMF correction subtracts: an expectation over random true CSMFs,
+#: not a floor for any one dataset. See the module docstring.
 CHANCE_CSMF_ACCURACY = 0.632
 
 #: How a predicted CSMF is derived from a prediction set.
@@ -126,8 +127,9 @@ def csmf_accuracy(predicted: np.ndarray, truth: np.ndarray) -> float:
 def cccsmf(csmf_acc: float, *, chance: float = CHANCE_CSMF_ACCURACY) -> float:
     """Chance-corrected CSMF accuracy: ``(acc - chance) / (1 - chance)``.
 
-    An uninformative arm sits at ~0 and a perfect one at 1. Negative values are real and
-    should be reported, not clipped — they mean the arm did worse than knowing nothing.
+    A perfect arm scores 1. An uninformative arm averages ~0 over random true CSMFs; against
+    any one truth it can land well below 0 (about -0.57 when 60% of deaths share one cause).
+    Negative values are real and should be reported, not clipped.
     """
     return (float(csmf_acc) - chance) / (1.0 - chance)
 

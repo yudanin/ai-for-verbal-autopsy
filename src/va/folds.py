@@ -11,17 +11,20 @@ Three properties are load-bearing:
 * **Grouped.** Duplicate and near-duplicate records share a ``group`` and always land in
   the same fold. A near-duplicate split across the boundary lets a model see a record's twin
   during training and score its sibling at test — leakage that no metric would reveal.
-* **Stratified.** Causes are spread across folds as evenly as the counts allow. With 35
-  causes and at most 876 labels, unstratified folds would leave whole causes absent from
-  some folds, making per-cause rates undefined there.
+* **Stratified.** Causes are spread across folds as evenly as the counts allow. With the
+  35-cause study list and at most 876 labels, unstratified folds would leave whole causes
+  absent from some folds, making per-cause rates undefined there. (The shipped
+  ``phmrc_adult_gs34`` space is a different, 34-cause list for the PHMRC stand-in data.)
 * **Nested.** Inner folds are written into the file, not regenerated at run time. An inner
   split that is not in the hashed artifact is not reproducible.
 
 **On the stratum column.** Folds are stratified by cause, so the stratum *is* the cause.
-A fold file carrying cause names is a table of record id to cause of death — the labelled
-dataset itself. So the stratum is written as an opaque integer code, and the code-to-cause
-map is written only when the caller declares the strata public (true for PHMRC, false for
-the RHSP extract). See DATA_POLICY.md.
+The stratum is written as an integer code, and the code-to-cause map is written only for a
+public label space. The code is a pseudonym, not a protection: it is the cause's position in
+the sorted cause names, so anyone with the label space can reverse it. What protects private
+data is that its fold file never enters the repository — the data guard allows a committed
+fold file only when its meta file names a label space in :data:`PUBLIC_LABEL_SPACES`. See
+DATA_POLICY.md.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from numbers import Integral, Real
 from pathlib import Path
 
 import numpy as np
@@ -43,6 +47,11 @@ FOLD_FILE_VERSION = 1
 #: Value used in the inner-fold columns for a record that is the test set for that outer
 #: fold, or is in the sequestered holdout. Empty in the CSV.
 NOT_APPLICABLE = -1
+
+#: Label spaces whose fold files may be committed, and the only ones ``public_strata=True``
+#: accepts. Must equal ``PUBLIC_LABEL_SPACES`` in scripts/check-no-data.sh, which enforces it
+#: at commit time; tests/test_data_guard.py checks the two agree.
+PUBLIC_LABEL_SPACES = frozenset({"phmrc_adult_gs34"})
 
 
 class FoldError(ValueError):
@@ -58,9 +67,12 @@ class FoldConfig:
         n_inner: inner folds within each outer training partition, for tuning and selection.
         holdout_fraction: share of records sequestered before any folds are cut. Touched
             once, after the analysis plan locks.
-        seed: everything random here derives from this.
+        seed: everything random here derives from this. Non-negative.
         public_strata: whether the stratum-to-cause map may be written to the meta file.
-            False for any real VA extract.
+            Allowed only for a label space in :data:`PUBLIC_LABEL_SPACES`.
+        label_space: the id of the label space the strata come from. It is written to the
+            meta file, where the data guard reads it: a fold file may be committed only when
+            this names a public label space. ``None`` means the file may not be committed.
     """
 
     n_outer: int = 5
@@ -68,22 +80,44 @@ class FoldConfig:
     holdout_fraction: float = 0.2
     seed: int = 0
     public_strata: bool = False
+    label_space: str | None = None
 
     def __post_init__(self) -> None:
+        # Types first: a meta file edited to `n_outer: 5.0` must be refused here, not fail
+        # later as a TypeError deep inside fold construction.
+        for name in ("n_outer", "n_inner", "seed"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, Integral):
+                raise FoldError(f"{name} must be an integer, got {value!r}")
+        if isinstance(self.holdout_fraction, bool) or not isinstance(self.holdout_fraction, Real):
+            raise FoldError(f"holdout_fraction must be a number, got {self.holdout_fraction!r}")
+        if not isinstance(self.public_strata, bool):
+            raise FoldError(f"public_strata must be true or false, got {self.public_strata!r}")
+        if self.label_space is not None and not isinstance(self.label_space, str):
+            raise FoldError(f"label_space must be a label-space id, got {self.label_space!r}")
         if self.n_outer < 2:
             raise FoldError(f"n_outer must be at least 2, got {self.n_outer}")
         if self.n_inner < 2:
             raise FoldError(f"n_inner must be at least 2, got {self.n_inner}")
         if not 0.0 <= self.holdout_fraction < 1.0:
             raise FoldError(f"holdout_fraction must lie in [0, 1), got {self.holdout_fraction}")
+        if self.seed < 0:
+            raise FoldError(f"seed must be non-negative, got {self.seed}")
+        if self.public_strata and self.label_space not in PUBLIC_LABEL_SPACES:
+            raise FoldError(
+                "public_strata=True writes the stratum-to-cause map, which is allowed only for "
+                f"a public label space {sorted(PUBLIC_LABEL_SPACES)}; got "
+                f"label_space={self.label_space!r}"
+            )
 
     def as_dict(self) -> dict[str, object]:
         return {
-            "n_outer": self.n_outer,
-            "n_inner": self.n_inner,
-            "holdout_fraction": self.holdout_fraction,
-            "seed": self.seed,
+            "n_outer": int(self.n_outer),
+            "n_inner": int(self.n_inner),
+            "holdout_fraction": float(self.holdout_fraction),
+            "seed": int(self.seed),
             "public_strata": self.public_strata,
+            "label_space": self.label_space,
         }
 
 
@@ -118,11 +152,13 @@ class FoldAssignment:
 
     @property
     def hash(self) -> str:
-        """Stable hash over the assignment and the config. Cited by every pipeline card."""
+        """Stable hash over the assignment, the config and everything the meta file asserts
+        about them. Cited by every pipeline card."""
         payload = {
             "version": FOLD_FILE_VERSION,
             "config": self.config.as_dict(),
             "stratum_names": list(self.stratum_names),
+            "mixed_groups": list(self.mixed_groups),
             "rows": [
                 [r.record_id, r.group, r.stratum_code, r.holdout, r.outer, list(r.inner)]
                 for r in self.rows
@@ -186,6 +222,22 @@ class FoldAssignment:
             if short:
                 thin[stratum] = short
         return thin
+
+    def holdout_counts(self) -> Counter[int]:
+        """How many holdout records each stratum has."""
+        return Counter(row.stratum_code for row in self.rows if row.holdout)
+
+    def strata_missing_from_holdout(self) -> list[int]:
+        """Strata with records in the scheme but none in the holdout.
+
+        The holdout is taken per stratum with rounding, so a cause with one or two records
+        gets no holdout record, and its holdout rate is undefined. Empty when no holdout was
+        requested.
+        """
+        if self.config.holdout_fraction == 0:
+            return []
+        held = self.holdout_counts()
+        return sorted({row.stratum_code for row in self.rows} - set(held))
 
     def _check_outer(self, outer: int) -> None:
         if not 0 <= outer < self.config.n_outer:
@@ -435,6 +487,7 @@ def write_folds(
         "n_holdout": len(assignment.holdout_ids),
         "config": assignment.config.as_dict(),
         "thin_strata": {str(k): v for k, v in assignment.thin_strata().items()},
+        "holdout_missing_strata": assignment.strata_missing_from_holdout(),
         "mixed_groups": list(assignment.mixed_groups),
     }
     if assignment.config.public_strata and assignment.stratum_names:
@@ -452,13 +505,21 @@ def write_folds(
 
 
 def read_folds(path: str | Path) -> FoldAssignment:
-    """Read a fold file back and check its hash against the meta file."""
+    """Read a fold file back and check its hash against the meta file.
+
+    Every way the pair can be damaged — a missing or unreadable file, bytes that are not
+    UTF-8, malformed YAML or CSV, a value of the wrong type — raises :class:`FoldError`, so
+    callers and the CLI handle one error type.
+    """
     path = Path(path)
     meta_path = path.with_suffix(".meta.yaml")
     if not meta_path.exists():
         raise FoldError(f"{path} has no {meta_path.name}; the hash cannot be checked")
-    with meta_path.open(encoding="utf-8") as fh:
-        meta = yaml.safe_load(fh)
+    try:
+        with meta_path.open(encoding="utf-8") as fh:
+            meta = yaml.safe_load(fh)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise FoldError(f"cannot read {meta_path.name}: {exc}") from exc
     if not isinstance(meta, dict):
         raise FoldError(f"{meta_path.name} is not a mapping")
     for key in ("version", "hash", "config"):
@@ -470,6 +531,8 @@ def read_folds(path: str | Path) -> FoldAssignment:
             f"version {FOLD_FILE_VERSION}. Columns and hash payload may differ between "
             "versions, so reading it here could misparse silently."
         )
+    if not isinstance(meta["config"], dict):
+        raise FoldError(f"{meta_path.name} has an unreadable config block: not a mapping")
     try:
         config = FoldConfig(**meta["config"])
     except TypeError as exc:
@@ -477,36 +540,46 @@ def read_folds(path: str | Path) -> FoldAssignment:
     expected = ["record_id", "group", "stratum_code", "holdout", "outer"]
     expected += [f"inner_o{o}" for o in range(config.n_outer)]
     rows: list[Row] = []
-    with path.open(newline="", encoding="utf-8") as fh:
-        reader = csv.DictReader(fh)
-        missing = [c for c in expected if c not in (reader.fieldnames or [])]
-        if missing:
-            raise FoldError(f"{path.name} is missing column(s) {missing}; expected {expected}")
-        for line, record in enumerate(reader, start=2):
-            try:
-                inner = tuple(
-                    NOT_APPLICABLE if record[f"inner_o{o}"] == "" else int(record[f"inner_o{o}"])
-                    for o in range(config.n_outer)
-                )
-                rows.append(
-                    Row(
-                        record_id=record["record_id"],
-                        group=record["group"],
-                        stratum_code=int(record["stratum_code"]),
-                        holdout=bool(int(record["holdout"])),
-                        outer=NOT_APPLICABLE if record["outer"] == "" else int(record["outer"]),
-                        inner=inner,
+    try:
+        with path.open(newline="", encoding="utf-8") as fh:
+            reader = csv.DictReader(fh)
+            missing = [c for c in expected if c not in (reader.fieldnames or [])]
+            if missing:
+                raise FoldError(f"{path.name} is missing column(s) {missing}; expected {expected}")
+            for line, record in enumerate(reader, start=2):
+                try:
+                    if record["holdout"] not in ("0", "1"):
+                        raise ValueError(f"holdout must be 0 or 1, got {record['holdout']!r}")
+                    inner = tuple(
+                        NOT_APPLICABLE
+                        if record[f"inner_o{o}"] == ""
+                        else int(record[f"inner_o{o}"])
+                        for o in range(config.n_outer)
                     )
-                )
-            except (TypeError, ValueError) as exc:
-                raise FoldError(f"{path.name} line {line}: {exc}") from exc
+                    rows.append(
+                        Row(
+                            record_id=record["record_id"],
+                            group=record["group"],
+                            stratum_code=int(record["stratum_code"]),
+                            holdout=record["holdout"] == "1",
+                            outer=NOT_APPLICABLE if record["outer"] == "" else int(record["outer"]),
+                            inner=inner,
+                        )
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise FoldError(f"{path.name} line {line}: {exc}") from exc
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        raise FoldError(f"cannot read {path.name}: {exc}") from exc
 
     names = meta.get("stratum_names") or ()
+    mixed = meta.get("mixed_groups") or ()
+    if not isinstance(names, list | tuple) or not isinstance(mixed, list | tuple):
+        raise FoldError(f"{meta_path.name}: stratum_names and mixed_groups must be lists")
     assignment = FoldAssignment(
         rows=tuple(rows),
         config=config,
-        stratum_names=tuple(names),
-        mixed_groups=tuple(meta.get("mixed_groups") or ()),
+        stratum_names=tuple(str(n) for n in names),
+        mixed_groups=tuple(str(g) for g in mixed),
     )
     if assignment.hash != meta["hash"]:
         raise FoldError(
@@ -521,25 +594,30 @@ def read_folds(path: str | Path) -> FoldAssignment:
 def coverage_report(
     assignment: FoldAssignment, stratum_names: Mapping[int, str] | None = None
 ) -> str:
-    """A human-readable table of records per stratum per outer fold."""
+    """A human-readable table of records per stratum per outer fold, and in the holdout."""
     counts = assignment.stratum_counts()
+    holdout = assignment.holdout_counts()
     n_outer = assignment.config.n_outer
     lines = [
         f"fold scheme {assignment.hash}  "
         f"{len(assignment)} records, {len(assignment.holdout_ids)} sequestered, "
         f"{n_outer} outer x {assignment.config.n_inner} inner",
-        "stratum".ljust(34) + "".join(f"  f{o}".rjust(6) for o in range(n_outer)) + "   total",
+        "stratum".ljust(34)
+        + "".join(f"  f{o}".rjust(6) for o in range(n_outer))
+        + "   total"
+        + " holdout",
     ]
-    for code in sorted(counts):
+    for code in sorted(set(counts) | set(holdout)):
         name = (stratum_names or {}).get(code)
         if name is None and assignment.stratum_names:
             name = assignment.stratum_names[code]
         label = name if name is not None else f"stratum {code}"
-        per_fold = [counts[code].get(o, 0) for o in range(n_outer)]
+        per_fold = [counts.get(code, Counter()).get(o, 0) for o in range(n_outer)]
         lines.append(
             label[:33].ljust(34)
             + "".join(str(v).rjust(6) for v in per_fold)
             + str(sum(per_fold)).rjust(8)
+            + str(holdout.get(code, 0)).rjust(8)
         )
     thin = assignment.thin_strata()
     if thin:
@@ -547,6 +625,13 @@ def coverage_report(
         lines.append(
             f"{len(thin)} stratum/strata are absent from at least one outer fold; "
             "per-cause rates are undefined there."
+        )
+    missing_from_holdout = assignment.strata_missing_from_holdout()
+    if missing_from_holdout:
+        lines.append("")
+        lines.append(
+            f"{len(missing_from_holdout)} stratum/strata have no record in the holdout; "
+            "their holdout rates are undefined."
         )
     if assignment.mixed_groups:
         lines.append("")

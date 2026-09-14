@@ -17,6 +17,7 @@ from va.metrics import (
     CHANCE_CSMF_ACCURACY,
     Outcome,
     assigned_causes,
+    bootstrap_p_above_margin,
     cccsmf,
     chance_corrected_concordance,
     csmf,
@@ -31,8 +32,10 @@ from va.metrics import (
     mcnemar_p,
     minimum_detectable_effect,
     paired_bootstrap,
+    paired_bootstrap_statistic,
     per_cause_sensitivity,
     reliability_curve,
+    superiority_power,
     truth_vector,
 )
 from va.metrics.csmf import MetricError
@@ -344,7 +347,8 @@ def test_holm_never_reports_an_adjusted_value_below_an_earlier_one():
 
 
 def test_minimum_detectable_effect_matches_the_documented_power_table():
-    # HARNESS.md §6: ~6 points at n=876, ~7 at n=640, alpha 0.025, 80% power.
+    # HARNESS.md §6: ~6 points at n=876, ~7 at n=640, 80% power, one-sided 0.0125 (the bar
+    # Holm's first step applies).
     assert minimum_detectable_effect(876, 0.35) == pytest.approx(0.062, abs=0.002)
     assert minimum_detectable_effect(640, 0.35) == pytest.approx(0.072, abs=0.002)
     # More discordance means less power, so a larger effect is needed.
@@ -378,7 +382,8 @@ def test_evaluate_produces_a_complete_report():
     assert report.fold_id == "fold1"
     assert report.agreement.agreement == pytest.approx(0.75)
     assert report.cccsmf == pytest.approx(cccsmf(report.csmf_accuracy))
-    assert report.ccc is None  # no cause reaches 10 reference records
+    assert report.ccc is None  # no cause reaches 10 answered records
+    assert report.ccc_n_causes == 0
     assert len(report.per_cause) == len(SPACE4)
     assert "agreement=" in report.summary()
 
@@ -405,7 +410,8 @@ def test_superiority_needs_a_bigger_effect_than_a_test_against_zero():
 
 
 def test_superiority_power_is_tiny_at_the_expected_effect_size():
-    """Chu's prior is 3 points. The pre-registered rule fires ~1% of the time there."""
+    """Chu's prior is 3 points. The pre-registered rule fires ~1% of the time there for the
+    variant that faces Holm's first step."""
     from va.metrics import superiority_power
 
     assert superiority_power(0.03, 876, 0.35) == pytest.approx(0.01, abs=0.01)
@@ -767,3 +773,227 @@ def test_csmf_from_probs_rejects_degenerate_input():
 def test_agreement_input_guards(call, message):
     with pytest.raises(MetricError, match=message):
         call()
+
+
+# -- pre-registered values, pinned against the documents ------------------------------
+
+
+def test_the_pre_registered_constants_are_the_documented_ones():
+    """HARNESS.md §5-§6. Each is a pre-registration decision, so a change must fail a test."""
+    import inspect
+
+    from va import metrics
+    from va.metrics import inference
+
+    assert metrics.N_BOOTSTRAP == 10_000
+    assert metrics.H1_LEVEL == 0.975
+    assert metrics.H1_ALPHA == 0.05  # family-wise, two-sided
+    assert metrics.H1_ONE_SIDED_ALPHA == 0.025
+    assert metrics.H1_FIRST_STEP_ALPHA == 0.0125
+    assert metrics.H1_MARGIN == 0.03
+    assert metrics.H5_LEVEL == 0.975
+    assert metrics.H5_CSMF_MARGIN == 0.05
+    assert metrics.MIN_CAUSE_SUPPORT == 10
+
+    def default(function, name):
+        return inspect.signature(function).parameters[name].default
+
+    assert default(inference.paired_bootstrap, "level") == metrics.H1_LEVEL
+    assert default(inference.paired_bootstrap, "n_bootstrap") == metrics.N_BOOTSTRAP
+    assert default(inference.bootstrap_p_above_margin, "n_bootstrap") == metrics.N_BOOTSTRAP
+    assert default(inference.paired_csmf_difference, "level") == metrics.H5_LEVEL
+    assert default(inference.holm, "alpha") == metrics.H1_ONE_SIDED_ALPHA
+    assert default(inference.superiority_power, "alpha") == metrics.H1_FIRST_STEP_ALPHA
+
+
+def test_holm_is_strict_at_each_step():
+    """HARNESS.md §6: reject the smaller p-value below 0.0125 and the larger below 0.025.
+    Equality is not a rejection, as for every boundary in the decision rule."""
+    at_first_bar = {r.name: r for r in holm({"P6.1": 0.0125, "P6.2": 0.9})}
+    assert at_first_bar["P6.1"].adjusted == 0.025
+    assert at_first_bar["P6.1"].rejected is False
+    assert {r.name: r for r in holm({"P6.1": 0.0124, "P6.2": 0.9})}["P6.1"].rejected is True
+
+    at_second_bar = {r.name: r for r in holm({"P6.1": 0.001, "P6.2": 0.025})}
+    assert at_second_bar["P6.1"].rejected is True
+    assert at_second_bar["P6.2"].rejected is False
+    assert {r.name: r for r in holm({"P6.1": 0.001, "P6.2": 0.0249})}["P6.2"].rejected is True
+
+
+def _interval(low, high):
+    from va.metrics.inference import Interval
+
+    return Interval(
+        estimate=(low + high) / 2, low=low, high=high, level=0.975, n_bootstrap=10, seed=0
+    )
+
+
+def test_every_verdict_boundary_is_strict():
+    """A bound exactly on the margin is neither a win nor a rule-out, and a CSMF bound exactly
+    on -5 points fails H5."""
+    from va.metrics import H1_MARGIN, H5_CSMF_MARGIN
+
+    assert h1_outcome(_interval(H1_MARGIN, 0.08)) is Outcome.INCONCLUSIVE
+    assert h1_outcome(_interval(-0.02, H1_MARGIN)) is Outcome.INCONCLUSIVE
+    assert csmf_non_inferior(_interval(-H5_CSMF_MARGIN, 0.0)) is False
+
+
+def test_the_margin_p_value_counts_replicates_on_the_margin():
+    """H0 is `difference <= margin`, so a replicate exactly on the margin is evidence for H0."""
+    same = np.r_[np.ones(50), np.zeros(50)]
+    assert bootstrap_p_above_margin(same, same, margin=0.0, n_bootstrap=200) == 1.0
+
+
+def test_the_interval_and_the_p_value_rest_on_the_same_replicates():
+    """HARNESS.md §6 relies on this: Holm's first step and the 97.5% lower bound apply the
+    same bar only because both are read off identical resamples."""
+    rng = np.random.default_rng(3)
+    a = (rng.random(300) < 0.55).astype(float)
+    b = (rng.random(300) < 0.45).astype(float)
+    seed, n_bootstrap, margin = 11, 500, 0.03
+
+    replay = np.random.default_rng(seed)
+    draws = np.array(
+        [(a - b)[replay.integers(0, 300, size=300)].mean() for _ in range(n_bootstrap)]
+    )
+    interval = paired_bootstrap(a, b, n_bootstrap=n_bootstrap, seed=seed)
+    tail = (1.0 - interval.level) / 2.0
+    expected = np.quantile(draws, [tail, 1.0 - tail])
+    assert (interval.low, interval.high) == pytest.approx(tuple(expected), rel=1e-12)
+    p = bootstrap_p_above_margin(a, b, margin=margin, n_bootstrap=n_bootstrap, seed=seed)
+    assert p == max(int((draws <= margin).sum()), 1) / n_bootstrap
+
+
+def test_the_power_helper_matches_the_decision_path():
+    """superiority_power() is what HARNESS §6 quotes. Check it against the functions that
+    decide — bootstrap_p_above_margin, holm, h1_outcome — not against its own formula.
+
+    The other variant has no effect here, so this one faces Holm's first step. A decision path
+    run at one-sided 0.025 instead would fire about 0.31 of the time, outside the tolerance.
+    """
+    rng = np.random.default_rng(2026)
+    n, discordance_rate, agreement, difference = 876, 0.35, 0.45, 0.06
+    studies, n_bootstrap = 500, 400
+    fired = 0
+    for study in range(studies):
+        comparator = (rng.random(n) < agreement).astype(float)
+        arm = comparator.copy()
+        right = comparator == 1
+        arm[right] = rng.random(int(right.sum())) >= ((discordance_rate - difference) / 2) / (
+            agreement
+        )
+        arm[~right] = rng.random(int((~right).sum())) < ((discordance_rate + difference) / 2) / (
+            1 - agreement
+        )
+        p = bootstrap_p_above_margin(arm, comparator, n_bootstrap=n_bootstrap, seed=study)
+        decision = {r.name: r.rejected for r in holm({"arm": p, "other": 1.0})}
+        interval = paired_bootstrap(arm, comparator, n_bootstrap=n_bootstrap, seed=study)
+        fired += h1_outcome(interval, superior=decision["arm"]) is Outcome.SUPERIOR
+
+    expected = superiority_power(difference, n, discordance_rate)
+    assert expected == pytest.approx(0.23, abs=0.01)
+    tolerance = 3 * np.sqrt(expected * (1 - expected) / studies)
+    assert abs(fired / studies - expected) < tolerance
+
+
+def test_a_per_cause_rate_on_exactly_the_floor_is_reported():
+    """HARNESS.md §5: withheld *below* 10 answered records, so 10 is reported and 9 is not."""
+    at_floor = per_cause_sensitivity(["Malaria"] * 10, ["Malaria"] * 10, SPACE4)
+    below = per_cause_sensitivity(["Malaria"] * 9, ["Malaria"] * 9, SPACE4)
+    assert next(r for r in at_floor if r.cause == "Malaria").value == pytest.approx(1.0)
+    assert next(r for r in below if r.cause == "Malaria").value is None
+
+
+def test_reliability_bins_are_right_closed():
+    """A confidence exactly on an edge belongs to the bin below it; 0 goes in the first bin and
+    1 in the last (calibration.Bin)."""
+    curve = reliability_curve([0.0, 0.1, 0.1000001, 1.0], [True, True, False, True], n_bins=10)
+    counts = [b.count for b in curve.bins]
+    assert counts[0] == 2  # 0.0, and exactly 0.1
+    assert counts[1] == 1
+    assert counts[-1] == 1
+
+
+def test_abstention_changes_neither_csmf_accuracy_nor_calibration():
+    """HARNESS.md §4: CSMF and calibration ignore abstention. Only agreement may move."""
+    from va.policy import ThresholdPolicy
+
+    probs = np.array(
+        [
+            [0.70, 0.10, 0.10, 0.10],
+            [0.35, 0.30, 0.20, 0.15],
+            [0.10, 0.10, 0.70, 0.10],
+            [0.30, 0.30, 0.25, 0.15],
+        ]
+    )
+    raw = make_predictions(probs, SPACE4)
+    truth = {"r000": "Malaria", "r001": "Pneumonia", "r002": "Stroke", "r003": "Malaria"}
+    thresholded = ThresholdPolicy().apply(raw)
+    assert thresholded.abstain.any()
+
+    before, after = evaluate(raw, truth, SPACE4), evaluate(thresholded, truth, SPACE4)
+    assert after.csmf_accuracy == before.csmf_accuracy
+    assert after.calibration.ece == before.calibration.ece
+    assert after.agreement.agreement < before.agreement.agreement
+
+
+def test_the_report_says_how_many_causes_ccc_averages_over():
+    causes = ["Malaria"] * 12 + ["TB"] * 12 + ["Stroke"] * 3
+    probs = np.full((len(causes), len(SPACE4)), 0.1)
+    for i, cause in enumerate(causes):
+        probs[i, SPACE4.index(cause)] = 0.7
+    predictions = make_predictions(probs, SPACE4)
+    truth = dict(zip(predictions.record_ids, causes, strict=True))
+
+    report = evaluate(predictions, truth, SPACE4)
+    assert report.ccc is not None
+    assert report.ccc_n_causes == 2  # Stroke has 3 records, below the floor
+
+
+@pytest.mark.parametrize(
+    "call, message",
+    [
+        (lambda: paired_bootstrap([1.0, np.nan], [0.0, 0.0]), "must be finite"),
+        (lambda: bootstrap_p_above_margin([1.0, np.inf], [0.0, 0.0]), "must be finite"),
+        (lambda: bootstrap_p_above_margin([1.0, 0.0], [0.0, 0.0], margin=np.nan), "margin"),
+        (lambda: bootstrap_p_above_margin([1.0, 0.0], [0.0, 0.0], n_bootstrap=0), "n_bootstrap"),
+        (lambda: paired_bootstrap([1.0, 0.0], [0.0, 0.0], level=1.0), "level"),
+        (lambda: paired_bootstrap([1.0, 0.0], [0.0, 0.0], n_bootstrap=2.5), "n_bootstrap"),
+        (lambda: paired_bootstrap_statistic(lambda idx: np.nan, 5, n_bootstrap=10), "non-finite"),
+        (lambda: paired_bootstrap_statistic(lambda idx: 0.0, 5, level=0.0), "level"),
+        (lambda: holm({"a": np.nan, "b": 0.01}), "p-values"),
+        (lambda: holm({"a": -0.3, "b": 0.01}), "p-values"),
+        (lambda: holm({"a": 1.5}), "p-values"),
+        (lambda: holm({"a": 0.01}, alpha=np.nan), "alpha"),
+        (lambda: h1_outcome(_interval(0.04, 0.08), margin=np.nan), "margin"),
+        (lambda: csmf_non_inferior(_interval(-0.01, 0.02), margin=np.inf), "margin"),
+        (lambda: superiority_power(0.06, 876, 0.35, alpha=0.6), "alpha"),
+    ],
+)
+def test_the_decision_path_refuses_inputs_that_would_read_as_evidence(call, message):
+    """A NaN score fails every comparison, so two identical arms with a few NaN scores used
+    to get a small p-value and a SUPERIOR verdict. Nothing non-finite may reach a decision."""
+    with pytest.raises(MetricError, match=message):
+        call()
+
+
+def test_paired_csmf_difference_checks_the_contract_like_evaluate():
+    """It feeds H5, so a reordered cause list must be an error here too, not a number."""
+    from va.contract import ContractError
+    from va.metrics import paired_csmf_difference
+
+    good, poor, truth = _two_arms(n=40)
+    reordered = LabelSpace(
+        id="test4",
+        version="1",
+        causes=("Pneumonia", "Malaria", "Stroke", "TB"),
+        verified=True,
+        source="synthetic fixture",
+    )
+    with pytest.raises(ContractError, match="label space hash mismatch"):
+        paired_csmf_difference(good, poor, truth, reordered, n_bootstrap=10)
+
+    unknown = dict(truth)
+    unknown[good.record_ids[0]] = "Ebola"
+    with pytest.raises(MetricError, match="not in label space"):
+        paired_csmf_difference(good, poor, unknown, SPACE4, n_bootstrap=10)

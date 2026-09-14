@@ -24,6 +24,9 @@ from va.contract import PredictionSet
 #: The anchor study's cutoff (Nabukalu et al. 2026): below this, the death is undetermined.
 ANCHOR_CUTOFF = 0.4
 
+#: The recorded name of the policy at the anchor cutoff. Reserved for that cutoff.
+ANCHOR_POLICY_NAME = "anchor-0.4"
+
 
 class PolicyError(ValueError):
     """A threshold policy was configured or applied in a way that would mislead."""
@@ -35,15 +38,28 @@ class ThresholdPolicy:
 
     Attributes:
         cutoff: minimum top-cause probability required to answer. ``0.0`` never abstains.
-        name: recorded in reports so a table can never be ambiguous about which rule ran.
+        name: recorded in reports and provenance so a table can never be ambiguous about which
+            rule ran. Derived from the cutoff when not given — ``anchor-0.4`` at the anchor
+            cutoff, ``cutoff-<value>`` otherwise — so two different cutoffs never share a
+            name. The anchor name is refused for any other cutoff.
     """
 
     cutoff: float = ANCHOR_CUTOFF
-    name: str = "anchor-0.4"
+    name: str | None = None
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.cutoff <= 1.0:
             raise PolicyError(f"cutoff must lie in [0, 1], got {self.cutoff}")
+        if self.name is None:
+            derived = (
+                ANCHOR_POLICY_NAME if self.cutoff == ANCHOR_CUTOFF else f"cutoff-{self.cutoff:g}"
+            )
+            object.__setattr__(self, "name", derived)
+        elif self.name == ANCHOR_POLICY_NAME and self.cutoff != ANCHOR_CUTOFF:
+            raise PolicyError(
+                f"the name {ANCHOR_POLICY_NAME!r} is reserved for the anchor cutoff "
+                f"{ANCHOR_CUTOFF}; a policy at {self.cutoff} would be reported as the anchor rule"
+            )
 
     def decide(self, predictions: PredictionSet) -> np.ndarray:
         """The abstention flags this policy would set. Does not modify the input."""

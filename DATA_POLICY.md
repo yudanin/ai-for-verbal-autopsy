@@ -12,23 +12,35 @@ The OSU advisors receive no record-level data at all.
 | Path | Contents | Limit |
 |---|---|---|
 | `data/fixtures/` | Small synthetic records written for tests. No real records, ever. | 256 KB per file |
-| `data/folds/` | Fold assignment files: record id, group id, fold numbers, and an **opaque stratum code**. No symptoms, no narrative, no cause name. | 256 KB per file |
+| `data/folds/` | Fold files for **public label spaces only**: record id, group id, fold numbers and a stratum code, with a `.meta.yaml` that names the label space. No symptoms, no narrative. | 1 MB per file — room for a full public dataset; the allow-list, not size, is the control |
 | `label_spaces/` | Cause lists. Public taxonomies only. | — |
 
-Everything else with a data-shaped extension (`.csv`, `.parquet`, `.xlsx`, `.dta`, `.json`,
-archives, pickles, databases, `.npy`) is blocked.
+Everything else with a data-shaped extension is blocked: tabular and columnar files (`.csv`,
+`.parquet`, `.xlsx`, `.dta`, …), `.json`, archives, pickles and R serialised data (`.rds`,
+`.RData`), databases (`.sqlite`, `.h5`, …) and arrays (`.npy`). The exact list is
+`EXTENSIONS` in `scripts/check-no-data.sh`.
 
 ## Fold files and the stratum column
 
-Folds are cause-stratified, so the stratum *is* the cause. A fold file carrying cause names
-is a table of record id to cause of death — the labelled dataset, and the most sensitive
-artifact in the project. So `va/folds.py` writes the stratum as an opaque integer, and
-writes the code-to-cause map into the meta file only when the caller passes
-`public_strata=True`.
+Folds are cause-stratified, so the stratum *is* the cause. `va/folds.py` writes the stratum
+as an integer code rather than a name, and writes the code-to-cause map into the meta file
+only when the caller passes `public_strata=True` — which it allows only for a public label
+space.
 
-True for the public PHMRC work. **False for the RHSP extract, whose fold file is not
-committed at all** — it lives beside the data, outside the working tree. The size limit
-above is not the control here; the control is that the file never contains a cause name.
+**The code is a pseudonym, not a protection.** It is the cause's position in the sorted list
+of cause names, so anyone with the label space can turn it back into the cause. A fold file
+for private data is therefore a table of record id to cause of death — the labelled dataset,
+and the most sensitive artifact in the project — whether or not it carries names.
+
+So the control is where the file lives. **The RHSP fold file is never committed**: it lives
+beside the data, outside the working tree. The data guard allows a file under `data/folds/`
+only when its meta file names a label space on the allow-list (`PUBLIC_LABEL_SPACES` in
+`scripts/check-no-data.sh`, which must equal `va.folds.PUBLIC_LABEL_SPACES`). Today that is
+`phmrc_adult_gs34` only.
+
+The label space is declared by whoever builds the folds (`FoldConfig(label_space=…)`). The
+guard cannot tell PHMRC records from RHSP records, so declaring a public label space for
+private data is the one mistake it does not catch.
 
 ## Results are data
 
@@ -55,7 +67,9 @@ Two mechanisms, because one is bypassable:
 2. **CI job `data-guard`** — runs `scripts/check-no-data.sh --tracked` on every push and
    pull request, and fails the build. `--no-verify` gets past the hook, not past this.
 
-Both call the same script, so there is one definition of the rule.
+Both call the same script, so there is one definition of the rule. Both read what git
+commits — the index — rather than the working copy, so a file edited after `git add` cannot
+hide what is staged.
 
 ## If data is committed anyway
 

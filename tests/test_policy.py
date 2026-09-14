@@ -101,3 +101,40 @@ def test_a_flat_arm_abstains_everywhere_under_the_anchor_cutoff():
     flat = np.full((20, len(SPACE)), 1 / len(SPACE))
     thresholded = ThresholdPolicy().apply(make_predictions(flat))
     assert np.all(thresholded.abstain)
+
+
+def test_a_policy_name_follows_its_cutoff():
+    """A report names the rule that ran, so two cutoffs must never share a name."""
+    assert ThresholdPolicy().name == "anchor-0.4"
+    assert ThresholdPolicy(cutoff=0.9).name == "cutoff-0.9"
+    assert ThresholdPolicy(cutoff=0.9, name="strict").name == "strict"
+
+
+def test_the_anchor_name_is_refused_for_another_cutoff():
+    with pytest.raises(PolicyError, match="reserved for the anchor cutoff"):
+        ThresholdPolicy(cutoff=0.9, name="anchor-0.4")
+
+
+def test_parts_thresholded_at_different_cutoffs_do_not_stack():
+    """stack_oof refuses parts under different policies; that only works if the names differ."""
+    from va.contract import ContractError, stack_oof
+
+    def part(ids, fold, policy):
+        predictions = PredictionSet(
+            record_ids=ids,
+            probs=PROBS[: len(ids)],
+            provenance=Provenance(
+                model_id="P3_structured",
+                model_version="1.0.0",
+                label_space_id=SPACE.id,
+                label_space_hash=SPACE.hash,
+                stage=Stage.OOF,
+                fold_id=fold,
+            ),
+        )
+        return policy.apply(predictions)
+
+    anchor = part(("a", "b"), "f1", ThresholdPolicy())
+    stricter = part(("c", "d"), "f2", ThresholdPolicy(cutoff=0.9))
+    with pytest.raises(ContractError, match="abstention polic"):
+        stack_oof([anchor, stricter], SPACE)

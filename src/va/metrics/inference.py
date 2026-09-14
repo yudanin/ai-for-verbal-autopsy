@@ -10,13 +10,19 @@ Three properties are load-bearing:
   same fold file; resampling them independently would throw that away and widen the
   interval for no reason.
 * **Corrected.** P6.1 and P6.2 both carry H1, so the family has two tests. Holm-Bonferroni
-  (step-down Bonferroni) is applied across the family. It dominates plain Bonferroni: it
-  rejects everything Bonferroni rejects and sometimes one more, at no cost. Description and
-  decision are kept apart — both differences are always reported with 97.5% intervals, at a
-  fixed level, while the superiority decision runs Holm-Bonferroni on p-values against the
-  margin. That way no reported interval's level depends on the other test's outcome.
+  (step-down Bonferroni) is applied across the family at a family-wise error rate of 0.05,
+  two-sided (:data:`H1_ALPHA`). The p-values against the margin are one-sided, so Holm runs
+  at :data:`H1_ONE_SIDED_ALPHA`, 0.025: the smaller p-value is tested at 0.0125 and the
+  larger at 0.025 only if the first passes — the bars of a two-sided 97.5% and 95% interval.
+  It dominates plain Bonferroni: it rejects everything Bonferroni rejects and sometimes one
+  more, at no cost. Description and decision are kept apart — both differences are always
+  reported with 97.5% intervals, at a fixed level, while the superiority decision runs
+  Holm-Bonferroni on p-values against the margin. That way no reported interval's level
+  depends on the other test's outcome.
 * **Three-way.** We are underpowered for a 3-point margin. An interval that includes zero
   and the margin is *inconclusive*, and saying so is not the same as reporting a null.
+
+Every boundary here is strict, so no verdict can be decided at reporting time.
 """
 
 from __future__ import annotations
@@ -24,10 +30,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from numbers import Integral, Real
 
 import numpy as np
 
-from va.contract import PredictionSet
+from va.contract import PredictionSet, validate
 from va.labels import LabelSpace
 from va.metrics.csmf import PROBABILITY, MetricError, csmf_accuracy, csmf_from_probs
 
@@ -37,11 +44,23 @@ N_BOOTSTRAP = 10_000
 #: Level at which both H1 differences are always reported. Fixed, for description.
 H1_LEVEL = 0.975
 
-#: Family-wise error rate for the H1 family, spent by Holm-Bonferroni across its members.
+#: Family-wise error rate for the H1 family, two-sided.
 H1_ALPHA = 0.05
+
+#: The level Holm runs at on the one-sided margin p-values: half of :data:`H1_ALPHA`.
+H1_ONE_SIDED_ALPHA = H1_ALPHA / 2
+
+#: Holm's first-step bar in the two-member H1 family, one-sided: the bar the variant with the
+#: smaller p-value faces. The same bar as the lower bound of a two-sided 97.5% interval.
+H1_FIRST_STEP_ALPHA = H1_ONE_SIDED_ALPHA / 2
 
 #: Pre-registered H1 margin, in points of individual-level agreement (Chu 2025).
 H1_MARGIN = 0.03
+
+#: Level of the CSMF-difference interval H5 is decided on. Two-sided, so its lower bound is a
+#: one-sided 0.0125 test. Each primary A6 variant is tested on its own: H5 is a constraint on
+#: each variant, not a claim across them, so it carries no multiplicity correction.
+H5_LEVEL = 0.975
 
 #: Pre-registered H5 non-inferiority margin, in points of CSMF accuracy.
 H5_CSMF_MARGIN = 0.05
@@ -84,19 +103,15 @@ def paired_bootstrap(
     ``values_a`` and ``values_b`` are per-record scores for the two arms over the *same*
     records in the same order — for individual agreement, 1.0 where the arm matched the
     reference and 0.0 otherwise.
+
+    The replicates are drawn exactly as :func:`bootstrap_p_above_margin` draws them, so with
+    the same seed the interval and the margin p-value rest on identical resamples.
     """
-    a = np.asarray(values_a, dtype=np.float64)
-    b = np.asarray(values_b, dtype=np.float64)
-    if a.shape != b.shape:
-        raise MetricError(f"paired comparison needs equal lengths: {a.shape} vs {b.shape}")
-    if a.size == 0:
-        raise MetricError("nothing to compare")
-    if not 0.0 < level < 1.0:
-        raise MetricError(f"level must lie in (0, 1), got {level}")
+    diff = _paired_differences(values_a, values_b)
+    _check_bootstrap(n_bootstrap, level)
 
     rng = np.random.default_rng(seed)
-    n = a.size
-    diff = a - b
+    n = diff.size
     draws = np.empty(n_bootstrap, dtype=np.float64)
     for i in range(n_bootstrap):
         idx = rng.integers(0, n, size=n)
@@ -130,13 +145,21 @@ def paired_bootstrap_statistic(
     :func:`paired_csmf_difference`, which is the CSMF case done correctly and the one to use
     rather than writing it by hand.
     """
-    if n_records <= 0:
-        raise MetricError("nothing to compare")
+    if isinstance(n_records, bool) or not isinstance(n_records, Integral) or n_records <= 0:
+        raise MetricError(
+            f"nothing to compare: n_records must be a positive integer, got {n_records!r}"
+        )
+    _check_bootstrap(n_bootstrap, level)
     rng = np.random.default_rng(seed)
     base = float(statistic(np.arange(n_records)))
     draws = np.empty(n_bootstrap, dtype=np.float64)
     for i in range(n_bootstrap):
         draws[i] = statistic(rng.integers(0, n_records, size=n_records))
+    if not (np.isfinite(base) and np.all(np.isfinite(draws))):
+        raise MetricError(
+            "the paired statistic returned a non-finite value; an interval built on it would "
+            "be meaningless"
+        )
     tail = (1.0 - level) / 2.0
     low, high = np.quantile(draws, [tail, 1.0 - tail])
     return Interval(
@@ -164,16 +187,12 @@ def bootstrap_p_above_margin(
     wrong family. The estimate is the share of paired replicates that fall at or below the
     margin, floored at ``1 / n_bootstrap`` so a p-value is never reported as exactly zero.
     """
-    a = np.asarray(values_a, dtype=np.float64)
-    b = np.asarray(values_b, dtype=np.float64)
-    if a.shape != b.shape:
-        raise MetricError(f"paired comparison needs equal lengths: {a.shape} vs {b.shape}")
-    if a.size == 0:
-        raise MetricError("nothing to compare")
+    diff = _paired_differences(values_a, values_b)
+    _check_margin(margin)
+    _check_bootstrap(n_bootstrap)
 
     rng = np.random.default_rng(seed)
-    diff = a - b
-    n = a.size
+    n = diff.size
     at_or_below = 0
     for _ in range(n_bootstrap):
         if diff[rng.integers(0, n, size=n)].mean() <= margin:
@@ -188,7 +207,7 @@ def paired_csmf_difference(
     label_space: LabelSpace,
     *,
     method: str = PROBABILITY,
-    level: float = H1_LEVEL,
+    level: float = H5_LEVEL,
     n_bootstrap: int = N_BOOTSTRAP,
     seed: int = 0,
 ) -> Interval:
@@ -200,9 +219,14 @@ def paired_csmf_difference(
     **recomputed on every resample**. Holding it fixed at the full sample treats the true
     cause distribution as known and misstates the interval.
 
-    Both arms must cover the same records; B is reordered to match A if needed, so the
-    comparison stays paired.
+    Both sets are checked against the contract first, as :func:`va.metrics.evaluate` does:
+    this feeds the H5 decision, and a set scored against a reordered cause list would
+    otherwise give a plausible number. Both arms must cover the same records; B is reordered
+    to match A if needed, so the comparison stays paired. ``level`` defaults to
+    :data:`H5_LEVEL`, the level H5 is decided on.
     """
+    validate(predictions_a, label_space)
+    validate(predictions_b, label_space)
     if set(predictions_a.record_ids) != set(predictions_b.record_ids):
         raise MetricError(
             "a paired CSMF comparison needs both arms scored on the same records; "
@@ -216,6 +240,12 @@ def paired_csmf_difference(
     missing = [r for r in predictions_a.record_ids if r not in truth]
     if missing:
         raise MetricError(f"{len(missing)} record(s) have no reference cause: {missing[:5]}")
+    unknown = sorted({truth[r] for r in predictions_a.record_ids} - set(label_space.causes))
+    if unknown:
+        raise MetricError(
+            f"{len(unknown)} reference cause(s) not in label space {label_space.id!r}: "
+            f"{unknown[:5]}"
+        )
     truth_index = np.array(
         [label_space.index(truth[r]) for r in predictions_a.record_ids], dtype=np.int64
     )
@@ -243,9 +273,11 @@ def h1_outcome(
             for the "ruled out" arm of the rule.
         margin: the pre-registered H1 margin.
         superior: the Holm-Bonferroni decision for this family member, from
-            :func:`holm` run on :func:`bootstrap_p_above_margin` values. When omitted the
-            interval's own lower bound is used, which is correct only for a single test
-            outside the family.
+            :func:`holm` run on :func:`bootstrap_p_above_margin` values. When omitted, the
+            interval's own lower bound decides. For the 97.5% interval that is Holm's
+            first-step bar (one-sided 0.0125), the bar the member with the smaller p-value
+            faces. It is stricter than Holm for the other member, which faces 0.025 once the
+            first has been rejected.
 
     Superiority is a formal, corrected test. "Ruled out" is a descriptive statement about
     the 97.5% upper bound. "Inconclusive" is the remainder, and it is a distinct answer from
@@ -255,6 +287,7 @@ def h1_outcome(
     inconclusive, not a win and not a rule-out. That is the conservative reading and it is
     fixed here so it cannot be decided at reporting time.
     """
+    _check_margin(margin)
     if superior if superior is not None else interval.low > margin:
         return Outcome.SUPERIOR
     if interval.high < margin:
@@ -265,8 +298,12 @@ def h1_outcome(
 def csmf_non_inferior(interval: Interval, *, margin: float = H5_CSMF_MARGIN) -> bool:
     """H5: the CSMF difference (arm minus comparator) must not fall below ``-margin``.
 
-    Strict, matching :func:`h1_outcome`: a lower bound sitting exactly on ``-margin`` fails.
+    Decided on the lower bound of an :data:`H5_LEVEL` interval from
+    :func:`paired_csmf_difference`. Strict, matching :func:`h1_outcome`: a lower bound sitting
+    exactly on ``-margin`` fails. Development-fold selection is looser on purpose: it uses
+    point estimates and admits a variant exactly 5 points below (HARNESS.md §6).
     """
+    _check_margin(margin)
     return interval.low > -margin
 
 
@@ -295,21 +332,31 @@ class HolmResult:
     rejected: bool
 
 
-def holm(p_values: dict[str, float], *, alpha: float = H1_ALPHA) -> list[HolmResult]:
+def holm(p_values: Mapping[str, float], *, alpha: float = H1_ONE_SIDED_ALPHA) -> list[HolmResult]:
     """Holm-Bonferroni step-down correction across a family of tests.
 
-    With the two-member H1 family this means: test the smaller p-value at ``alpha/2``, and
-    the larger at ``alpha`` only if the first passes. It is uniformly at least as powerful as
-    plain Bonferroni and needs no independence assumption, so there is no case for the
-    single-step version. Results come back sorted by p-value.
+    ``alpha`` is the family-wise level for the p-values given. The default is the H1 level for
+    one-sided margin p-values, :data:`H1_ONE_SIDED_ALPHA` (0.025, which is 0.05 two-sided).
+    With the two-member H1 family that means: test the smaller p-value at 0.0125, and the
+    larger at 0.025 only if the first passes. It is uniformly at least as powerful as plain
+    Bonferroni and needs no independence assumption, so there is no case for the single-step
+    version. Results come back sorted by p-value.
+
+    Rejection is strict: an adjusted p-value exactly equal to ``alpha`` is not rejected,
+    matching the strict boundaries of :func:`h1_outcome` and :func:`csmf_non_inferior`.
 
     Feed it :func:`bootstrap_p_above_margin` values, not :func:`mcnemar_p` values: the H1
     hypothesis is about the margin, not about zero.
     """
     if not p_values:
         raise MetricError("Holm needs at least one test")
-    if not 0.0 < alpha < 1.0:
-        raise MetricError(f"alpha must lie in (0, 1), got {alpha}")
+    if not _is_number(alpha) or not 0.0 < alpha < 1.0:
+        raise MetricError(f"alpha must lie in (0, 1), got {alpha!r}")
+    bad = [name for name, p in p_values.items() if not _is_number(p) or not 0.0 <= p <= 1.0]
+    if bad:
+        raise MetricError(
+            f"p-values must be finite numbers in [0, 1]; {len(bad)} are not, first {bad[0]!r}"
+        )
 
     ordered = sorted(p_values.items(), key=lambda kv: kv[1])
     m = len(ordered)
@@ -319,7 +366,7 @@ def holm(p_values: dict[str, float], *, alpha: float = H1_ALPHA) -> list[HolmRes
     for i, (name, p) in enumerate(ordered):
         adjusted = min(1.0, max(running, (m - i) * p))
         running = adjusted
-        if still_rejecting and adjusted <= alpha:
+        if still_rejecting and adjusted < alpha:
             rejected = True
         else:
             rejected = False
@@ -329,24 +376,28 @@ def holm(p_values: dict[str, float], *, alpha: float = H1_ALPHA) -> list[HolmRes
 
 
 def minimum_detectable_effect(
-    n: int, discordance_rate: float, *, alpha: float = 0.025, power: float = 0.80
+    n: int,
+    discordance_rate: float,
+    *,
+    alpha: float = H1_FIRST_STEP_ALPHA,
+    power: float = 0.80,
 ) -> float:
     """The smallest paired difference distinguishable from ZERO at the given power.
+
+    ``alpha`` is one-sided. The default is Holm's first-step bar for the H1 family, 0.0125 —
+    the bar of a two-sided 97.5% interval.
 
     Note what this does and does not answer. It is the classical minimum detectable effect,
     against a null of no difference. Our pre-registered rule does not test that hypothesis —
     it asks whether the difference clears the margin. Use
     :func:`minimum_effect_for_superiority` for the power of the rule we actually run; the two
-    differ by roughly the margin, which is not a rounding error.
+    differ by the margin, which is not a rounding error.
 
     Feed it a *measured* discordance rate as soon as two arms exist, rather than the assumed
     0.25-0.45 range.
     """
-    if n <= 0:
-        raise MetricError("n must be positive")
-    if not 0.0 < discordance_rate <= 1.0:
-        raise MetricError(f"discordance rate must lie in (0, 1], got {discordance_rate}")
-    z_alpha = _normal_quantile(1.0 - alpha / 2.0)
+    _check_power_inputs(n, discordance_rate, alpha)
+    z_alpha = _normal_quantile(1.0 - alpha)
     z_power = _normal_quantile(power)
     return (z_alpha + z_power) * np.sqrt(discordance_rate / n)
 
@@ -356,18 +407,22 @@ def minimum_effect_for_superiority(
     discordance_rate: float,
     *,
     margin: float = H1_MARGIN,
-    alpha: float = 0.025,
+    alpha: float = H1_FIRST_STEP_ALPHA,
     power: float = 0.80,
 ) -> float:
     """The smallest true difference at which the *superiority verdict* fires, at given power.
 
-    This is the power of the rule the pre-registration actually runs. Superiority requires
-    the interval to clear ``margin``, not zero, so this sits roughly ``margin`` above
-    :func:`minimum_detectable_effect`: about 9.2 points at n=876 and 35% discordance, against
-    6.2 for the test-versus-zero question.
+    This is the power of the rule the pre-registration actually runs, for an arm tested at
+    one-sided ``alpha`` against the margin. The default is Holm's first-step bar: the bar the
+    variant with the smaller p-value faces, which is every variant when the other one has no
+    effect. When both variants carry the effect, Holm's second step lets the other one win at
+    0.025, so the verdict fires somewhat more often than this says;
+    ``scripts/simulate_h1_power.py`` measures both cases through the decision functions.
 
-    That gap is the reason HARNESS.md §6 reports both numbers. Quoting only the
-    test-versus-zero figure would describe a hypothesis the decision rule does not test.
+    Superiority requires clearing ``margin``, not zero, so this sits ``margin`` above
+    :func:`minimum_detectable_effect`: about 9.2 points at n=876 and 35% discordance, against
+    6.2 for the test-versus-zero question. That gap is the reason HARNESS.md §6 reports both
+    numbers.
     """
     return margin + minimum_detectable_effect(n, discordance_rate, alpha=alpha, power=power)
 
@@ -378,21 +433,61 @@ def superiority_power(
     discordance_rate: float,
     *,
     margin: float = H1_MARGIN,
-    alpha: float = 0.025,
+    alpha: float = H1_FIRST_STEP_ALPHA,
 ) -> float:
     """Probability the superiority verdict fires, given a true difference.
 
-    Normal approximation, same one :func:`minimum_detectable_effect` uses. At the margin
-    itself this is close to ``alpha / 2`` by construction: a true effect exactly equal to the
-    margin is not a detectable exceedance of it.
+    Normal approximation, same one :func:`minimum_detectable_effect` uses, for an arm tested
+    at one-sided ``alpha`` (default: Holm's first-step bar). At the margin itself this equals
+    ``alpha`` by construction: a true effect exactly equal to the margin is not a detectable
+    exceedance of it.
     """
+    _check_power_inputs(n, discordance_rate, alpha)
+    se = np.sqrt(discordance_rate / n)
+    z_alpha = _normal_quantile(1.0 - alpha)
+    return float(_normal_cdf((true_difference - margin) / se - z_alpha))
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, Real) and not isinstance(value, bool) and bool(np.isfinite(value))
+
+
+def _paired_differences(values_a: Sequence[float], values_b: Sequence[float]) -> np.ndarray:
+    a = np.asarray(values_a, dtype=np.float64)
+    b = np.asarray(values_b, dtype=np.float64)
+    if a.shape != b.shape:
+        raise MetricError(f"paired comparison needs equal lengths: {a.shape} vs {b.shape}")
+    if a.ndim != 1:
+        raise MetricError(f"paired scores must be one-dimensional, got shape {a.shape}")
+    if a.size == 0:
+        raise MetricError("nothing to compare")
+    if not (np.all(np.isfinite(a)) and np.all(np.isfinite(b))):
+        raise MetricError(
+            "paired scores must be finite; a NaN or infinite score fails every comparison "
+            "and would be counted as evidence"
+        )
+    return a - b
+
+
+def _check_bootstrap(n_bootstrap: int, level: float | None = None) -> None:
+    if isinstance(n_bootstrap, bool) or not isinstance(n_bootstrap, Integral) or n_bootstrap < 1:
+        raise MetricError(f"n_bootstrap must be a positive integer, got {n_bootstrap!r}")
+    if level is not None and (not _is_number(level) or not 0.0 < level < 1.0):
+        raise MetricError(f"level must lie in (0, 1), got {level!r}")
+
+
+def _check_margin(margin: float) -> None:
+    if not _is_number(margin):
+        raise MetricError(f"margin must be a finite number, got {margin!r}")
+
+
+def _check_power_inputs(n: int, discordance_rate: float, alpha: float) -> None:
     if n <= 0:
         raise MetricError("n must be positive")
     if not 0.0 < discordance_rate <= 1.0:
         raise MetricError(f"discordance rate must lie in (0, 1], got {discordance_rate}")
-    se = np.sqrt(discordance_rate / n)
-    z_alpha = _normal_quantile(1.0 - alpha / 2.0)
-    return float(_normal_cdf((true_difference - margin) / se - z_alpha))
+    if not _is_number(alpha) or not 0.0 < alpha < 0.5:
+        raise MetricError(f"one-sided alpha must lie in (0, 0.5), got {alpha!r}")
 
 
 def _normal_cdf(z: float) -> float:

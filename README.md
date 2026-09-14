@@ -104,9 +104,9 @@ rules are in [HARNESS.md §6](HARNESS.md#6-hypotheses-and-decision-rules); the r
 
 | Decision | Choice |
 |---|---|
-| Which A6 variant is primary | Both. H1 family corrected with Holm–Bonferroni; 97.5% intervals |
+| Which A6 variant is primary | Both. H1 family corrected with Holm–Bonferroni at a family-wise 0.05, two-sided; 97.5% intervals |
 | H1 margin | 3 percentage points of individual-level agreement (Chu 2025) |
-| A6 selection metric | Individual-level agreement, subject to a 5-point CSMF constraint |
+| A6 selection metric | Individual-level agreement, subject to a 5-point CSMF constraint (H5: 97.5% interval) |
 | P1/P2 knowledge base | Built-in, following the anchor study |
 | P4.2 search cap | 4 configurations, one inner split per outer fold, 25 fits |
 

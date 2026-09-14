@@ -49,6 +49,17 @@ def uniform(n_records: int = 3) -> np.ndarray:
 # -- shape and label space -------------------------------------------------------
 
 
+def test_the_sum_tolerance_is_the_documented_one():
+    """HARNESS.md §1: rows sum to 1 within ±1e-6. A looser tolerance must fail a test."""
+    from va.contract import SUM_TOL
+
+    assert SUM_TOL == 1e-6
+    probs = uniform(1)
+    probs[0, 0] += 2e-6
+    with pytest.raises(ContractError, match="sum to 1"):
+        validate(prediction_set(probs), SPACE)
+
+
 def test_valid_set_passes():
     predictions = prediction_set(uniform())
     assert validate(predictions, SPACE) is predictions
