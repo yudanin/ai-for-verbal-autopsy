@@ -973,8 +973,9 @@ def test_the_report_says_how_many_causes_ccc_averages_over():
         (lambda: holm({"a": -0.3, "b": 0.01}), "p-values"),
         (lambda: holm({"a": 1.5}), "p-values"),
         (lambda: holm({"a": 0.01}, alpha=np.nan), "alpha"),
-        (lambda: h1_outcome(_interval(0.04, 0.08), margin=np.nan), "margin"),
-        (lambda: csmf_non_inferior(_interval(-0.01, 0.02), margin=np.inf), "margin"),
+        (lambda: minimum_detectable_effect(700, True), "discordance rate"),
+        (lambda: minimum_detectable_effect(700, "0.35"), "discordance rate"),
+        (lambda: superiority_power(0.06, 700, 1.5), "discordance rate"),
         (lambda: superiority_power(0.06, 876, 0.35, alpha=0.6), "alpha"),
         (lambda: paired_bootstrap([0.0, 1.0], [np.nan, 0.0]), "must be finite"),
         (
@@ -999,6 +1000,14 @@ def test_the_decision_path_refuses_inputs_that_would_read_as_evidence(call, mess
     to get a small p-value and a SUPERIOR verdict. Nothing non-finite may reach a decision."""
     with pytest.raises(MetricError, match=message):
         call()
+
+
+@pytest.mark.parametrize("verdict", [h1_outcome, csmf_non_inferior])
+def test_the_verdicts_take_no_margin_argument(verdict):
+    """HARNESS.md §6: the margins are pre-registered. A verdict that took a margin could be
+    moved at reporting time, the same way an interval at another level would move it."""
+    with pytest.raises(TypeError, match="margin"):
+        verdict(_interval(-0.01, 0.08), margin=0.02)
 
 
 def test_paired_csmf_difference_checks_the_contract_like_evaluate():

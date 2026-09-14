@@ -14,13 +14,18 @@ from pathlib import Path
 
 import pytest
 
-from va.folds import PUBLIC_LABEL_SPACES
+from va.folds import META_KEYS, PUBLIC_LABEL_SPACES, FoldConfig
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check-no-data.sh"
 PUBLIC = "phmrc_adult_gs34"
-META = "version: 1\nhash: abc\nconfig:\n  n_outer: 5\n  label_space: {label}\n"
+# A meta file in write_folds form, for a scheme with two outer folds, as FOLD_CSV has.
+META = (
+    "version: 1\nhash: abc\nconfig:\n  n_outer: 2\n  n_inner: 5\n  holdout_fraction: 0.2\n"
+    "  seed: 0\n  public_strata: false\n  label_space: {label}\n"
+)
 FOLD_CSV = "record_id,group,stratum_code,holdout,outer,inner_o0,inner_o1\nr1,r1,0,0,0,,0\n"
+FOLD_ROW = b"r1,r1,0,0,0,,0\n"
 
 pytestmark = pytest.mark.skipif(
     shutil.which("git") is None or shutil.which("bash") is None, reason="needs git and bash"
@@ -77,10 +82,20 @@ def _both_modes(repo):
     return _guard(repo, "--staged")[0], _guard(repo, "--tracked")[0]
 
 
+def _script_words(name):
+    match = re.search(rf'^{name}="([^"]*)"', SCRIPT.read_text(), re.MULTILINE)
+    assert match, f"{name} not found in the guard script"
+    return match.group(1).split()
+
+
 def test_the_allow_list_is_the_same_in_the_script_and_in_python():
-    match = re.search(r'^PUBLIC_LABEL_SPACES="([^"]*)"', SCRIPT.read_text(), re.MULTILINE)
-    assert match, "PUBLIC_LABEL_SPACES not found in the guard script"
-    assert set(match.group(1).split()) == set(PUBLIC_LABEL_SPACES)
+    assert set(_script_words("PUBLIC_LABEL_SPACES")) == set(PUBLIC_LABEL_SPACES)
+
+
+def test_the_meta_keys_are_the_same_in_the_script_and_in_python():
+    """The guard's idea of a meta file must be what write_folds writes and read_folds reads."""
+    assert set(_script_words("META_KEYS")) == set(META_KEYS)
+    assert _script_words("CONFIG_KEYS") == list(FoldConfig().as_dict())
 
 
 def test_code_and_label_spaces_pass(repo):
@@ -129,14 +144,14 @@ def test_a_fold_file_for_a_public_label_space_passes(repo):
 
 
 def test_a_full_size_public_fold_file_passes_but_not_above_1_mb(repo):
-    """A PHMRC adult fold file is about 300-360 KB, depending on the record ids: above the
-    256 KB fixture limit. Fold files get 1 MB, because for them the allow-list is the control,
-    not size."""
+    """A PHMRC adult fold file is about 200-350 KB, depending on the record ids, so it can be
+    above the 256 KB fixture limit. Fold files get 1 MB, because for them the allow-list is the
+    control, not size."""
     _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
-    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV.encode() + b"r," * (360 * 1024 // 2))
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV.encode() + FOLD_ROW * (360 * 1024 // 15))
     assert _both_modes(repo) == (0, 0)
 
-    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV.encode() + b"r," * (1024 * 1024 // 2))
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV.encode() + FOLD_ROW * (1024 * 1024 // 15))
     code, out = _guard(repo)
     assert code == 1 and "Fold files must stay below" in out
 
@@ -146,7 +161,7 @@ def test_a_fold_file_for_any_other_label_space_is_blocked(repo, label):
     _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=label))
     _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
     code, out = _guard(repo)
-    assert code == 1 and "public label spaces" in out
+    assert code == 1 and "public label space" in out
     assert _guard(repo, "--tracked")[0] == 1
 
 
@@ -203,6 +218,14 @@ def test_a_fixture_at_exactly_the_limit_is_blocked(repo):
     assert code == 1 and "(262144 bytes)" in out
 
 
+@pytest.mark.parametrize("size, code", [(64 * 1024 - 1, 0), (64 * 1024, 1)])
+def test_a_meta_file_passes_only_below_64_kb(repo, size, code):
+    base = META.format(label=PUBLIC) + "stratum_names:\n- "
+    _stage(repo, "data/folds/folds_v1.meta.yaml", base + "A" * (size - len(base) - 1) + "\n")
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
+    assert _both_modes(repo) == (code, code)
+
+
 @pytest.mark.parametrize(
     "name",
     [
@@ -232,9 +255,7 @@ def test_a_fold_csv_with_other_columns_is_blocked(repo):
 
 
 def test_only_the_config_block_label_space_counts(repo):
-    meta = (
-        f"label_space: {PUBLIC}\nversion: 1\nconfig:\n  n_outer: 5\n  label_space: rhsp_study35\n"
-    )
+    meta = f"label_space: {PUBLIC}\n" + META.format(label="rhsp_study35")
     _stage(repo, "data/folds/folds_v1.meta.yaml", meta)
     _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
     assert _guard(repo)[0] == 1
@@ -280,15 +301,17 @@ def test_the_hook_checks_staged_files_and_ci_checks_tracked_files():
     assert re.search(r"^\s+run: bash scripts/check-no-data\.sh --tracked\s*$", ci, re.MULTILINE)
 
 
-def test_real_write_folds_output_passes_in_both_modes(repo):
+@pytest.mark.parametrize("public_strata", [True, False], ids=["names written", "names withheld"])
+def test_real_write_folds_output_passes_in_both_modes(repo, public_strata):
     """The guard's idea of a fold file must match what write_folds writes, CRLF line ends
-    included, or the one fold file the policy allows could never be committed."""
-    from va.folds import FoldConfig, build_folds, write_folds
+    included, with the stratum names written or withheld, or the one fold file the policy
+    allows could never be committed."""
+    from va.folds import build_folds, write_folds
 
     causes = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia"]
     ids = [f"Adult{i}" for i in range(1, 301)]
     strata = [causes[i % len(causes)] for i in range(len(ids))]
-    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    config = FoldConfig(public_strata=public_strata, label_space=PUBLIC)
     write_folds(build_folds(ids, strata, config=config), repo / "data" / "folds" / "folds_v1.csv")
     _git(repo, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
     assert _both_modes(repo) == (0, 0)
@@ -298,17 +321,50 @@ def test_real_write_folds_output_passes_in_both_modes(repo):
     "meta",
     [
         META.format(label=PUBLIC) + "notes:\n  - rhsp-1: Tuberculosis, 34 y, cough\n",
-        # A second config block that names no label space: only the block count can refuse it.
+        # A second config block that names no label space: only the repeat can refuse it.
         META.format(label=PUBLIC) + "config:\n  n_outer: 3\n",
+        # PyYAML keeps the last of two config entries; this one declares no label space.
+        META.format(label=PUBLIC) + "config: {label_space: null}\n",
+        "version: 1\nconfig: {n_outer: 2, n_inner: 5, holdout_fraction: 0.2, seed: 0, "
+        f"public_strata: false, label_space: {PUBLIC}}}\n",
+        META.format(label=PUBLIC) + "hash: def\n",
+        META.format(label=PUBLIC) + "  seed: 1\n",
+        # PyYAML reads a block string: config is text, and names no label space.
+        META.format(label=PUBLIC).replace("config:\n", "config: |\n"),
+        # The same data in another spelling: the guard accepts only write_folds' form.
+        META.format(label=PUBLIC).replace("\n  ", "\n    "),
+        META.format(label=PUBLIC) + "  notes: rhsp-1\n",
+        META.format(label=PUBLIC).replace("  seed: 0\n", ""),
+        META.format(label=PUBLIC + " # public"),
+        META.format(label=PUBLIC) + "-notes: rhsp-1\n",
+        "---\n" + META.format(label=PUBLIC),
+        "version: 1\nhash: abc\n",
         "version: 1\nconfig:\n  n_outer: 5\n    label_space: phmrc_adult_gs34\n",
         "version: 1\nconfig:\n  n_outer: 5\nthin_strata:\n  label_space: phmrc_adult_gs34\n",
     ],
-    ids=["unknown key", "two config blocks", "nested label_space", "label_space outside config"],
+    ids=[
+        "unknown key",
+        "two config blocks",
+        "a second config in flow style",
+        "config in flow style",
+        "a repeated top-level key",
+        "a repeated config key",
+        "config as a block string",
+        "config indented by four spaces",
+        "a config key write_folds never writes",
+        "a config key missing",
+        "a comment after the label space",
+        "a top-level key starting with a dash",
+        "a document marker",
+        "no config block",
+        "nested label_space",
+        "label_space outside config",
+    ],
 )
 def test_a_meta_file_not_in_write_folds_form_is_blocked(repo, meta):
     _stage(repo, "data/folds/folds_v1.meta.yaml", meta)
     _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
-    assert _guard(repo)[0] == 1
+    assert _both_modes(repo) == (1, 1)
 
 
 def test_a_meta_file_without_its_fold_file_is_blocked(repo):
@@ -331,6 +387,8 @@ def test_an_oversized_meta_file_is_blocked(repo):
         "record_id,group,stratum_code,holdout,outer,inner_o7,inner_o8",
         "record_id,group,stratum_code,holdout,outer,inner_o1,inner_o0",
         "record_id,group,stratum_code,holdout,outer,inner_o0",
+        # Three inner columns, but the meta file says two outer folds.
+        "record_id,group,stratum_code,holdout,outer,inner_o0,inner_o1,inner_o2",
     ],
 )
 def test_a_fold_csv_whose_inner_columns_are_not_in_order_is_blocked(repo, header):
@@ -338,6 +396,27 @@ def test_a_fold_csv_whose_inner_columns_are_not_in_order_is_blocked(repo, header
     _stage(repo, "data/folds/folds_v1.csv", header + "\nr1,r1,0,0,0,,\n")
     code, out = _guard(repo)
     assert code == 1 and "exactly the columns" in out
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "r2,r2,0,0,0,,0,cough for three months\n",
+        "r2,r2,0,0,0,\n",
+        '"r,2",r2,0,0,0,,0\n',
+        # Seven comma-separated fields on each line, so only the quote gives it away: a CSV
+        # reader sees one cell holding a line break and a line of text.
+        'r2,r2,0,0,0,,"0\ncough,for,three,months,in,the,chest"\n',
+    ],
+    ids=["an extra unnamed cell", "a missing cell", "a quoted cell", "a quoted line of text"],
+)
+def test_a_fold_csv_row_not_in_write_folds_form_is_blocked(repo, row):
+    """The header alone does not stop a column from travelling: a row can carry more cells."""
+    _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV + row)
+    code, out = _guard(repo)
+    assert code == 1 and "one cell per column" in out
+    assert _guard(repo, "--tracked")[0] == 1
 
 
 def test_a_fold_file_name_needs_a_version_number(repo):

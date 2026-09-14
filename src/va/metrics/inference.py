@@ -265,15 +265,12 @@ def paired_csmf_difference(
     )
 
 
-def h1_outcome(
-    interval: Interval, *, margin: float = H1_MARGIN, superior: bool | None = None
-) -> Outcome:
-    """The pre-registered three-way verdict.
+def h1_outcome(interval: Interval, *, superior: bool | None = None) -> Outcome:
+    """The pre-registered three-way verdict, against :data:`H1_MARGIN`.
 
     Args:
         interval: the paired difference and its 97.5% interval, used for description and
             for the "ruled out" arm of the rule.
-        margin: the pre-registered H1 margin.
         superior: the Holm-Bonferroni decision for this family member, from
             :func:`holm` run on :func:`bootstrap_p_above_margin` values. Pass it whenever
             there is one: the pre-registered decision is the p-value rule. When omitted, the
@@ -288,35 +285,37 @@ def h1_outcome(
 
     Boundaries are strict: an interval whose bound sits exactly on the margin is
     inconclusive, not a win and not a rule-out. That is the conservative reading and it is
-    fixed here so it cannot be decided at reporting time.
+    fixed here so it cannot be decided at reporting time. For the same reason neither the
+    margin nor the level is an argument: the margin is :data:`H1_MARGIN`, and an interval at any
+    level but :data:`H1_LEVEL` is refused. A margin sensitivity analysis needs its own, separately
+    named function.
     """
-    _check_margin(margin)
     if interval.level != H1_LEVEL:
         raise MetricError(
             f"H1 is reported with the {H1_LEVEL:.1%} interval; got a {interval.level:.1%} "
             "interval, which would move the ruled-out bar"
         )
-    if superior if superior is not None else interval.low > margin:
+    if superior if superior is not None else interval.low > H1_MARGIN:
         return Outcome.SUPERIOR
-    if interval.high < margin:
+    if interval.high < H1_MARGIN:
         return Outcome.RULED_OUT
     return Outcome.INCONCLUSIVE
 
 
-def csmf_non_inferior(interval: Interval, *, margin: float = H5_CSMF_MARGIN) -> bool:
-    """H5: the CSMF difference (arm minus comparator) must not fall below ``-margin``.
+def csmf_non_inferior(interval: Interval) -> bool:
+    """H5: the CSMF difference (arm minus comparator) must not fall below -:data:`H5_CSMF_MARGIN`.
 
     Decided on the lower bound of an :data:`H5_LEVEL` interval from
     :func:`paired_csmf_difference`. Strict, matching :func:`h1_outcome`: a lower bound sitting
-    exactly on ``-margin`` fails. Development-fold selection is looser on purpose: it uses
-    point estimates and admits a variant exactly 5 points below (HARNESS.md §6).
+    exactly on -5 points fails. Like :func:`h1_outcome`, it takes no margin argument and refuses
+    an interval at any other level. Development-fold selection is looser on purpose: it uses
+    point estimates and admits a configuration exactly 5 points below (HARNESS.md §6).
     """
-    _check_margin(margin)
     if interval.level != H5_LEVEL:
         raise MetricError(
             f"H5 is decided on the {H5_LEVEL:.1%} interval; got a {interval.level:.1%} interval"
         )
-    return interval.low > -margin
+    return interval.low > -H5_CSMF_MARGIN
 
 
 def mcnemar_p(p10_count: int, p01_count: int) -> float:
@@ -506,8 +505,8 @@ def _check_margin(margin: float) -> None:
 def _check_power_inputs(n: int, discordance_rate: float, alpha: float) -> None:
     if isinstance(n, bool) or not isinstance(n, Integral) or n < 1:
         raise MetricError(f"n must be a positive integer count of records, got {n!r}")
-    if not 0.0 < discordance_rate <= 1.0:
-        raise MetricError(f"discordance rate must lie in (0, 1], got {discordance_rate}")
+    if not _is_number(discordance_rate) or not 0.0 < discordance_rate <= 1.0:
+        raise MetricError(f"discordance rate must lie in (0, 1], got {discordance_rate!r}")
     if not _is_number(alpha) or not 0.0 < alpha < 0.5:
         raise MetricError(f"one-sided alpha must lie in (0, 0.5), got {alpha!r}")
 

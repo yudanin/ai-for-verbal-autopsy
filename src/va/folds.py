@@ -24,8 +24,9 @@ public label space. The code is a pseudonym, not a protection: it is the cause's
 among the causes that occur in the data, sorted by name, so anyone who knows or can guess
 that list can reverse it. What protects private data is that its fold file never enters the
 repository — the data guard allows a committed fold file only when its meta file names a
-label space in :data:`PUBLIC_LABEL_SPACES`, and :func:`build_folds` refuses strata that are
-not causes of the label space a scheme declares. See DATA_POLICY.md.
+label space in :data:`PUBLIC_LABEL_SPACES`, and :func:`validate_folds` refuses stratum names
+that are not causes of the label space a scheme declares. DATA_POLICY.md lists the guard's
+full rule.
 """
 
 from __future__ import annotations
@@ -55,6 +56,24 @@ NOT_APPLICABLE = -1
 #: accepts. Must equal ``PUBLIC_LABEL_SPACES`` in scripts/check-no-data.sh, which enforces it
 #: at commit time; tests/test_data_guard.py checks the two agree.
 PUBLIC_LABEL_SPACES = frozenset({"phmrc_adult_gs34"})
+
+#: The top-level keys of a meta file: what :func:`write_folds` writes, and all
+#: :func:`read_folds` accepts. Must equal ``META_KEYS`` in scripts/check-no-data.sh;
+#: tests/test_data_guard.py checks the two agree.
+META_KEYS = frozenset(
+    {
+        "version",
+        "hash",
+        "n_records",
+        "n_holdout",
+        "config",
+        "thin_strata",
+        "holdout_missing_strata",
+        "mixed_groups",
+        "stratum_names",
+        "stratum_names_note",
+    }
+)
 
 
 class FoldError(ValueError):
@@ -385,8 +404,8 @@ def validate_folds(assignment: FoldAssignment) -> FoldAssignment:
     seen: set[str] = set()
     # Group consistency is checked over the FULL placement, inner folds included. Checking
     # only (holdout, outer) would leave a twin free to sit in inner-train and inner-test of
-    # the same split — leakage straight into model selection, which is where the A6 variant
-    # choice and the P4.2 capped search happen.
+    # the same split — leakage straight into model selection, which is where the comparator,
+    # each A6 variant's configuration and P4.2's configuration are chosen.
     group_folds: dict[str, set[tuple[bool, int, tuple[int, ...]]]] = defaultdict(set)
     n_outer, n_inner = assignment.config.n_outer, assignment.config.n_inner
     for row in assignment.rows:
@@ -441,6 +460,15 @@ def validate_folds(assignment: FoldAssignment) -> FoldAssignment:
                 f"{len(foreign)} stratum names are not causes of label space "
                 f"{config.label_space!r}: {foreign[:5]}"
             )
+
+    names = list(assignment.stratum_names)
+    if names != sorted(set(names)):
+        # A stratum code is a position in the sorted list of distinct names (build_folds), so
+        # any other list would write a wrong code-to-cause map.
+        raise FoldError(
+            "stratum names must be distinct and sorted by name, because a stratum code is a "
+            f"position in that list; got {names[:5]}"
+        )
 
     codes = {row.stratum_code for row in assignment.rows}
     if any(code < 0 for code in codes):
@@ -551,12 +579,36 @@ def write_folds(
     return path, meta_path
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """A safe YAML loader that refuses a repeated mapping key.
+
+    PyYAML otherwise keeps the last value silently, so a meta file with two ``config`` entries
+    would read as the second one. The data guard refuses a repeated key, so reading does too.
+    """
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        self.flatten_mapping(node)
+        seen: set[object] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                repeated = key in seen
+                seen.add(key)
+            except TypeError:  # an unhashable key: the base class reports it
+                continue
+            if repeated:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"repeated key {key!r}", key_node.start_mark
+                )
+        return super().construct_mapping(node, deep=deep)
+
+
 def read_folds(path: str | Path) -> FoldAssignment:
     """Read a fold file back and check its hash against the meta file.
 
     Every way the pair can be damaged — a missing or unreadable file, bytes that are not
-    UTF-8, malformed YAML or CSV, a value of the wrong type — raises :class:`FoldError`, so
-    callers and the CLI handle one error type.
+    UTF-8, malformed YAML or CSV, a repeated YAML key, a value of the wrong type — raises
+    :class:`FoldError`, so callers and the CLI handle one error type.
     """
     path = Path(path)
     meta_path = path.with_suffix(".meta.yaml")
@@ -564,7 +616,7 @@ def read_folds(path: str | Path) -> FoldAssignment:
         raise FoldError(f"{path} has no {meta_path.name}; the hash cannot be checked")
     try:
         with meta_path.open(encoding="utf-8") as fh:
-            meta = yaml.safe_load(fh)
+            meta = yaml.load(fh, Loader=_UniqueKeyLoader)
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise FoldError(f"cannot read {meta_path.name}: {exc}") from exc
     if not isinstance(meta, dict):
@@ -572,6 +624,10 @@ def read_folds(path: str | Path) -> FoldAssignment:
     for key in ("version", "hash", "config"):
         if key not in meta:
             raise FoldError(f"{meta_path.name} is missing {key!r}")
+    unknown = sorted(str(key) for key in meta if key not in META_KEYS)
+    if unknown:
+        # The data guard refuses these, so reading must too: one rule for the fold-file form.
+        raise FoldError(f"{meta_path.name} has key(s) write_folds never writes: {unknown[:5]}")
     if meta["version"] != FOLD_FILE_VERSION:
         raise FoldError(
             f"{meta_path.name} is fold-file version {meta['version']}, this code reads "
@@ -590,16 +646,26 @@ def read_folds(path: str | Path) -> FoldAssignment:
     try:
         with path.open(newline="", encoding="utf-8") as fh:
             reader = csv.DictReader(fh)
-            missing = [c for c in expected if c not in (reader.fieldnames or [])]
+            fieldnames = list(reader.fieldnames or [])
+            missing = [c for c in expected if c not in fieldnames]
             if missing:
                 raise FoldError(f"{path.name} is missing column(s) {missing}; expected {expected}")
-            extra = [c for c in (reader.fieldnames or []) if c not in expected]
+            extra = [c for c in fieldnames if c not in expected]
             if extra:
                 # A fold file carries these columns and nothing else; the data guard refuses
                 # any other column, so reading must too.
                 raise FoldError(f"{path.name} has column(s) a fold file never has: {extra[:5]}")
+            if fieldnames != expected:
+                raise FoldError(
+                    f"{path.name} has columns {fieldnames}; a fold file has each of {expected} "
+                    "once, in that order"
+                )
             for line, record in enumerate(reader, start=2):
                 try:
+                    # DictReader keeps surplus cells under the key None and fills missing cells
+                    # with None. The data guard refuses such a row, so reading does too.
+                    if None in record or None in record.values():
+                        raise ValueError("the row does not have one cell per column")
                     if record["holdout"] not in ("0", "1"):
                         raise ValueError(f"holdout must be 0 or 1, got {record['holdout']!r}")
                     inner = tuple(

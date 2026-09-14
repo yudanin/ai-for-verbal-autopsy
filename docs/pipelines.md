@@ -45,7 +45,8 @@ Engines:
 - **P6.2 is A6, not A7.** No conventional algorithm is involved; it is data-level fusion,
   and may be the strongest A6 variant.
 - **Greedy pairing is not assumed.** Individually-best models are not necessarily the best
-  fusion partners; try 2–3 pairings on dev folds.
+  fusion partners; try 2–3 pairings for P6.1 on dev folds (for example P3 + P4.2). The pairing
+  is part of the configuration the A6 selection rule chooses (decision 3).
 - **Cause-list asymmetry is real.** P1/P2 emit ~61 of InterVA-5's 64 WHO causes, mapped down
   via the anchor study's S1/S3 tables; learned arms predict the target list directly. The
   baselines carry a mapping loss the learned arms do not. Say so in the analysis plan rather
@@ -83,8 +84,8 @@ that fold's test records are scored. H1 is decided on the pooled outer-fold pred
 (HARNESS.md §2), so choosing on all development folds at once would choose on the deciding
 records and bias the comparator upward. The pooled comparator is each fold's pick; reports
 name them. If the ranking changes on the holdout, we do not re-pick.
-Selecting the comparator after seeing the result is the same error as selecting the A6
-variant after seeing the result.
+Selecting the comparator after seeing the result is the same error as selecting an A6
+variant's configuration after seeing the result.
 
 The cost of this choice is real and is stated here so it is not discovered later: testing
 twice moves the first-step bar from one-sided 0.025 to 0.0125 — roughly, from a 95% to a 97.5%
@@ -146,21 +147,25 @@ the study is informative whichever way it lands:
 | Otherwise, and the 97.5% upper bound is below 3 points | **Ruled out.** A relevant gain does not exist here — a real negative finding. |
 | Otherwise | **Inconclusive.** Underpowered. Report the estimate and its 97.5% interval; do not call it a null. |
 
-The power calculation and its discordance assumption go into the pre-registration. Measure
-the actual discordance rate early on PHMRC: it is the only unknown in the table, it is cheap,
-and it turns these ranges into numbers.
+Every row is read on the 0.4-cutoff run, where abstention counts as disagreement
+(HARNESS.md §4, §6). The no-cutoff run is reported beside it and is not tested.
 
-### 3. Individual-level agreement selects the A6 winner, subject to a 5-point CSMF constraint
+The power calculation and its discordance assumption go into the pre-registration. Measure
+the actual discordance rate early on PHMRC, on the 0.4-cutoff run: it is the only unknown in
+the table, it is cheap, and it turns these ranges into numbers.
+
+### 3. Agreement selects each A6 variant's configuration, subject to a 5-point CSMF constraint
 
 One metric selects; the other constrains. The rule:
 
-> The A6 variant is selected on development folds by individual-level agreement, among
-> variants whose CSMF accuracy is no more than **5 percentage points** below the
-> comparator's.
+> Each A6 variant's configuration is selected on development folds by individual-level
+> agreement, among its configurations whose CSMF accuracy is no more than **5 percentage
+> points** below the comparator's.
 
-Chu 2025 shows why the rule must name its metric: soft voting maximised accuracy (0.695)
-while stacking maximised CSMF and CCCSMF (0.950 / 0.863). "Pick the best variant" has two
-different answers.
+Selection runs separately inside P6.1 (its pairing and fusion method) and inside P6.2, so both
+variants stay in the H1 family (decision 1). Chu 2025 shows why the rule must name its metric:
+soft voting maximised accuracy (0.695) while stacking maximised CSMF and CCCSMF (0.950 /
+0.863). "Pick the best configuration" has two different answers.
 
 **Why 5 points.** A non-inferiority margin should be set by what the field already tolerates,
 not by what we hope to achieve. On our own data, the anchor study reports CSMF accuracy of
@@ -176,7 +181,9 @@ mode and the reason H5 exists.
 Application differs between selection and test:
 
 * **Selection** (the inner folds of each outer fold, like the comparator) uses point estimates,
-  to filter eligible variants. A variant exactly 5 points below is eligible.
+  to filter eligible configurations. A configuration exactly 5 points below is eligible. In a
+  fold where none is eligible, the variant uses its configuration with the highest CSMF
+  accuracy, and the report names the fold.
 * **H5** uses the interval, on the same pooled outer-fold predictions as H1: the lower bound of
   the two-sided 97.5% CI on the CSMF difference must sit strictly above −5 points. The holdout
   reports the difference and its interval as a confirmation, without a second test. Each
@@ -225,21 +232,22 @@ path still requires `convert.type` to be pinned — it defaults silently to `qua
 **Recorded secondary sensitivity analysis**, if compute allows: one trained-KB run, so that
 "what if you had trained it?" has an answer rather than a shrug.
 
-### 5. The P4.2 search is capped at 4 configurations and 25 fits
+### 5. The P4.2 search is capped at 4 configurations and 45 fits
 
 | Item | Decision |
 |---|---|
 | Searched | LoRA rank `r ∈ {8, 16}` × learning rate `∈ {1e-4, 2e-4}` = 4 configurations |
 | Inner selection | one inner split per outer fold — inner fold 0 of the pre-registered 5 — not all 5 inner folds |
-| Fits | 5 outer × 4 configs = 20, plus 5 refits on the full training partition = **25** |
+| Out-of-fold predictions | the chosen configuration is also fit on inner folds 1–4 of each outer fold, so P4.2 has a full out-of-fold matrix and can feed P6.1 and P7 (`require_oof()`, HARNESS.md §2) |
+| Fits | 5 outer × 4 configs = 20 on inner fold 0, plus 5 × 4 = 20 for the chosen configuration on inner folds 1–4, plus 5 refits on the full training partition = **45** |
 | Fixed, not searched | 4-bit NF4, double quantisation, adapters on all linear layers, bf16 compute, epochs by early stopping on the inner split, max sequence length from the narrative length distribution, one seed |
-| Estimated cost | ~12.5 GPU-h, down from 52.5 for a full search over the 5 inner folds (5 × 4 × 5 + 5 = 105 fits) |
+| Estimated cost | ~22.5 GPU-h, down from 52.5 for a full search over the 5 inner folds, which gives out-of-fold predictions for every configuration (5 × 4 × 5 + 5 = 105 fits) |
 
 Why this cap and not a larger one:
 
 1. **P4.2 is secondary and cannot carry H1.** No conclusion rests on its hyperparameters
-   being optimal. Spending 80% of the GPU budget on precision no hypothesis depends on is a
-   poor trade.
+   being optimal. Spending more than half of the GPU budget on precision no hypothesis depends
+   on is a poor trade.
 2. **The arm is data-limited, not tuning-limited.** Chu's curves plateau near 1,500 deaths,
    and at ~500 training samples a fine-tuned model performs at roughly the InSilicoVA
    baseline. With about 560 records in each outer training partition (about 450 once the inner
@@ -248,7 +256,7 @@ Why this cap and not a larger one:
    matters more than whether `r` is 8, 16 or 32, so a 2×2 over rank and learning rate is the
    honest sweep rather than a token one.
 4. **Calendar is the constraint, not dollars.** At the Mac's 8× multiplier, the full 52.5
-   GPU-hours is about 17.5 days continuous; 12.5 is about 4. The project costs less than a
+   GPU-hours is about 17.5 days continuous; 22.5 is about 7.5. The project costs less than a
    laptop either way. What cannot be bought back is weeks in a 15-week term.
 
 Two conditions attached:

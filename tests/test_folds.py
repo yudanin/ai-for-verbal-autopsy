@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from va.folds import (
+    META_KEYS,
     NOT_APPLICABLE,
     FoldConfig,
     FoldError,
@@ -618,6 +619,7 @@ def _replace_in(path, old, new):
         (lambda csv, meta: _replace_in(meta, "n_outer: 5", "n_outer: 5.0"), "must be an integer"),
         (lambda csv, meta: meta.write_text("config: [unclosed\n"), "cannot read"),
         (lambda csv, meta: meta.write_bytes(b"version: 1\nhash: \xff\n"), "cannot read"),
+        (lambda csv, meta: meta.write_text(meta.read_text() + "hash: abc\n"), "repeated key"),
         (lambda csv, meta: csv.unlink(), "cannot read"),
         (lambda csv, meta: csv.write_bytes(csv.read_bytes() + b"\xff\xfe\n"), "cannot read"),
         (
@@ -757,3 +759,104 @@ def test_an_edited_meta_count_is_refused(tmp_path, key, value):
     meta_path.write_text(yaml.safe_dump(meta, sort_keys=False))
     with pytest.raises(FoldError, match="do not match"):
         read_folds(csv_path)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [lambda line: line + ",cough for three months", lambda line: line.rsplit(",", 1)[0]],
+    ids=["an extra unnamed cell", "a missing cell"],
+)
+def test_a_fold_csv_row_with_extra_or_missing_cells_is_refused(tmp_path, damage):
+    """DictReader keeps surplus cells under None, where nothing reads them, and the hash still
+    matches. The data guard refuses such a row, so reading must too."""
+    ids, strata = make_population(n=60)
+    csv_path, _ = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    lines = csv_path.read_text().splitlines()
+    lines[1] = damage(lines[1])
+    csv_path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(FoldError, match="one cell per column"):
+        read_folds(csv_path)
+
+
+@pytest.mark.parametrize(
+    "rename",
+    [
+        lambda header: header + ",group",
+        lambda header: header.replace("holdout,outer", "outer,holdout"),
+    ],
+    ids=["a repeated column", "reordered columns"],
+)
+def test_a_fold_csv_header_must_be_the_exact_column_list(tmp_path, rename):
+    """The same rule as the data guard: each column once, in write_folds' order."""
+    ids, strata = make_population(n=60)
+    csv_path, _ = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    lines = csv_path.read_text().splitlines()
+    lines[0] = rename(lines[0])
+    csv_path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(FoldError, match="once, in that order"):
+        read_folds(csv_path)
+
+
+def test_a_meta_key_write_folds_never_writes_is_refused(tmp_path):
+    ids, strata = make_population(n=60)
+    csv_path, meta_path = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    meta = yaml.safe_load(meta_path.read_text())
+    meta["notes"] = ["rhsp-1: Tuberculosis, 34 y"]
+    meta_path.write_text(yaml.safe_dump(meta, sort_keys=False))
+    with pytest.raises(FoldError, match="never writes"):
+        read_folds(csv_path)
+
+
+def test_write_folds_writes_exactly_the_meta_keys(tmp_path):
+    """META_KEYS is all read_folds and the data guard accept, so it must be what write_folds
+    writes, with the stratum names written and withheld."""
+    ids, strata = make_population(n=60)
+    written = set()
+    for version, public in enumerate((True, False), start=1):
+        config = FoldConfig(public_strata=public, label_space=PUBLIC)
+        path = tmp_path / f"folds_v{version}.csv"
+        _, meta_path = write_folds(build_folds(ids, strata, config=config), path)
+        written |= set(yaml.safe_load(meta_path.read_text()))
+    assert written == META_KEYS
+
+
+@pytest.mark.parametrize(
+    "reorder",
+    [lambda names: tuple(reversed(names)), lambda names: (names[0],) * len(names)],
+    ids=["reversed", "repeated"],
+)
+def test_stratum_names_must_be_distinct_and_sorted(tmp_path, reorder):
+    """A stratum code is a position in the sorted list of distinct names, so any other list
+    would write a wrong code-to-cause map into a public meta file."""
+    from dataclasses import replace
+
+    ids, strata = make_population(n=120)
+    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    assignment = build_folds(ids, strata, config=config)
+    damaged = replace(assignment, stratum_names=reorder(assignment.stratum_names))
+    with pytest.raises(FoldError, match="distinct and sorted"):
+        validate_folds(damaged)
+    with pytest.raises(FoldError, match="distinct and sorted"):
+        write_folds(damaged, tmp_path / "folds_v1.csv")
+
+
+def test_reading_a_scheme_whose_label_space_cannot_be_parsed_raises_a_fold_error(
+    tmp_path, monkeypatch
+):
+    """build_folds has its own check; read_folds relies on validate_folds, so pin that path
+    too, or `va folds show` ends in a traceback."""
+    from va import labels
+
+    ids, strata = make_population(n=120)
+    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    csv_path, _ = write_folds(build_folds(ids, strata, config=config), tmp_path / "folds_v1.csv")
+    spaces = tmp_path / "spaces"
+    spaces.mkdir()
+    (spaces / f"{PUBLIC}.yaml").write_text(f"id: {PUBLIC}\ncauses: [unclosed\n")
+    monkeypatch.setattr(labels, "LABEL_SPACE_DIR", spaces)
+    labels.get_label_space.cache_clear()
+    try:
+        with pytest.raises(FoldError, match="cannot be loaded"):
+            read_folds(csv_path)
+    finally:
+        labels.get_label_space.cache_clear()

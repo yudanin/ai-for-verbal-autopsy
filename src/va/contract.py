@@ -13,7 +13,10 @@ The rules enforced here are the ones that make cross-arm comparison meaningful:
 * every prediction declares its stage, and out-of-fold predictions declare which fold
   they were held out from — a prediction that cannot say this cannot be used to train
   a meta-learner without leaking;
-* a set is homogeneous in provenance: one model, one config hash, one label space.
+* a set is homogeneous in provenance: one model, one config hash, one label space. The
+  pooled outer-fold predictions H1 and H5 are decided on mix arms and configurations by
+  design, so they stay one set per outer fold, each with its own provenance; pooling them is
+  M3 runner glue (HARNESS.md §2).
 
 Abstention is recorded here but not decided here: the threshold policy is a single
 cross-cutting layer (see HARNESS.md), so the 0.4 cutoff lives in ``va.policy``, never

@@ -8,17 +8,17 @@
 # Allowed:
 #   data/fixtures/  small synthetic fixtures, each below 256 KB.
 #   data/folds/     README.md, and fold files named folds_vN.csv with their folds_vN.meta.yaml,
-#                   in the exact form write_folds writes: the CSV below 1 MB with exactly the
-#                   fold-file columns; the meta below 64 KB with only write_folds' top-level
-#                   keys and one config block that names a public label space in
-#                   PUBLIC_LABEL_SPACES. Anyone who knows which causes occur can decode the
-#                   stratum code, so a fold file for private data is a record-id-to-cause table
-#                   and never enters the repository. For fold files the allow-list is the
-#                   control; the size limit only has to admit a public dataset (a PHMRC adult
-#                   fold file is about 300-360 KB, depending on the record ids).
+#                   in the exact form write_folds writes (DATA_POLICY.md lists the rules), whose
+#                   config block names a public label space in PUBLIC_LABEL_SPACES. Anyone who
+#                   knows which causes occur can decode the stratum code, so a fold file for
+#                   private data is a record-id-to-cause table and never enters the repository.
+#                   For fold files the allow-list is the control; the 1 MB limit only has to
+#                   admit a public dataset (a PHMRC adult fold file is about 200-350 KB,
+#                   depending on the record ids).
 # Everything else with a data-shaped extension (EXTENSIONS) is blocked.
 #
-# What this cannot check: the cell values of a fold file, and where its records come from.
+# What this cannot check: the cell values of a fold file, the values in its meta file outside
+# the config block, and where its records come from.
 #
 # Both modes read what git commits - the index - not the working copy, so a file edited
 # after `git add` cannot hide what is staged.
@@ -40,13 +40,15 @@ MAX_META_BYTES=$((64 * 1024))
 PUBLIC_LABEL_SPACES="phmrc_adult_gs34"
 FOLD_NAME_RE='^data/folds/folds_v[0-9]+\.(csv|meta\.yaml)$'
 FOLD_HEADER_RE='^record_id,group,stratum_code,holdout,outer(,inner_o[0-9]+)+$'
-# The top-level keys write_folds writes, and nothing else.
-META_KEYS_RE='^(version|hash|n_records|n_holdout|config|thin_strata|holdout_missing_strata|mixed_groups|stratum_names|stratum_names_note):'
-CONFIG_RE='^config:[[:space:]]*$'
+# The top-level keys write_folds writes, and the keys of its config block, in order. Must equal
+# va.folds.META_KEYS and FoldConfig.as_dict(); tests/test_data_guard.py checks that.
+META_KEYS="version hash n_records n_holdout config thin_strata holdout_missing_strata mixed_groups stratum_names stratum_names_note"
+CONFIG_KEYS="n_outer n_inner holdout_fraction seed public_strata label_space"
 TOP_LEVEL_RE='^[^[:space:]]'
+TOP_KEY_RE='^([a-z_]+):(.*)$'
 LIST_ITEM_RE='^- '
-# label_space at the config block's own indentation (yaml.safe_dump indents by two spaces).
-LABEL_SPACE_RE='^  label_space:[[:space:]]*([A-Za-z0-9_.-]+)[[:space:]]*$'
+# A config entry as yaml.safe_dump writes it: two spaces, a key, one plain value.
+CONFIG_ENTRY_RE='^  ([a-z_]+): ([^[:space:]]+)$'
 
 listing=$(mktemp)
 trap 'rm -f "$listing"' EXIT
@@ -85,9 +87,20 @@ is_data_file() {
   [[ $lower =~ $EXTENSIONS ]]
 }
 
+# True when the word $1 is in the space-separated list $2.
+has_word() {
+  case " $2 " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
 # Prints why a fold meta file, as staged or committed, may not be committed; nothing if it may.
+# The file must be in the form yaml.safe_dump gives write_folds' dict: each top-level key once,
+# and a block-style config with each FoldConfig key once. Any other YAML spelling of the same
+# data - flow style, a repeated key, a quoted key, an anchor, a comment - is refused, because
+# this line parser and PyYAML could read it differently.
 fold_meta_problem() {
-  local meta="$1" content line label="" in_config=0 configs=0 size allowed
+  local meta="$1" content line key value size allowed
+  local label="" in_config=0 top_seen="" config_seen=""
   if ! git cat-file -e ":$meta" 2>/dev/null; then
     echo "there is no $meta beside it"
     return
@@ -102,40 +115,95 @@ fold_meta_problem() {
     line=${line%$'\r'}
     if [[ $line =~ $TOP_LEVEL_RE ]]; then
       in_config=0
-      if [[ $line =~ $CONFIG_RE ]]; then
-        in_config=1
-        configs=$((configs + 1))
-      elif [[ ! $line =~ $LIST_ITEM_RE ]] && [[ ! $line =~ $META_KEYS_RE ]]; then
+      if [[ $line =~ $LIST_ITEM_RE ]]; then
+        continue
+      fi
+      if [[ ! $line =~ $TOP_KEY_RE ]]; then
         echo "$meta has a top-level entry write_folds never writes"
         return
       fi
-    elif [ "$in_config" -eq 1 ] && [[ $line =~ $LABEL_SPACE_RE ]]; then
-      label="${BASH_REMATCH[1]}"
+      key=${BASH_REMATCH[1]}
+      value=${BASH_REMATCH[2]}
+      if ! has_word "$key" "$META_KEYS"; then
+        echo "$meta has a top-level entry write_folds never writes"
+        return
+      fi
+      if has_word "$key" "$top_seen"; then
+        echo "$meta repeats the top-level key $key"
+        return
+      fi
+      top_seen="$top_seen $key"
+      if [ "$key" = config ]; then
+        if [[ ! $value =~ ^[[:space:]]*$ ]]; then
+          echo "the config entry of $meta is not a block in the form write_folds writes"
+          return
+        fi
+        in_config=1
+      fi
+    elif [ "$in_config" -eq 1 ]; then
+      if [[ ! $line =~ $CONFIG_ENTRY_RE ]]; then
+        echo "the config block of $meta is not in the form write_folds writes"
+        return
+      fi
+      key=${BASH_REMATCH[1]}
+      value=${BASH_REMATCH[2]}
+      if ! has_word "$key" "$CONFIG_KEYS" || has_word "$key" "$config_seen"; then
+        echo "the config block of $meta is not in the form write_folds writes"
+        return
+      fi
+      config_seen="$config_seen $key"
+      if [ "$key" = label_space ]; then
+        label=$value
+      fi
     fi
   done <<<"$content"
-  if [ "$configs" -ne 1 ]; then
-    echo "$meta has $configs config blocks, and write_folds writes exactly one"
-    return
-  fi
+  # No config block at all leaves every config key missing, so this also refuses that.
+  for key in $CONFIG_KEYS; do
+    if ! has_word "$key" "$config_seen"; then
+      echo "the config block of $meta has no $key"
+      return
+    fi
+  done
   for allowed in $PUBLIC_LABEL_SPACES; do
     [ "$label" = "$allowed" ] && return
   done
   echo "the config block of $meta does not name a public label space ($PUBLIC_LABEL_SPACES)"
 }
 
-# True when the staged or committed CSV has exactly the columns write_folds writes:
-# record_id, group, stratum_code, holdout, outer, then inner_o0, inner_o1, ... in order.
-fold_header_ok() {
-  local header i
+# Prints why a fold CSV, as staged or committed, is not in the form write_folds writes; nothing
+# if it is. Its meta file has already passed fold_meta_problem, so the config block holds
+# n_outer exactly once. The header is record_id, group, stratum_code, holdout, outer, then
+# inner_o0 ... one per outer fold, and every row has one cell per column. csv.writer quotes a
+# record id that holds a comma, a quote or a line break; rather than parse CSV quoting, any
+# quote character is refused, so such ids cannot be committed.
+fold_csv_problem() {
+  local csv="$1" meta="$2" n_outer header i
   local -a fields
-  header=$(git show ":$1" | sed -n '1p')
+  n_outer=$(git show ":$meta" | tr -d '\r' |
+    awk '/^config:/ { c = 1; next } /^[^ ]/ { c = 0 } c && $1 == "n_outer:" { print $2 }')
+  if [[ ! $n_outer =~ ^[1-9][0-9]*$ ]] || [ "$n_outer" -lt 2 ]; then
+    echo "the config block of $meta has no usable n_outer"
+    return
+  fi
+  header=$(git show ":$csv" | sed -n '1p')
   header=${header%$'\r'}
-  [[ $header =~ $FOLD_HEADER_RE ]] || return 1
   IFS=, read -r -a fields <<<"$header"
-  [ "${#fields[@]}" -ge 7 ] || return 1
+  if [[ ! $header =~ $FOLD_HEADER_RE ]] || [ "${#fields[@]}" -ne $((5 + n_outer)) ]; then
+    echo "it does not have exactly the columns write_folds writes, with one inner column per" \
+      "outer fold ($n_outer)"
+    return
+  fi
   for ((i = 5; i < ${#fields[@]}; i++)); do
-    [ "${fields[$i]}" = "inner_o$((i - 5))" ] || return 1
+    if [ "${fields[$i]}" != "inner_o$((i - 5))" ]; then
+      echo "it does not have exactly the columns write_folds writes:" \
+        "inner_o0, inner_o1, ... in order"
+      return
+    fi
   done
+  if ! git show ":$csv" | awk -F, -v n=$((5 + n_outer)) \
+    '{ sub(/\r$/, "") } /"/ || NF != n { bad = 1; exit } END { exit bad }'; then
+    echo "a row does not have exactly one cell per column, or holds a quote character"
+  fi
 }
 
 while IFS= read -r -d '' file; do
@@ -157,8 +225,8 @@ while IFS= read -r -d '' file; do
       fi
       if [[ $file == *.csv ]]; then
         problem=$(fold_meta_problem "${file%.csv}.meta.yaml")
-        if [ -z "$problem" ] && ! fold_header_ok "$file"; then
-          problem="it does not have exactly the columns write_folds writes"
+        if [ -z "$problem" ]; then
+          problem=$(fold_csv_problem "$file" "${file%.csv}.meta.yaml")
         fi
       else
         problem=$(fold_meta_problem "$file")

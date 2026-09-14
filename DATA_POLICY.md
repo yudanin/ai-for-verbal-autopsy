@@ -16,7 +16,7 @@ repository allows, and only for public data.
 | Path | Contents | Limit |
 |---|---|---|
 | `data/fixtures/` | Small synthetic records written for tests. No real records, ever. | Below 256 KB per file |
-| `data/folds/` | Fold files for **public label spaces only**: record id, group id, fold numbers and a stratum code, with a `.meta.yaml` that names the label space. No symptoms, no narrative. | Below 1 MB per CSV, 64 KB per meta file — room for a full public dataset; the allow-list, not size, is the control |
+| `data/folds/` | Fold files for **public label spaces only**: record id, group id, stratum code, holdout flag and fold numbers, with a `.meta.yaml` that names the label space. No symptoms, no narrative. | Below 1 MB per CSV, 64 KB per meta file — room for a full public dataset; the allow-list, not size, is the control |
 | `label_spaces/` | Cause lists. Public taxonomies only. | — |
 
 Everything else with a data-shaped extension is blocked: tabular and columnar files (`.csv`,
@@ -42,22 +42,30 @@ beside the data, outside the working tree. Under `data/folds/` the data guard al
 `README.md` and a fold file `folds_vN.csv` with its `folds_vN.meta.yaml`, in the exact form
 `write_folds` writes:
 
-- the meta file has one `config` block, and that block names a label space on the allow-list
-  (`PUBLIC_LABEL_SPACES` in `scripts/check-no-data.sh`, which must equal
-  `va.folds.PUBLIC_LABEL_SPACES`; today only `phmrc_adult_gs34`);
-- the meta file has only the top-level keys `write_folds` writes, stays below 64 KB, and has
-  its CSV beside it;
+- the meta file has only the top-level keys `write_folds` writes, each once, stays below
+  64 KB, and has its CSV beside it;
+- its `config` entry is a block with each `FoldConfig` key once, one plain value per line, and
+  it names a label space on the allow-list (`PUBLIC_LABEL_SPACES` in
+  `scripts/check-no-data.sh`, which must equal `va.folds.PUBLIC_LABEL_SPACES`; today only
+  `phmrc_adult_gs34`). Another YAML spelling of the same data — flow style, a repeated key, a
+  comment — is refused, because the guard's line parser and PyYAML could read it differently;
 - the CSV has exactly the fold-file columns, in order — record id, group, stratum code,
-  holdout, outer fold, then `inner_o0`, `inner_o1`, … — so no other column can travel with it.
+  holdout, outer fold, then `inner_o0`, `inner_o1`, …, one per outer fold — and every row has
+  one cell per column, so no other column can travel with it. A row with a quote character is
+  refused: `write_folds` quotes only an id that holds a comma, a quote or a line break, so such
+  ids cannot be committed.
 
 `validate_folds`, which `build_folds`, `write_folds` and `read_folds` all run, refuses stratum
 names that are not causes of the label space a scheme declares (`FoldConfig(label_space=…)`),
-and `read_folds` refuses any column a fold file never has.
+or that are not distinct and sorted. `read_folds` also refuses another column, a repeated or
+reordered column, a row with the wrong number of cells, a repeated meta key, and a meta key
+`write_folds` never writes.
 
-**What the guard cannot check** is the content of the cells, and where the records come from.
-A well-formed fold file that declares `phmrc_adult_gs34` but holds RHSP record ids, or text in
-its id columns, would pass. Declaring a public label space for private data is the one mistake
-left to the person building the folds.
+**What the guard cannot check** is the content of the cells, the values in the meta file
+outside its `config` block, and where the records come from. A well-formed fold file that
+declares `phmrc_adult_gs34` but holds RHSP record ids, or text in its id columns or in a meta
+list, would pass. Declaring a public label space for private data is the one mistake left to
+the person building the folds.
 
 ## Results are data
 

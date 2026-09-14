@@ -25,20 +25,24 @@ Rules, and why each one is there:
 | Stage declared on every prediction | Dev-fold numbers must never be reportable as outer-fold numbers |
 | `oof`/`outer` require a `fold_id` | A prediction that cannot say which fold held it out cannot be shown to be leak-free |
 | `predict` forbids a `fold_id` | At deployment there are no folds |
-| One model, one config, one label space per set | Provenance is meaningless if a set is a mixture |
+| One model, one config, one label space per set | Provenance is meaningless if a set is a mixture. The one mixed set is the pooled outer-fold predictions H1 and H5 are decided on (§2), which keep each outer fold's provenance |
 
 ## 2. Evaluation tiers
 
 Three tiers, plus deployment. Nested CV: the inner loop selects, the outer loop measures.
 
 1. **Development folds** (`Stage.DEV`) — the inner folds of each outer fold: tuning, model
-   selection, and the choice of comparator and A6 variant (§6). Not reportable.
+   selection, and the choice of the comparator and of each A6 variant's configuration (§6).
+   Not reportable.
 2. **Outer folds** (`Stage.OUTER`) — the honest estimate, and the records the confirmatory
-   tests use. 5 outer folds, each with 5 inner folds (P4.2's capped search uses one inner split
-   per outer fold; docs/pipelines.md §5). H1 and H5 (§6) are decided once, on the outer-fold
+   tests use. 5 outer folds, each with 5 inner folds. (P4.2 compares its configurations on one
+   inner split per outer fold, then fits the chosen one on the other four for its out-of-fold
+   predictions; docs/pipelines.md §5.) H1 and H5 (§6) are decided once, on the outer-fold
    predictions pooled across all 5 folds: every non-holdout record, about 700 at n = 876 and
    512 at n = 640. Pooling them into one set is runner glue that arrives in M3; `stack_oof()`
-   below is for `Stage.OOF` only.
+   below is for `Stage.OOF` only. The pooled set is the one mixture §1 allows: each outer fold
+   tunes its own configurations and picks its own comparator, so the set keeps each fold's
+   provenance, and reports name each fold's picks.
 3. **Sequestered holdout** (`Stage.HOLDOUT`) — touched once, after the analysis plan locks.
    It is reported as a confirmation — the estimate and its 97.5% interval — and carries no
    second test.
@@ -104,16 +108,15 @@ cause's position among the causes that occur in the data, sorted by name, so any
 or can guess that list can reverse it: a fold file for private data is a table of record id to
 cause of death either way. So the RHSP fold file is never committed. The data guard allows a
 committed fold file only when its meta file names a public label space
-(`FoldConfig(label_space=…)`; today only `phmrc_adult_gs34`) and the CSV holds only the
-fold-file columns, and `build_folds` refuses strata that are not causes of the declared label
-space. See DATA_POLICY.md.
+(`FoldConfig(label_space=…)`; today only `phmrc_adult_gs34`) and the pair is in the exact form
+`write_folds` writes; `validate_folds` refuses stratum names that are not causes of the
+declared label space. DATA_POLICY.md lists the guard's full rule and what it cannot check.
 
 **Holdout size is 20% by default and is a pre-registration decision, not a default to
 inherit.** At n = 876 it costs about 175 labels; if the 876/236 question resolves to 640,
 it costs 128 and leaves 512 for everything else — including the H1 and H5 decisions, which
-use only the non-holdout records (§2). Confirm the number before the first fold
-file is cut, because re-cutting folds mid-study breaks the pairing this section exists to
-protect.
+use only the non-holdout records (§2). Confirm the number before the first fold file is cut,
+because re-cutting folds mid-study breaks the pairing this section exists to protect.
 
 ## 4. Abstention and thresholds
 
@@ -130,17 +133,18 @@ NCD-enriched (Chu 2025, ch. 5), so dropping them biases evaluation toward easy c
 agreement number: excluding abstained records would let an arm win by abstaining on
 everything hard. Coverage and the conditional agreement among answered records are reported
 beside it, so nothing is hidden — but the headline number is over all records. Per-cause
-sensitivity and CCC are **conditional on answering**, with
-coverage printed beside them — this follows the field's convention, where "Undetermined" is
-its own outcome rather than a wrong answer, and it stops a per-cause rate being dragged to
-zero by a policy decision rather than by the model. `discordance()` uses the primary rule,
-because it feeds the power calculation for the primary metric. Calibration ignores
-abstention entirely: it measures the raw probability the policy acts on.
+sensitivity and CCC are **conditional on answering**, with coverage printed beside them —
+this follows the field's convention, where "Undetermined" is its own outcome rather than a
+wrong answer, and it stops a per-cause rate being dragged to zero by a policy decision rather
+than by the model. `discordance()` uses the primary rule, because it feeds the power
+calculation for the primary metric. Calibration ignores abstention entirely: it measures the
+raw probability the policy acts on.
 
 **Every arm is also reported with the cutoff switched off**, using `ANSWER_ALWAYS` — the
 no-cutoff sensitivity analysis, mirroring the anchor study's S4 table. Both sets of numbers
-are reported, not one instead of the other. `ArmReport.abstention_policy` records which run
-produced which, so the two can never be confused.
+are reported, not one instead of the other, but only the 0.4-cutoff run decides anything (§6).
+`ArmReport.abstention_policy` records which run produced which, so the two can never be
+confused.
 
 **Causes are mapped before the threshold is applied, not after.** P1 and P2 emit ~61 of
 InterVA-5's 64 WHO 2016 cause categories (`getIndivProb` returns columns 4:64), which map
@@ -214,10 +218,9 @@ from `bootstrap_p_above_margin()` — the share of paired bootstrap replicates a
 margin. The p-value and the interval are read off the same replicates, so for the arm with the
 smaller p-value they almost always agree: Holm rejects when the 97.5% lower bound is above
 3 points. They can disagree only when the count of replicates at or below the margin sits
-exactly on a bar, which is rare, and then the p-value rule decides. The other arm is
-tested at 0.025 once the first has won, so it can be declared superior while its 97.5%
-interval still includes 3 points. That is Holm's second step working as designed, not an
-error.
+exactly on a bar, which is rare, and then the p-value rule decides. The other arm is tested at
+0.025 once the first has won, so it can be declared superior while its 97.5% interval still
+includes 3 points. That is Holm's second step working as designed, not an error.
 `mcnemar_p()` tests a different hypothesis (difference equal to zero) and must not be fed to
 `holm()`.
 
@@ -231,8 +234,16 @@ would choose on the records that decide H1, which biases the comparator upward a
 exception: their inner-fold agreement is agreement on the outer fold's training records, never
 on its test records. The rule is not re-run if the holdout ranking differs.
 
+**The 0.4-cutoff run decides.** Every arm is reported twice (§4). H1, the comparator pick, the
+A6 selection and the measured discordance rate all use the run under the 0.4 cutoff
+(`ThresholdPolicy`), where abstention counts as disagreement. The `ANSWER_ALWAYS` run is
+reported beside it and is not tested. H5 is the same in both runs, because CSMF accuracy
+ignores abstention.
+
 **H1 margin: 3 percentage points** of individual-level agreement, from Chu 2025 (tuned
-LightGBM 0.665 to best fusion 0.695).
+LightGBM 0.665 to best fusion 0.695). `h1_outcome()` and `csmf_non_inferior()` use the two
+pre-registered margins and take no margin argument, so neither can be changed at reporting
+time.
 
 **H1 is reported as a three-way outcome, not a binary one.** It is decided on the non-holdout
 records (§2): about 700 at n = 876, and 512 if the labelled n is 640. Two different power
@@ -275,15 +286,20 @@ discordance rate is the only unknown in it — measure it early on PHMRC.
 
 **A6 selection rule.** One metric selects, the other constrains:
 
-> The A6 variant is selected on development folds by individual-level agreement, among
-> variants whose CSMF accuracy is no more than 5 percentage points below the comparator's.
+> Each A6 variant's configuration is selected on development folds by individual-level
+> agreement, among its configurations whose CSMF accuracy is no more than 5 percentage points
+> below the comparator's.
 
-Like the comparator, it is selected inside each outer fold, on that fold's inner folds.
+Selection runs separately inside P6.1 — its pairing of base models and its fusion method —
+and inside P6.2, so both variants stay in the H1 family. Like the comparator, it runs inside
+each outer fold, on that fold's inner folds. In a fold where no configuration of a variant
+meets the constraint, that variant uses its configuration with the highest CSMF accuracy, and
+the report names the fold.
 
 **H5 CSMF constraint: 5 percentage points.** Set by what the field already tolerates, not by
 what we hope to achieve — the anchor study reports 88% (InterVA-5) against 83% (InSilicoVA)
 on our own populations, and openVA ships both. Selection uses point estimates on the inner
-folds of each outer fold and admits a variant exactly 5 points below. H5 uses the interval on
+folds of each outer fold and admits a configuration exactly 5 points below. H5 uses the interval on
 the same records as H1 — the pooled outer-fold predictions (§2): the lower bound of the
 two-sided **97.5%** interval on the CSMF difference (`H5_LEVEL`, a one-sided 0.0125 test) must
 sit strictly above −5 points; a bound exactly on −5 fails. The holdout reports the CSMF
