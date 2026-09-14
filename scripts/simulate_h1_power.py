@@ -11,7 +11,7 @@ from it by a stated true difference; the two variants are independent given the 
 The variant reported gets a 97.5% paired interval and a one-sided margin p-value from the same
 replicates, and Holm runs over both variants' p-values at the pre-registered level.
 
-Usage (about five minutes on 12 cores at the defaults):
+Usage (about two minutes on 12 cores at the defaults):
 
     uv run python scripts/simulate_h1_power.py --studies 2000 --n-bootstrap 2000
 """
@@ -30,6 +30,7 @@ from va.metrics.inference import (
     bootstrap_p_above_margin,
     h1_outcome,
     holm,
+    minimum_effect_for_superiority,
     paired_bootstrap,
     superiority_power,
 )
@@ -37,19 +38,26 @@ from va.metrics.inference import (
 AGREEMENT = 0.45
 DISCORDANCE = 0.35
 
+#: Records H1 is decided on: the non-holdout records, pooled across the outer folds (HARNESS.md
+#: §2). About 700 of 876 labels after the 20% holdout; 512 of 640.
+N_DECIDING = 700
+N_DECIDING_IF_640 = 512
+EFFECT_80 = round(minimum_effect_for_superiority(N_DECIDING, DISCORDANCE), 3)
+EFFECT_80_IF_640 = round(minimum_effect_for_superiority(N_DECIDING_IF_640, DISCORDANCE), 3)
+
 #: (records, true difference for the variant reported, true difference for the other variant)
 SCENARIOS = [
-    (876, 0.00, 0.00),
-    (876, 0.03, 0.00),
-    (876, 0.03, 0.03),
-    (876, 0.06, 0.00),
-    (876, 0.06, 0.06),
-    (876, 0.09, 0.00),
-    (876, 0.09, 0.09),
-    (876, 0.092, 0.00),
-    (876, 0.092, 0.092),
-    (640, 0.102, 0.00),
-    (640, 0.102, 0.102),
+    (N_DECIDING, 0.00, 0.00),
+    (N_DECIDING, 0.03, 0.00),
+    (N_DECIDING, 0.03, 0.03),
+    (N_DECIDING, 0.06, 0.00),
+    (N_DECIDING, 0.06, 0.06),
+    (N_DECIDING, 0.09, 0.00),
+    (N_DECIDING, 0.09, 0.09),
+    (N_DECIDING, EFFECT_80, 0.00),
+    (N_DECIDING, EFFECT_80, EFFECT_80),
+    (N_DECIDING_IF_640, EFFECT_80_IF_640, 0.00),
+    (N_DECIDING_IF_640, EFFECT_80_IF_640, EFFECT_80_IF_640),
 ]
 
 

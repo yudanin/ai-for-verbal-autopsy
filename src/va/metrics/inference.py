@@ -13,7 +13,8 @@ Three properties are load-bearing:
   (step-down Bonferroni) is applied across the family at a family-wise error rate of 0.05,
   two-sided (:data:`H1_ALPHA`). The p-values against the margin are one-sided, so Holm runs
   at :data:`H1_ONE_SIDED_ALPHA`, 0.025: the smaller p-value is tested at 0.0125 and the
-  larger at 0.025 only if the first passes — the bars of a two-sided 97.5% and 95% interval.
+  larger at 0.025 only if the first passes. Those are close to the bars a two-sided 97.5% and
+  95% interval apply, but the p-value rule is what decides.
   It dominates plain Bonferroni: it rejects everything Bonferroni rejects and sometimes one
   more, at no cost. Description and decision are kept apart — both differences are always
   reported with 97.5% intervals, at a fixed level, while the superiority decision runs
@@ -51,7 +52,8 @@ H1_ALPHA = 0.05
 H1_ONE_SIDED_ALPHA = H1_ALPHA / 2
 
 #: Holm's first-step bar in the two-member H1 family, one-sided: the bar the variant with the
-#: smaller p-value faces. The same bar as the lower bound of a two-sided 97.5% interval.
+#: smaller p-value faces. Close to, but not exactly, the bar the lower bound of a two-sided
+#: 97.5% interval applies: the two can differ when a replicate count sits exactly on the bar.
 H1_FIRST_STEP_ALPHA = H1_ONE_SIDED_ALPHA / 2
 
 #: Pre-registered H1 margin, in points of individual-level agreement (Chu 2025).
@@ -108,7 +110,7 @@ def paired_bootstrap(
     the same seed the interval and the margin p-value rest on identical resamples.
     """
     diff = _paired_differences(values_a, values_b)
-    _check_bootstrap(n_bootstrap, level)
+    _check_bootstrap(n_bootstrap, level, seed)
 
     rng = np.random.default_rng(seed)
     n = diff.size
@@ -149,7 +151,7 @@ def paired_bootstrap_statistic(
         raise MetricError(
             f"nothing to compare: n_records must be a positive integer, got {n_records!r}"
         )
-    _check_bootstrap(n_bootstrap, level)
+    _check_bootstrap(n_bootstrap, level, seed)
     rng = np.random.default_rng(seed)
     base = float(statistic(np.arange(n_records)))
     draws = np.empty(n_bootstrap, dtype=np.float64)
@@ -189,7 +191,7 @@ def bootstrap_p_above_margin(
     """
     diff = _paired_differences(values_a, values_b)
     _check_margin(margin)
-    _check_bootstrap(n_bootstrap)
+    _check_bootstrap(n_bootstrap, seed=seed)
 
     rng = np.random.default_rng(seed)
     n = diff.size
@@ -273,11 +275,12 @@ def h1_outcome(
             for the "ruled out" arm of the rule.
         margin: the pre-registered H1 margin.
         superior: the Holm-Bonferroni decision for this family member, from
-            :func:`holm` run on :func:`bootstrap_p_above_margin` values. When omitted, the
-            interval's own lower bound decides. For the 97.5% interval that is Holm's
-            first-step bar (one-sided 0.0125), the bar the member with the smaller p-value
-            faces. It is stricter than Holm for the other member, which faces 0.025 once the
-            first has been rejected.
+            :func:`holm` run on :func:`bootstrap_p_above_margin` values. Pass it whenever
+            there is one: the pre-registered decision is the p-value rule. When omitted, the
+            interval's own lower bound decides. For the 97.5% interval that approximates
+            Holm's first step (one-sided 0.0125) but can differ when the count of replicates
+            at or below the margin sits exactly on the bar, and it is stricter than Holm for
+            the member that faces 0.025 once the first has been rejected.
 
     Superiority is a formal, corrected test. "Ruled out" is a descriptive statement about
     the 97.5% upper bound. "Inconclusive" is the remainder, and it is a distinct answer from
@@ -397,6 +400,8 @@ def minimum_detectable_effect(
     0.25-0.45 range.
     """
     _check_power_inputs(n, discordance_rate, alpha)
+    if not _is_number(power) or not 0.0 < power < 1.0:
+        raise MetricError(f"power must lie in (0, 1), got {power!r}")
     z_alpha = _normal_quantile(1.0 - alpha)
     z_power = _normal_quantile(power)
     return (z_alpha + z_power) * np.sqrt(discordance_rate / n)
@@ -420,10 +425,11 @@ def minimum_effect_for_superiority(
     ``scripts/simulate_h1_power.py`` measures both cases through the decision functions.
 
     Superiority requires clearing ``margin``, not zero, so this sits ``margin`` above
-    :func:`minimum_detectable_effect`: about 9.2 points at n=876 and 35% discordance, against
-    6.2 for the test-versus-zero question. That gap is the reason HARNESS.md §6 reports both
-    numbers.
+    :func:`minimum_detectable_effect`: about 9.9 points at the n ≈ 700 records that decide H1
+    and 35% discordance, against 6.9 for the test-versus-zero question. That gap is the reason
+    HARNESS.md §6 reports both numbers.
     """
+    _check_margin(margin)
     return margin + minimum_detectable_effect(n, discordance_rate, alpha=alpha, power=power)
 
 
@@ -443,6 +449,9 @@ def superiority_power(
     exceedance of it.
     """
     _check_power_inputs(n, discordance_rate, alpha)
+    _check_margin(margin)
+    if not _is_number(true_difference):
+        raise MetricError(f"true_difference must be a finite number, got {true_difference!r}")
     se = np.sqrt(discordance_rate / n)
     z_alpha = _normal_quantile(1.0 - alpha)
     return float(_normal_cdf((true_difference - margin) / se - z_alpha))
@@ -469,9 +478,13 @@ def _paired_differences(values_a: Sequence[float], values_b: Sequence[float]) ->
     return a - b
 
 
-def _check_bootstrap(n_bootstrap: int, level: float | None = None) -> None:
+def _check_bootstrap(n_bootstrap: int, level: float | None = None, seed: int = 0) -> None:
     if isinstance(n_bootstrap, bool) or not isinstance(n_bootstrap, Integral) or n_bootstrap < 1:
         raise MetricError(f"n_bootstrap must be a positive integer, got {n_bootstrap!r}")
+    # HARNESS.md §5: the seed is recorded. None would draw an unrepeatable interval and record
+    # nothing that reproduces it.
+    if isinstance(seed, bool) or not isinstance(seed, Integral) or seed < 0:
+        raise MetricError(f"seed must be a non-negative integer, got {seed!r}")
     if level is not None and (not _is_number(level) or not 0.0 < level < 1.0):
         raise MetricError(f"level must lie in (0, 1), got {level!r}")
 

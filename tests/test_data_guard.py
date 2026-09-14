@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check-no-data.sh"
 PUBLIC = "phmrc_adult_gs34"
 META = "version: 1\nhash: abc\nconfig:\n  n_outer: 5\n  label_space: {label}\n"
+FOLD_CSV = "record_id,group,stratum_code,holdout,outer,inner_o0,inner_o1\nr1,r1,0,0,0,,0\n"
 
 pytestmark = pytest.mark.skipif(
     shutil.which("git") is None or shutil.which("bash") is None, reason="needs git and bash"
@@ -123,7 +124,7 @@ def test_a_small_fixture_passes(repo):
 
 def test_a_fold_file_for_a_public_label_space_passes(repo):
     _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
-    _stage(repo, "data/folds/folds_v1.csv", "record_id,group\nr1,r1\n")
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
     assert _both_modes(repo) == (0, 0)
 
 
@@ -131,10 +132,10 @@ def test_a_full_size_public_fold_file_passes_but_not_above_1_mb(repo):
     """A PHMRC adult fold file is about 360 KB, above the 256 KB fixture limit; fold files
     get 1 MB, because for them the allow-list is the control, not size."""
     _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
-    _stage(repo, "data/folds/folds_v1.csv", b"r," * (360 * 1024 // 2))
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV.encode() + b"r," * (360 * 1024 // 2))
     assert _both_modes(repo) == (0, 0)
 
-    _stage(repo, "data/folds/folds_v1.csv", b"r," * (1024 * 1024 // 2 + 1))
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV.encode() + b"r," * (1024 * 1024 // 2))
     code, out = _guard(repo)
     assert code == 1 and "Fold files must stay below" in out
 
@@ -142,20 +143,20 @@ def test_a_full_size_public_fold_file_passes_but_not_above_1_mb(repo):
 @pytest.mark.parametrize("label", ["null", "rhsp_study35"])
 def test_a_fold_file_for_any_other_label_space_is_blocked(repo, label):
     _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=label))
-    _stage(repo, "data/folds/folds_v1.csv", "record_id,group\nr1,r1\n")
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
     code, out = _guard(repo)
     assert code == 1 and "public label spaces" in out
     assert _guard(repo, "--tracked")[0] == 1
 
 
 def test_a_fold_file_without_a_meta_file_is_blocked(repo):
-    _stage(repo, "data/folds/folds_v1.csv", "record_id\nr1\n")
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
     assert _both_modes(repo) == (1, 1)
 
 
 def test_the_staged_meta_decides_not_the_working_copy(repo):
     _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label="rhsp_study35"))
-    _stage(repo, "data/folds/folds_v1.csv", "record_id\nr1\n")
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
     (repo / "data/folds/folds_v1.meta.yaml").write_text(META.format(label=PUBLIC))
     assert _guard(repo)[0] == 1
 
@@ -163,7 +164,7 @@ def test_the_staged_meta_decides_not_the_working_copy(repo):
 def test_a_committed_public_meta_covers_a_newly_staged_fold_file(repo):
     _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
     _git(repo, "commit", "-qm", "meta")
-    _stage(repo, "data/folds/folds_v1.csv", "record_id\nr1\n")
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
     assert _guard(repo)[0] == 0
 
 
@@ -184,3 +185,95 @@ def test_the_guard_fails_closed_outside_a_repository(tmp_path):
 def test_an_unknown_mode_is_refused(repo):
     code, out = _guard(repo, "--everything")
     assert code == 2 and "usage" in out
+
+
+def test_a_fold_file_at_exactly_the_limit_is_blocked(repo):
+    """The limits say "below", so a file exactly at the limit does not pass."""
+    _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
+    body = FOLD_CSV.encode()
+    _stage(repo, "data/folds/folds_v1.csv", body + b"x" * (1024 * 1024 - len(body)))
+    code, out = _guard(repo)
+    assert code == 1 and "(1048576 bytes)" in out
+
+
+def test_a_fixture_at_exactly_the_limit_is_blocked(repo):
+    _stage(repo, "data/fixtures/edge.csv", b"x" * (256 * 1024))
+    code, out = _guard(repo)
+    assert code == 1 and "(262144 bytes)" in out
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "data/folds/extract.csv",
+        "data/folds/notes.txt",
+        "data/folds/folds_v1.meta.yml",
+        "data/folds/sub/folds_v1.csv",
+    ],
+)
+def test_only_fold_files_by_name_may_live_under_data_folds(repo, name):
+    _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
+    _stage(repo, name, FOLD_CSV)
+    code, out = _guard(repo)
+    assert code == 1 and "Only folds_vN.csv" in out
+
+
+def test_a_fold_csv_with_other_columns_is_blocked(repo):
+    _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
+    _stage(
+        repo,
+        "data/folds/folds_v1.csv",
+        "record_id,group,stratum_code,holdout,outer,inner_o0,age,cause,narrative\n"
+        "r1,r1,0,0,0,,40,TB,cough for months\n",
+    )
+    code, out = _guard(repo)
+    assert code == 1 and "exactly the columns" in out
+
+
+def test_only_the_config_block_label_space_counts(repo):
+    meta = (
+        f"label_space: {PUBLIC}\nversion: 1\nconfig:\n  n_outer: 5\n  label_space: rhsp_study35\n"
+    )
+    _stage(repo, "data/folds/folds_v1.meta.yaml", meta)
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
+    assert _guard(repo)[0] == 1
+
+
+def test_staging_the_removal_of_a_meta_file_rechecks_its_fold_file(repo):
+    """The hook and CI must agree: removing the meta leaves the CSV without one."""
+    _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=PUBLIC))
+    _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
+    _git(repo, "commit", "-qm", "folds")
+    _git(repo, "rm", "-q", "--cached", "data/folds/folds_v1.meta.yaml")
+    code, out = _guard(repo)
+    assert code == 1 and "folds_v1.csv" in out
+    assert _guard(repo, "--tracked")[0] == 1
+
+
+def test_a_data_file_renamed_out_of_an_allowed_directory_is_blocked(repo):
+    _stage(repo, "data/fixtures/small.csv", "a\n1\n")
+    _git(repo, "commit", "-qm", "fixture")
+    _git(repo, "mv", "data/fixtures/small.csv", "extract.csv")
+    code, out = _guard(repo)
+    assert code == 1 and "extract.csv" in out
+
+
+def test_a_path_that_is_not_valid_utf8_is_blocked_under_a_utf8_locale(repo):
+    """The guard matches path bytes (LC_ALL=C); under a UTF-8 locale an invalid byte would
+    otherwise stop the extension regex from matching."""
+    name = os.fsdecode(b"bad\xff.csv")
+    try:
+        (repo / name).write_bytes(b"a\n1\n")
+    except (OSError, UnicodeError):
+        pytest.skip("this filesystem does not allow file names that are not UTF-8")
+    _git(repo, "add", "--", name)
+    code, out = _guard(repo, LC_ALL="C.UTF-8", LANG="C.UTF-8")
+    assert code == 1 and "BLOCKED" in out
+
+
+def test_the_hook_checks_staged_files_and_ci_checks_tracked_files():
+    """One script, two modes: the hook must check what is staged, CI what is tracked."""
+    hook = (ROOT / ".githooks" / "pre-commit").read_text()
+    assert re.search(r'check-no-data\.sh"?\s+--staged\s*$', hook, re.MULTILINE)
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert re.search(r"^\s+run: bash scripts/check-no-data\.sh --tracked\s*$", ci, re.MULTILINE)

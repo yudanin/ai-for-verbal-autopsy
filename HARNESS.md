@@ -32,8 +32,14 @@ Rules, and why each one is there:
 Three tiers, plus deployment. Nested CV: the inner loop selects, the outer loop measures.
 
 1. **Development folds** (`Stage.DEV`) — tuning and model selection. Not reportable.
-2. **Outer folds** (`Stage.OUTER`) — the honest dev-time estimate. 5 outer folds.
+2. **Outer folds** (`Stage.OUTER`) — the honest estimate, and the records the confirmatory
+   tests use. 5 outer folds, each with 5 inner folds for tuning and selection (P4.2's capped
+   search uses one inner split per outer fold; docs/pipelines.md §5). H1 and H5 (§6) are
+   decided once, on out-of-fold predictions
+   pooled across them: every non-holdout record, about 700 at n = 876 and 512 at n = 640.
 3. **Sequestered holdout** (`Stage.HOLDOUT`) — touched once, after the analysis plan locks.
+   It is reported as a confirmation — the estimate and its 97.5% interval — and carries no
+   second test.
 
 `Stage.OOF` is the out-of-fold matrix: row *i* comes from a model that did not train on
 record *i*, stitched across inner folds by `contract.stack_oof()`. It is the only input a
@@ -55,8 +61,9 @@ paragraph exists so it is not mistaken for a check.
 
 ## 3. Folds
 
-Generated once, cause-stratified, group-aware; written to `data/folds/folds_v1.csv`
-with a `.meta.yaml` and a hash. Every pipeline card cites the same hash, which is what
+Generated once, cause-stratified, group-aware; written as `folds_v1.csv` with a `.meta.yaml`
+and a hash — under `data/folds/` for a public label space, and beside the data, outside the
+working tree, for the RHSP extract (see the stratum column below). Every pipeline card cites the same hash, which is what
 makes A6 − A3 a paired difference with a confidence interval rather than two unrelated
 numbers. Implemented in `va/folds.py`; `va folds show <path>` prints any fold file, and
 reading one re-checks its hash.
@@ -72,7 +79,7 @@ Four properties, and why each is there:
 |---|---|
 | **Grouped** — duplicates and near-duplicates share a `group` and always land in the same fold | A near-duplicate split across the boundary lets a model train on a record's twin and score its sibling. It raises every arm's number and looks like success; no metric would reveal it |
 | **Stratified** — causes spread across folds as evenly as the counts allow | With the 35-cause study list and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there. (The shipped `phmrc_adult_gs34` space is a different, 34-cause list for the PHMRC stand-in data.) |
-| **Nested** — inner folds are written into the file, not regenerated at run time | An inner split that is not in the hashed artifact is not reproducible |
+| **Nested** — 5 inner folds per outer fold, written into the file, not regenerated at run time | An inner split that is not in the hashed artifact is not reproducible |
 | **Hashed** — over the assignment *and* the configuration | A changed knob is a changed scheme. Reading a file whose content no longer matches its recorded hash is refused, because every result produced against the old hash has stopped being comparable |
 
 **Grouping is supplied, not detected.** `build_folds` takes `groups` from the caller and
@@ -91,15 +98,18 @@ and the meta file both show it.
 are cause-stratified, so the stratum *is* the cause. The CSV holds an integer code, and the
 code-to-cause map is written to the meta file only when the caller passes
 `public_strata=True`, which `FoldConfig` allows only for a public label space. The code is the
-cause's position in the sorted cause names, so anyone with the label space can reverse it: a
-fold file for private data is a table of record id to cause of death either way. So the RHSP
-fold file is never committed, and the data guard allows a committed fold file only when its
-meta file names a public label space (`FoldConfig(label_space=…)`; today only
-`phmrc_adult_gs34`). See DATA_POLICY.md.
+cause's position among the causes that occur in the data, sorted by name, so anyone who knows
+or can guess that list can reverse it: a fold file for private data is a table of record id to
+cause of death either way. So the RHSP fold file is never committed. The data guard allows a
+committed fold file only when its meta file names a public label space
+(`FoldConfig(label_space=…)`; today only `phmrc_adult_gs34`) and the CSV holds only the
+fold-file columns, and `build_folds` refuses strata that are not causes of the declared label
+space. See DATA_POLICY.md.
 
 **Holdout size is 20% by default and is a pre-registration decision, not a default to
 inherit.** At n = 876 it costs about 175 labels; if the 876/236 question resolves to 640,
-it costs 128 and leaves 512 for everything else. Confirm the number before the first fold
+it costs 128 and leaves 512 for everything else — including the H1 and H5 decisions, which
+use only the non-holdout records (§2). Confirm the number before the first fold
 file is cut, because re-cutting folds mid-study breaks the pairing this section exists to
 protect.
 
@@ -189,9 +199,9 @@ operative form the harness and the reports follow.
 the best of A1–A3. **Holm–Bonferroni** (step-down Bonferroni) across the family, at a
 family-wise error rate of **0.05, two-sided**. The p-values against the margin are one-sided,
 so Holm runs at 0.025: order the two p-values, reject the smaller if it is below 0.0125, and
-the larger if it is below 0.025 — only if the first was rejected. These are the bars of a
-two-sided 97.5% and a 95% interval. Equality is not a rejection, as for every boundary in this
-section. Holm dominates single-step Bonferroni — it rejects everything Bonferroni rejects and
+the larger if it is below 0.025 — only if the first was rejected. Equality is not a rejection,
+as for every boundary in this section. The decision is this p-value rule. In interval terms
+the two bars are close to those of a two-sided 97.5% and a 95% interval, but not identical. Holm dominates single-step Bonferroni — it rejects everything Bonferroni rejects and
 sometimes one more, at no cost — so there is no case for the single-step version.
 
 **Description and decision are kept apart.** Both differences are *always* reported with
@@ -199,9 +209,12 @@ sometimes one more, at no cost — so there is no case for the single-step versi
 test's outcome. The superiority decision runs Holm–Bonferroni on p-values against the margin,
 from `bootstrap_p_above_margin()` — the share of paired bootstrap replicates at or below the
 margin. The p-value and the interval are read off the same replicates, so for the arm with the
-smaller p-value the decision and the 97.5% lower bound apply the same bar. The other arm faces
-the 95% bar once the first has won, so it can be declared superior while its 97.5% interval
-still includes 3 points. That is Holm's second step working as designed, not an error.
+smaller p-value they almost always agree: Holm rejects when the 97.5% lower bound is above
+3 points. They can disagree when the count of replicates at or below the margin sits exactly
+on a bar — 5 of 3,000 simulated studies — and then the p-value rule decides. The other arm is
+tested at 0.025 once the first has won, so it can be declared superior while its 97.5%
+interval still includes 3 points. That is Holm's second step working as designed, not an
+error.
 `mcnemar_p()` tests a different hypothesis (difference equal to zero) and must not be fed to
 `holm()`.
 
@@ -212,31 +225,33 @@ It is not re-picked if the holdout ranking differs.
 **H1 margin: 3 percentage points** of individual-level agreement, from Chu 2025 (tuned
 LightGBM 0.665 to best fusion 0.695).
 
-**H1 is reported as a three-way outcome, not a binary one.** Two different power questions
-live here and they must not be confused. Both are computed at Holm's first-step bar,
-one-sided 0.0125:
+**H1 is reported as a three-way outcome, not a binary one.** It is decided on the non-holdout
+records (§2): about 700 at n = 876, and 512 if the labelled n is 640. Two different power
+questions live here and they must not be confused. Both are computed at Holm's first-step bar,
+one-sided 0.0125, with 35% discordance:
 
-| Question | Function | 80%-power effect at n=876, 35% discordance |
-|---|---|---|
-| Is the difference distinguishable from **zero**? | `minimum_detectable_effect()` | 6.2 points |
-| Does the **superiority verdict** fire? | `minimum_effect_for_superiority()` | **9.2 points** |
+| Question | Function | 80%-power effect, n ≈ 700 (876 labels) | n = 512 (640 labels) |
+|---|---|---|---|
+| Is the difference distinguishable from **zero**? | `minimum_detectable_effect()` | 6.9 points | 8.1 points |
+| Does the **superiority verdict** fire? | `minimum_effect_for_superiority()` | **9.9 points** | **11.1 points** |
 
 The rule tests the second. Superiority needs the difference to clear the *margin*, not zero,
-so the bar sits one margin higher. Against Chu's 3-point prior:
+so the bar sits one margin higher. Against Chu's 3-point prior, at n ≈ 700:
 
 | True difference | P(superiority verdict), other variant has no effect | Both variants have this effect |
 |---|---|---|
 | 3 points | **0.01** | 0.02 |
-| 6 points | 0.23 | 0.25 |
-| 9 points | 0.78 | 0.83 |
+| 6 points | 0.18 | 0.21 |
+| 9 points | 0.67 | 0.75 |
 
 The first column is `superiority_power()`. The second needs Holm's second step, so it comes
 from simulating studies through the decision functions themselves
-(`scripts/simulate_h1_power.py`: 2,000 studies per row, comparator agreement 0.45). The same
-simulation reproduces the first column within sampling error (0.011, 0.221, 0.767).
+(`scripts/simulate_h1_power.py`: 2,000 studies per row, 2,000 bootstrap replicates each rather
+than the pre-registered 10,000, comparator agreement 0.45). The same simulation reproduces the
+first column within sampling error (0.012, 0.180, 0.666).
 
 So "inconclusive" is the expected outcome, and under a true effect of zero the "ruled out"
-verdict fires only 23% of the time. Inflating the margin to what we can detect would be a
+verdict fires only 19% of the time. Inflating the margin to what we can detect would be a
 number chosen for our convenience, so the margin stays at 3 and the decision rule absorbs the
 uncertainty:
 
@@ -257,10 +272,11 @@ discordance rate is the only unknown in it — measure it early on PHMRC.
 **H5 CSMF constraint: 5 percentage points.** Set by what the field already tolerates, not by
 what we hope to achieve — the anchor study reports 88% (InterVA-5) against 83% (InSilicoVA)
 on our own populations, and openVA ships both. Selection uses point estimates on development
-folds and admits a variant exactly 5 points below. H5 uses the interval on outer folds and
-holdout: the lower bound of the two-sided **97.5%** interval on the CSMF difference
-(`H5_LEVEL`, a one-sided 0.0125 test) must sit strictly above −5 points; a bound exactly on −5
-fails. Each primary A6 variant is tested on its own, with no multiplicity correction: H5 is a
+folds and admits a variant exactly 5 points below. H5 uses the interval on the same records as
+H1 — out-of-fold predictions pooled across the outer folds (§2): the lower bound of the
+two-sided **97.5%** interval on the CSMF difference (`H5_LEVEL`, a one-sided 0.0125 test) must
+sit strictly above −5 points; a bound exactly on −5 fails. The holdout reports the CSMF
+difference and its interval as a confirmation, without a second test. Each primary A6 variant is tested on its own, with no multiplicity correction: H5 is a
 constraint every variant must meet, not a claim made across them.
 
 **CSMF intervals are bootstrapped, not taken across folds.** Five outer folds give five

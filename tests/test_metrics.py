@@ -31,6 +31,7 @@ from va.metrics import (
     individual_agreement,
     mcnemar_p,
     minimum_detectable_effect,
+    minimum_effect_for_superiority,
     paired_bootstrap,
     paired_bootstrap_statistic,
     per_cause_sensitivity,
@@ -347,10 +348,10 @@ def test_holm_never_reports_an_adjusted_value_below_an_earlier_one():
 
 
 def test_minimum_detectable_effect_matches_the_documented_power_table():
-    # HARNESS.md §6: ~6 points at n=876, ~7 at n=640, 80% power, one-sided 0.0125 (the bar
-    # Holm's first step applies).
-    assert minimum_detectable_effect(876, 0.35) == pytest.approx(0.062, abs=0.002)
-    assert minimum_detectable_effect(640, 0.35) == pytest.approx(0.072, abs=0.002)
+    # HARNESS.md §6 and docs/pipelines.md §2: H1 is decided on the non-holdout records, about
+    # 700 of 876 labels (512 of 640). 80% power, one-sided 0.0125 (Holm's first step).
+    assert minimum_detectable_effect(700, 0.35) == pytest.approx(0.069, abs=0.002)
+    assert minimum_detectable_effect(512, 0.35) == pytest.approx(0.081, abs=0.002)
     # More discordance means less power, so a larger effect is needed.
     assert minimum_detectable_effect(876, 0.45) > minimum_detectable_effect(876, 0.25)
 
@@ -401,29 +402,30 @@ def test_superiority_needs_a_bigger_effect_than_a_test_against_zero():
     """The two questions differ by roughly the margin. Quoting only the first misleads."""
     from va.metrics import minimum_effect_for_superiority
 
-    against_zero = minimum_detectable_effect(876, 0.35)
-    for_superiority = minimum_effect_for_superiority(876, 0.35)
+    against_zero = minimum_detectable_effect(700, 0.35)
+    for_superiority = minimum_effect_for_superiority(700, 0.35)
 
-    assert against_zero == pytest.approx(0.062, abs=0.002)
-    assert for_superiority == pytest.approx(0.092, abs=0.002)
+    assert against_zero == pytest.approx(0.069, abs=0.002)
+    assert for_superiority == pytest.approx(0.099, abs=0.002)
+    assert minimum_effect_for_superiority(512, 0.35) == pytest.approx(0.111, abs=0.002)
     assert for_superiority - against_zero == pytest.approx(0.03, abs=1e-9)
 
 
 def test_superiority_power_is_tiny_at_the_expected_effect_size():
     """Chu's prior is 3 points. The pre-registered rule fires ~1% of the time there for the
-    variant that faces Holm's first step."""
+    variant that faces Holm's first step, at the n ≈ 700 records that decide H1."""
     from va.metrics import superiority_power
 
-    assert superiority_power(0.03, 876, 0.35) == pytest.approx(0.01, abs=0.01)
-    assert superiority_power(0.06, 876, 0.35) == pytest.approx(0.23, abs=0.02)
-    assert superiority_power(0.09, 876, 0.35) == pytest.approx(0.78, abs=0.02)
+    assert superiority_power(0.03, 700, 0.35) == pytest.approx(0.01, abs=0.01)
+    assert superiority_power(0.06, 700, 0.35) == pytest.approx(0.18, abs=0.02)
+    assert superiority_power(0.09, 700, 0.35) == pytest.approx(0.67, abs=0.02)
 
 
 def test_superiority_power_reaches_80_percent_at_the_documented_effect():
     from va.metrics import minimum_effect_for_superiority, superiority_power
 
-    mde = minimum_effect_for_superiority(876, 0.35)
-    assert superiority_power(mde, 876, 0.35) == pytest.approx(0.80, abs=0.01)
+    mde = minimum_effect_for_superiority(700, 0.35)
+    assert superiority_power(mde, 700, 0.35) == pytest.approx(0.80, abs=0.01)
 
 
 # -- the p-value the H1 family is actually corrected on ------------------------------
@@ -845,8 +847,8 @@ def test_the_margin_p_value_counts_replicates_on_the_margin():
 
 
 def test_the_interval_and_the_p_value_rest_on_the_same_replicates():
-    """HARNESS.md §6 relies on this: Holm's first step and the 97.5% lower bound apply the
-    same bar only because both are read off identical resamples."""
+    """HARNESS.md §6 relies on this: Holm's first step and the 97.5% lower bound almost always
+    agree only because both are read off identical resamples."""
     rng = np.random.default_rng(3)
     a = (rng.random(300) < 0.55).astype(float)
     b = (rng.random(300) < 0.45).astype(float)
@@ -868,11 +870,12 @@ def test_the_power_helper_matches_the_decision_path():
     """superiority_power() is what HARNESS §6 quotes. Check it against the functions that
     decide — bootstrap_p_above_margin, holm, h1_outcome — not against its own formula.
 
-    The other variant has no effect here, so this one faces Holm's first step. A decision path
-    run at one-sided 0.025 instead would fire about 0.31 of the time, outside the tolerance.
+    The other variant has no effect here, so this one faces Holm's first step. At the n ≈ 700
+    records that decide H1, the helper gives 0.18; a decision path run at one-sided 0.025
+    instead would fire about 0.27 of the time, outside the tolerance.
     """
     rng = np.random.default_rng(2026)
-    n, discordance_rate, agreement, difference = 876, 0.35, 0.45, 0.06
+    n, discordance_rate, agreement, difference = 700, 0.35, 0.45, 0.06
     studies, n_bootstrap = 500, 400
     fired = 0
     for study in range(studies):
@@ -891,7 +894,7 @@ def test_the_power_helper_matches_the_decision_path():
         fired += h1_outcome(interval, superior=decision["arm"]) is Outcome.SUPERIOR
 
     expected = superiority_power(difference, n, discordance_rate)
-    assert expected == pytest.approx(0.23, abs=0.01)
+    assert expected == pytest.approx(0.18, abs=0.01)
     tolerance = 3 * np.sqrt(expected * (1 - expected) / studies)
     assert abs(fired / studies - expected) < tolerance
 
@@ -968,6 +971,17 @@ def test_the_report_says_how_many_causes_ccc_averages_over():
         (lambda: h1_outcome(_interval(0.04, 0.08), margin=np.nan), "margin"),
         (lambda: csmf_non_inferior(_interval(-0.01, 0.02), margin=np.inf), "margin"),
         (lambda: superiority_power(0.06, 876, 0.35, alpha=0.6), "alpha"),
+        (lambda: paired_bootstrap([0.0, 1.0], [np.nan, 0.0]), "must be finite"),
+        (
+            lambda: paired_bootstrap_statistic(_finite_once_then_nan(), 5, n_bootstrap=10),
+            "non-finite",
+        ),
+        (lambda: superiority_power(0.06, 700, 0.35, margin=np.nan), "margin"),
+        (lambda: superiority_power(np.nan, 700, 0.35), "true_difference"),
+        (lambda: minimum_effect_for_superiority(700, 0.35, margin=np.inf), "margin"),
+        (lambda: minimum_detectable_effect(700, 0.35, power=1.5), "power"),
+        (lambda: paired_bootstrap([1.0, 0.0], [0.0, 0.0], seed=None), "seed"),
+        (lambda: bootstrap_p_above_margin([1.0, 0.0], [0.0, 0.0], seed=-1), "seed"),
     ],
 )
 def test_the_decision_path_refuses_inputs_that_would_read_as_evidence(call, message):
@@ -997,3 +1011,52 @@ def test_paired_csmf_difference_checks_the_contract_like_evaluate():
     unknown[good.record_ids[0]] = "Ebola"
     with pytest.raises(MetricError, match="not in label space"):
         paired_csmf_difference(good, poor, unknown, SPACE4, n_bootstrap=10)
+
+
+def test_paired_csmf_difference_checks_the_second_arm_too():
+    from dataclasses import replace
+
+    from va.contract import ContractError
+    from va.metrics import paired_csmf_difference
+
+    good, poor, truth = _two_arms(n=40)
+    reordered = LabelSpace(
+        id="test4",
+        version="1",
+        causes=("Pneumonia", "Malaria", "Stroke", "TB"),
+        verified=True,
+        source="synthetic fixture",
+    )
+    wrong_b = replace(poor, provenance=replace(poor.provenance, label_space_hash=reordered.hash))
+    with pytest.raises(ContractError, match="label space hash mismatch"):
+        paired_csmf_difference(good, wrong_b, truth, SPACE4, n_bootstrap=10)
+
+
+def _finite_once_then_nan():
+    """A paired statistic that is finite on the full sample and NaN on every resample."""
+    calls = []
+
+    def statistic(idx):
+        calls.append(len(idx))
+        return 0.0 if len(calls) == 1 else float("nan")
+
+    return statistic
+
+
+def test_the_ruled_out_rate_at_zero_effect_matches_the_documents():
+    """HARNESS.md §6: with no true difference, "ruled out" fires about 19% of the time at the
+    n ≈ 700 records that decide H1. Checked through paired_bootstrap and h1_outcome."""
+    rng = np.random.default_rng(7)
+    n, discordance_rate, agreement = 700, 0.35, 0.45
+    studies, n_bootstrap = 500, 400
+    ruled_out = 0
+    for study in range(studies):
+        comparator = (rng.random(n) < agreement).astype(float)
+        arm = comparator.copy()
+        right = comparator == 1
+        arm[right] = rng.random(int(right.sum())) >= (discordance_rate / 2) / agreement
+        arm[~right] = rng.random(int((~right).sum())) < (discordance_rate / 2) / (1 - agreement)
+        interval = paired_bootstrap(arm, comparator, n_bootstrap=n_bootstrap, seed=study)
+        ruled_out += h1_outcome(interval, superior=False) is Outcome.RULED_OUT
+
+    assert abs(ruled_out / studies - 0.19) < 3 * np.sqrt(0.19 * 0.81 / studies)

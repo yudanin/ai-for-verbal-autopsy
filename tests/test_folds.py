@@ -24,7 +24,8 @@ from va.folds import (
 #: A label space on the allow-list, so public_strata=True is accepted.
 PUBLIC = "phmrc_adult_gs34"
 
-CAUSES = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia", "Rare1", "Rare2"]
+#: Causes of the PUBLIC label space, so a scheme may declare it; the last two are rare.
+CAUSES = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia", "Epilepsy", "Drowning"]
 WEIGHTS = [0.30, 0.20, 0.20, 0.15, 0.10, 0.03, 0.02]
 
 
@@ -536,9 +537,11 @@ def test_write_folds_refuses_to_overwrite_a_scheme(tmp_path):
 
 
 def test_the_defaults_are_the_documented_ones():
-    """HARNESS.md §2-§3: 5 outer folds and a 20% holdout. A changed default is a changed scheme."""
+    """HARNESS.md §2-§3: 5 outer folds, 5 inner folds per outer fold, a 20% holdout. A changed
+    default is a changed scheme."""
     config = FoldConfig()
     assert config.n_outer == 5
+    assert config.n_inner == 5
     assert config.holdout_fraction == 0.2
     assert config.public_strata is False
     assert config.label_space is None
@@ -633,4 +636,69 @@ def test_a_holdout_flag_other_than_0_or_1_is_refused(tmp_path):
     lines[1] = ",".join(fields)
     csv_path.write_text("\n".join(lines) + "\n")
     with pytest.raises(FoldError, match="holdout must be 0 or 1"):
+        read_folds(csv_path)
+
+
+def test_the_hash_covers_the_label_space_and_public_strata():
+    from dataclasses import replace
+
+    ids, strata = make_population(n=120)
+    public = build_folds(ids, strata, config=FoldConfig(public_strata=True, label_space=PUBLIC))
+    declared_only = replace(public, config=replace(public.config, public_strata=False))
+    undeclared = replace(declared_only, config=replace(declared_only.config, label_space=None))
+    assert len({public.hash, declared_only.hash, undeclared.hash}) == 3
+
+
+def test_the_coverage_report_shows_each_stratum_holdout_count():
+    ids, strata = make_population(n=300)
+    assignment = build_folds(ids, strata)
+    lines = coverage_report(assignment).splitlines()
+    assert lines[1].split()[-1] == "holdout"
+    held = assignment.holdout_counts()
+    codes = {r.stratum_code for r in assignment.rows}
+    for code in codes:
+        row = next(line for line in lines if line.startswith(f"stratum {code} "))
+        assert row.split()[-1] == str(held.get(code, 0))
+
+
+def test_build_folds_refuses_strata_outside_the_declared_label_space():
+    """The guard trusts the declared label space, so the strata must really be its causes."""
+    ids = [f"r{i}" for i in range(40)]
+    with pytest.raises(FoldError, match="not causes of label space"):
+        build_folds(ids, ["AIDS"] * 20 + ["Rare1"] * 20, config=FoldConfig(label_space=PUBLIC))
+    with pytest.raises(FoldError, match="cannot be loaded"):
+        build_folds(ids, ["AIDS"] * 40, config=FoldConfig(label_space="no_such_space"))
+
+
+def test_a_stratum_code_outside_the_name_map_is_refused(tmp_path):
+    from dataclasses import replace
+
+    ids, strata = make_population(n=120)
+    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    truncated = replace(build_folds(ids, strata, config=config), stratum_names=("AIDS", "Drowning"))
+    with pytest.raises(FoldError, match="no entry in the 2-name stratum map"):
+        validate_folds(truncated)
+    csv_path, _ = write_folds(truncated, tmp_path / "folds_v1.csv")
+    with pytest.raises(FoldError, match="stratum map"):
+        read_folds(csv_path)
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("n_records", 999),
+        ("n_holdout", 999),
+        ("thin_strata", {"0": [1]}),
+        ("holdout_missing_strata", [0]),
+    ],
+)
+def test_an_edited_meta_count_is_refused(tmp_path, key, value):
+    """These counts are not hashed, so reading re-derives them and refuses an edited meta."""
+    ids, strata = make_population(n=120)
+    csv_path, meta_path = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
+    meta = yaml.safe_load(meta_path.read_text())
+    assert meta[key] != value
+    meta[key] = value
+    meta_path.write_text(yaml.safe_dump(meta, sort_keys=False))
+    with pytest.raises(FoldError, match="do not match"):
         read_folds(csv_path)

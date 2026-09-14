@@ -20,11 +20,12 @@ Three properties are load-bearing:
 
 **On the stratum column.** Folds are stratified by cause, so the stratum *is* the cause.
 The stratum is written as an integer code, and the code-to-cause map is written only for a
-public label space. The code is a pseudonym, not a protection: it is the cause's position in
-the sorted cause names, so anyone with the label space can reverse it. What protects private
-data is that its fold file never enters the repository — the data guard allows a committed
-fold file only when its meta file names a label space in :data:`PUBLIC_LABEL_SPACES`. See
-DATA_POLICY.md.
+public label space. The code is a pseudonym, not a protection: it is the cause's position
+among the causes that occur in the data, sorted by name, so anyone who knows or can guess
+that list can reverse it. What protects private data is that its fold file never enters the
+repository — the data guard allows a committed fold file only when its meta file names a
+label space in :data:`PUBLIC_LABEL_SPACES`, and :func:`build_folds` refuses strata that are
+not causes of the label space a scheme declares. See DATA_POLICY.md.
 """
 
 from __future__ import annotations
@@ -40,6 +41,8 @@ from pathlib import Path
 
 import numpy as np
 import yaml
+
+from va.labels import get_label_space
 
 #: Written into the meta file so a reader knows how to interpret the columns.
 FOLD_FILE_VERSION = 1
@@ -152,8 +155,12 @@ class FoldAssignment:
 
     @property
     def hash(self) -> str:
-        """Stable hash over the assignment, the config and everything the meta file asserts
-        about them. Cited by every pipeline card."""
+        """Stable hash over the assignment, the config, the stratum names and the mixed groups.
+        Cited by every pipeline card.
+
+        The meta file's derived counts (``n_records``, ``n_holdout``, ``thin_strata``,
+        ``holdout_missing_strata``) are not hashed; :func:`read_folds` recomputes them and
+        refuses a file whose meta disagrees."""
         payload = {
             "version": FOLD_FILE_VERSION,
             "config": self.config.as_dict(),
@@ -279,6 +286,19 @@ def build_folds(
         raise FoldError(f"{len(group_of)} groups for {len(ids)} records")
 
     names = sorted({str(s) for s in strata})
+    if config.label_space is not None:
+        # The declared label space is what the data guard reads to decide whether this fold
+        # file may be committed, so the strata must really be its causes.
+        try:
+            space = get_label_space(config.label_space)
+        except (FileNotFoundError, ValueError) as exc:
+            raise FoldError(f"label_space {config.label_space!r} cannot be loaded: {exc}") from exc
+        unknown = [name for name in names if name not in space.causes]
+        if unknown:
+            raise FoldError(
+                f"{len(unknown)} strata are not causes of label space {config.label_space!r}: "
+                f"{unknown[:5]}. A scheme's declared label space must match its strata."
+            )
     code_of_name = {name: i for i, name in enumerate(names)}
     stratum_code = [code_of_name[str(s)] for s in strata]
 
@@ -406,6 +426,17 @@ def validate_folds(assignment: FoldAssignment) -> FoldAssignment:
                     f"outside 0..{n_inner - 1}. A record with no inner assignment silently "
                     "drops out of every inner fold for that outer fold."
                 )
+
+    codes = {row.stratum_code for row in assignment.rows}
+    if any(code < 0 for code in codes):
+        raise FoldError(f"negative stratum code(s) {sorted(c for c in codes if c < 0)[:5]}")
+    if assignment.stratum_names:
+        unmapped = sorted(c for c in codes if c >= len(assignment.stratum_names))
+        if unmapped:
+            raise FoldError(
+                f"stratum code(s) {unmapped[:5]} have no entry in the "
+                f"{len(assignment.stratum_names)}-name stratum map"
+            )
 
     split = {g: folds for g, folds in group_folds.items() if len(folds) > 1}
     if split:
@@ -588,6 +619,20 @@ def read_folds(path: str | Path) -> FoldAssignment:
             "produced against the recorded hash is no longer comparable to one produced now."
         )
     validate_folds(assignment)
+    # The derived counts are not hashed, so check them here: a meta file edited to report a
+    # different holdout size or coverage must not read as consistent.
+    derived = {
+        "n_records": len(assignment),
+        "n_holdout": len(assignment.holdout_ids),
+        "thin_strata": {str(k): v for k, v in assignment.thin_strata().items()},
+        "holdout_missing_strata": assignment.strata_missing_from_holdout(),
+    }
+    wrong = sorted(key for key, value in derived.items() if key in meta and meta[key] != value)
+    if wrong:
+        raise FoldError(
+            f"{meta_path.name} records {wrong} that do not match {path.name}; the meta file "
+            "was edited after it was written"
+        )
     return assignment
 
 

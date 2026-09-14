@@ -63,11 +63,18 @@ class LabelSpace:
 def load_label_space(path: str | Path) -> LabelSpace:
     """Load a label space from a YAML file."""
     path = Path(path)
-    with path.open(encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh)
+    try:
+        with path.open(encoding="utf-8") as fh:
+            raw = yaml.safe_load(fh)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ValueError(f"{path}: cannot read the label space: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path}: a label space must be a YAML mapping")
     missing = {"id", "version", "causes"} - set(raw)
     if missing:
         raise ValueError(f"{path}: missing required keys {sorted(missing)}")
+    if not isinstance(raw["causes"], list) or not all(isinstance(c, str) for c in raw["causes"]):
+        raise ValueError(f"{path}: causes must be a list of names")
     return LabelSpace(
         id=raw["id"],
         version=str(raw["version"]),

@@ -6,7 +6,7 @@ Inspection and self-check commands. Nothing here runs an arm; the runner arrives
     va labels list
     va labels show phmrc_adult_gs34
     va labels verify phmrc_adult_gs34 --data <csv> --column gs_reporting
-    va folds show data/folds/folds_v1.csv
+    va folds show <path>/folds_v1.csv
     va selfcheck
 """
 
@@ -59,11 +59,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "labels":
         if args.labels_command == "list":
+            code = 0
             for name in available_label_spaces():
-                space = get_label_space(name)
+                try:
+                    space = get_label_space(name)
+                except (FileNotFoundError, ValueError) as exc:
+                    print(f"{name}  UNREADABLE: {exc}")
+                    code = 1
+                    continue
                 mark = "verified" if space.verified else "UNVERIFIED"
                 print(f"{name}  n={len(space):<3} hash={space.hash}  [{mark}]")
-            return 0
+            return code
         if args.labels_command == "show":
             return _show_labels(args.name)
         if args.labels_command == "verify":

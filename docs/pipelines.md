@@ -72,9 +72,10 @@ dominates single-step Bonferroni at no cost, so there is no case for the single-
 Description and decision are kept apart: both differences are always reported with **97.5%
 confidence intervals** at a fixed level, while the superiority decision runs Holm–Bonferroni
 on bootstrap p-values against the margin. That way no reported interval's level depends on
-the other test's outcome. The arm with the smaller p-value faces the same bar as its 97.5%
-lower bound. The other arm, once the first has won, faces the 95% bar, so it can be superior
-while its 97.5% interval includes 3 points.
+the other test's outcome. The p-value and the interval come from the same replicates, so they
+almost always agree, but the decision is the p-value rule: the two can disagree when a
+replicate count sits exactly on a bar. The other arm, once the first has won, is tested at
+0.025, so it can be superior while its 97.5% interval includes 3 points.
 
 **The comparator is pinned, not chosen later.** "Best of A1–A3" means the arm with the
 highest individual-level agreement *on the development folds*, selected once, before any
@@ -83,9 +84,9 @@ Selecting the comparator after seeing the result is the same error as selecting 
 variant after seeing the result.
 
 The cost of this choice is real and is stated here so it is not discovered later: testing
-twice moves the first-step bar from a 95% to a 97.5% interval. Holm–Bonferroni gives the
-second arm the 95% bar back, but only when the first arm has already won — which, at our
-power, is rare. A fixed-sequence test would have cost no power at all, but it requires a
+twice moves the first-step bar from one-sided 0.025 to 0.0125 — roughly, from a 95% to a 97.5%
+interval. Holm–Bonferroni gives the second arm 0.025 back, but only when the first arm has
+already won — which, at our power, is rare. A fixed-sequence test would have cost no power at all, but it requires a
 defensible ordering of the two variants in advance, and we do not have one strong enough to
 commit to.
 
@@ -116,29 +117,31 @@ Treated as a paired comparison over records, detectable difference depends on th
 discordance rate between the two arms. For models near 45% agreement, 25–45% discordance is
 the plausible range.
 
-| Labelled n | Smallest difference distinguishable from **zero** at 80% power | Smallest difference at which the **superiority verdict** fires at 80% power |
-|---|---|---|
-| 876 | 6.2 points | **9.2 points** |
-| 640 | 7.2 points | **10.2 points** |
+| Labelled n | Records deciding H1 (after the 20% holdout) | Smallest difference distinguishable from **zero** at 80% power | Smallest difference at which the **superiority verdict** fires at 80% power |
+|---|---|---|---|
+| 876 | about 700 | 6.9 points | **9.9 points** |
+| 640 | 512 | 8.1 points | **11.1 points** |
 
-The second column is the one the decision rule uses, and it is the one that matters.
+The last column is the one the decision rule uses, and it is the one that matters.
 Superiority requires the difference to clear the *margin*, not zero, so the bar sits one
-margin higher. Both columns are computed at Holm's first-step bar, one-sided 0.0125. When the
-other variant has no effect, the superiority verdict fires about **1%** of the time at Chu's
-3-point prior, 23% at 6 points and 78% at 9 points. When both variants carry the same effect,
-Holm's second step lifts these to about 2%, 25% and 83% (simulated through the decision
-functions; HARNESS.md §6). Under a true effect of zero, "ruled out" fires 23% of the time. So
-"inconclusive" is the expected outcome whichever way the truth falls.
+margin higher. Both columns are computed at Holm's first-step bar, one-sided 0.0125. H1 is
+decided on pooled outer-fold predictions for the non-holdout records (HARNESS.md §2), so the
+holdout's labels add no power. At n ≈ 700, when the other variant has no effect, the
+superiority verdict fires about **1%** of the time at Chu's 3-point prior, 18% at 6 points and
+67% at 9 points. When both variants carry the same effect, Holm's second step lifts these to
+about 2%, 21% and 75% (simulated through the decision functions; HARNESS.md §6). Under a true
+effect of zero, "ruled out" fires 19% of the time. So "inconclusive" is the expected outcome
+whichever way the truth falls.
 
 The response is not to inflate the margin to something we can detect — that would be a
 number chosen for our convenience. The response is to pre-register a three-way outcome, so
 the study is informative whichever way it lands:
 
-| Holm–Bonferroni decision and 97.5% CI for (A6 − best of A1–A3) | Conclusion |
+| Result for (A6 − best of A1–A3), on pooled outer-fold predictions | Conclusion |
 |---|---|
-| Holm–Bonferroni rejects "difference ≤ 3 points": the 97.5% lower bound is above 3 points for the arm with the smaller p-value; the 95% lower bound, for the other arm once the first has won | **Superiority.** H1 supported. |
-| 97.5% upper bound below 3 points | **Ruled out.** A relevant gain does not exist here — a real negative finding. |
-| Otherwise: the interval spans 3 points | **Inconclusive.** Underpowered. Report the estimate and interval; do not call it a null. |
+| Holm–Bonferroni rejects "difference ≤ 3 points": one-sided p below 0.0125 for the arm with the smaller p-value, below 0.025 for the other once the first is rejected | **Superiority.** H1 supported. |
+| Otherwise, and the 97.5% upper bound is below 3 points | **Ruled out.** A relevant gain does not exist here — a real negative finding. |
+| Otherwise | **Inconclusive.** Underpowered. Report the estimate and its 97.5% interval; do not call it a null. |
 
 The power calculation and its discordance assumption go into the pre-registration. Measure
 the actual discordance rate early on PHMRC: it is the only unknown in the table, it is cheap,
@@ -171,8 +174,9 @@ Application differs between selection and test:
 
 * **Selection** (development folds) uses point estimates, to filter eligible variants. A
   variant exactly 5 points below is eligible.
-* **H5** (outer folds and holdout) uses the interval: the lower bound of the two-sided 97.5%
-  CI on the CSMF difference must sit strictly above −5 points. Each primary variant is tested
+* **H5** uses the interval, on the same pooled outer-fold predictions as H1: the lower bound of
+  the two-sided 97.5% CI on the CSMF difference must sit strictly above −5 points. The holdout
+  reports the difference and its interval as a confirmation, without a second test. Each primary variant is tested
   on its own, with no multiplicity correction, because H5 is a constraint every variant must
   meet rather than a claim made across them.
 

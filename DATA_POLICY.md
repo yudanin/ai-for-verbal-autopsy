@@ -7,6 +7,10 @@ This applies to the RHSP Rakai/Kyamulibwa extracts, and — because the same hab
 hold before the real data arrives — to the public PHMRC/IMMCMC gold-standard file as well.
 The OSU advisors receive no record-level data at all.
 
+**One exception.** A fold file for a public label space (below) may be committed, although
+record ids and causes can be read back from it. It is the only record-level artifact the
+repository allows, and only for public data.
+
 ## What may be committed
 
 | Path | Contents | Limit |
@@ -27,20 +31,29 @@ as an integer code rather than a name, and writes the code-to-cause map into the
 only when the caller passes `public_strata=True` — which it allows only for a public label
 space.
 
-**The code is a pseudonym, not a protection.** It is the cause's position in the sorted list
-of cause names, so anyone with the label space can turn it back into the cause. A fold file
-for private data is therefore a table of record id to cause of death — the labelled dataset,
-and the most sensitive artifact in the project — whether or not it carries names.
+**The code is a pseudonym, not a protection.** It is the cause's position among the causes
+that occur in the data, sorted by name, so anyone who knows or can guess that list can turn it
+back into the cause. A fold file for private data is therefore a table of record id to cause
+of death — the labelled dataset, and the most sensitive artifact in the project — whether or
+not it carries names.
 
 So the control is where the file lives. **The RHSP fold file is never committed**: it lives
-beside the data, outside the working tree. The data guard allows a file under `data/folds/`
-only when its meta file names a label space on the allow-list (`PUBLIC_LABEL_SPACES` in
-`scripts/check-no-data.sh`, which must equal `va.folds.PUBLIC_LABEL_SPACES`). Today that is
-`phmrc_adult_gs34` only.
+beside the data, outside the working tree. Under `data/folds/` the data guard allows only
+`README.md` and a fold file `folds_vN.csv` with its `folds_vN.meta.yaml`, and only when:
 
-The label space is declared by whoever builds the folds (`FoldConfig(label_space=…)`). The
-guard cannot tell PHMRC records from RHSP records, so declaring a public label space for
-private data is the one mistake it does not catch.
+- the meta file's `config` block names a label space on the allow-list (`PUBLIC_LABEL_SPACES`
+  in `scripts/check-no-data.sh`, which must equal `va.folds.PUBLIC_LABEL_SPACES`; today only
+  `phmrc_adult_gs34`);
+- the CSV has exactly the fold-file columns — record id, group, stratum code, holdout, outer
+  fold and inner folds — so no other column can travel with it.
+
+`build_folds` refuses strata that are not causes of the label space a scheme declares
+(`FoldConfig(label_space=…)`).
+
+**What the guard cannot check** is where the records come from. A well-formed fold file that
+declares `phmrc_adult_gs34` but holds RHSP record ids whose causes happen to be in that list
+would pass. Declaring a public label space for private data is the one mistake left to the
+person building the folds.
 
 ## Results are data
 

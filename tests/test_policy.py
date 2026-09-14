@@ -103,16 +103,22 @@ def test_a_flat_arm_abstains_everywhere_under_the_anchor_cutoff():
     assert np.all(thresholded.abstain)
 
 
-def test_a_policy_name_follows_its_cutoff():
-    """A report names the rule that ran, so two cutoffs must never share a name."""
+def test_a_policy_name_always_follows_its_cutoff():
+    """A report names the rule that ran. The name is derived, never given, so it always says
+    which cutoff ran and two cutoffs never share one — 0.40000001 is not the anchor rule."""
     assert ThresholdPolicy().name == "anchor-0.4"
+    assert ThresholdPolicy(cutoff=0.0).name == "answer-always" == ANSWER_ALWAYS.name
     assert ThresholdPolicy(cutoff=0.9).name == "cutoff-0.9"
-    assert ThresholdPolicy(cutoff=0.9, name="strict").name == "strict"
+    assert ThresholdPolicy(cutoff=0.40000001).name == "cutoff-0.40000001"
+    cutoffs = (0.0, 0.4, 0.45, 0.5, 0.40000001, 1.0)
+    assert len({ThresholdPolicy(cutoff=c).name for c in cutoffs}) == len(cutoffs)
 
 
-def test_the_anchor_name_is_refused_for_another_cutoff():
-    with pytest.raises(PolicyError, match="reserved for the anchor cutoff"):
-        ThresholdPolicy(cutoff=0.9, name="anchor-0.4")
+def test_a_policy_name_cannot_be_given():
+    with pytest.raises(TypeError):
+        ThresholdPolicy(cutoff=0.9, name="anchor-0.4")  # type: ignore[call-arg]
+    with pytest.raises(PolicyError, match="must be a number"):
+        ThresholdPolicy(cutoff="0.4")  # type: ignore[arg-type]
 
 
 def test_parts_thresholded_at_different_cutoffs_do_not_stack():

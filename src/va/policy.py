@@ -15,7 +15,8 @@ reports coverage beside it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from numbers import Real
 
 import numpy as np
 
@@ -24,8 +25,11 @@ from va.contract import PredictionSet
 #: The anchor study's cutoff (Nabukalu et al. 2026): below this, the death is undetermined.
 ANCHOR_CUTOFF = 0.4
 
-#: The recorded name of the policy at the anchor cutoff. Reserved for that cutoff.
+#: The recorded name of the policy at the anchor cutoff.
 ANCHOR_POLICY_NAME = "anchor-0.4"
+
+#: The recorded name of the policy that never abstains.
+ANSWER_ALWAYS_NAME = "answer-always"
 
 
 class PolicyError(ValueError):
@@ -39,27 +43,28 @@ class ThresholdPolicy:
     Attributes:
         cutoff: minimum top-cause probability required to answer. ``0.0`` never abstains.
         name: recorded in reports and provenance so a table can never be ambiguous about which
-            rule ran. Derived from the cutoff when not given — ``anchor-0.4`` at the anchor
-            cutoff, ``cutoff-<value>`` otherwise — so two different cutoffs never share a
-            name. The anchor name is refused for any other cutoff.
+            rule ran. Always derived from the cutoff, never given: ``answer-always`` at 0,
+            ``anchor-0.4`` at the anchor cutoff, and ``cutoff-<exact value>`` otherwise. So a
+            name always says which cutoff ran, and two cutoffs never share a name — which is
+            what lets ``stack_oof`` refuse parts thresholded under different rules.
     """
 
     cutoff: float = ANCHOR_CUTOFF
-    name: str | None = None
+    name: str = field(init=False)
 
     def __post_init__(self) -> None:
+        if isinstance(self.cutoff, bool) or not isinstance(self.cutoff, Real):
+            raise PolicyError(f"cutoff must be a number, got {self.cutoff!r}")
         if not 0.0 <= self.cutoff <= 1.0:
             raise PolicyError(f"cutoff must lie in [0, 1], got {self.cutoff}")
-        if self.name is None:
-            derived = (
-                ANCHOR_POLICY_NAME if self.cutoff == ANCHOR_CUTOFF else f"cutoff-{self.cutoff:g}"
-            )
-            object.__setattr__(self, "name", derived)
-        elif self.name == ANCHOR_POLICY_NAME and self.cutoff != ANCHOR_CUTOFF:
-            raise PolicyError(
-                f"the name {ANCHOR_POLICY_NAME!r} is reserved for the anchor cutoff "
-                f"{ANCHOR_CUTOFF}; a policy at {self.cutoff} would be reported as the anchor rule"
-            )
+        if self.cutoff == 0.0:
+            name = ANSWER_ALWAYS_NAME
+        elif self.cutoff == ANCHOR_CUTOFF:
+            name = ANCHOR_POLICY_NAME
+        else:
+            # repr, not a rounded format: 0.40000001 must not be reported as 0.4.
+            name = f"cutoff-{float(self.cutoff)!r}"
+        object.__setattr__(self, "name", name)
 
     def decide(self, predictions: PredictionSet) -> np.ndarray:
         """The abstention flags this policy would set. Does not modify the input."""
@@ -95,4 +100,4 @@ class ThresholdPolicy:
 #: Never abstain. This is the no-cutoff sensitivity analysis, mirroring the anchor study's
 #: S4 table: the same arms scored with the threshold switched off, reported beside the
 #: cutoff results rather than instead of them.
-ANSWER_ALWAYS = ThresholdPolicy(cutoff=0.0, name="answer-always")
+ANSWER_ALWAYS = ThresholdPolicy(cutoff=0.0)

@@ -220,6 +220,32 @@ def test_labels_verify_reports_a_file_in_the_wrong_encoding(tmp_path, capsys):
     assert "Pass --encoding" in capsys.readouterr().err
 
 
+def test_labels_commands_report_a_malformed_label_space_without_a_traceback(
+    tmp_path, monkeypatch, capsys
+):
+    from va import labels
+
+    (tmp_path / "broken.yaml").write_text("id: broken\ncauses: [unclosed\n")
+    (tmp_path / "empty.yaml").write_text("")
+    monkeypatch.setattr(labels, "LABEL_SPACE_DIR", tmp_path)
+    labels.get_label_space.cache_clear()
+    try:
+        assert main(["labels", "list"]) == 1
+        out = capsys.readouterr().out
+        assert "broken  UNREADABLE" in out and "empty  UNREADABLE" in out
+        assert main(["labels", "show", "broken"]) == 2
+        assert "cannot read the label space" in capsys.readouterr().err
+    finally:
+        labels.get_label_space.cache_clear()
+
+
+def test_labels_verify_reports_a_malformed_csv_without_a_traceback(tmp_path, capsys):
+    data = tmp_path / "huge_field.csv"
+    data.write_text("gs_reporting\n" + "x" * 200_000 + "\n", encoding="utf-8")
+    assert _verify(data, "--encoding", "utf-8") == 2
+    assert "cannot read" in capsys.readouterr().err
+
+
 def test_labels_verify_reports_an_unknown_encoding(tmp_path, capsys):
     data = tmp_path / "tiny.csv"
     data.write_text("gs_reporting\nAIDS\n", encoding="utf-8")

@@ -70,7 +70,7 @@ uv sync --extra dev
 ./scripts/install-hooks.sh    # once per clone; git does not transfer hooks
 uv run pytest
 uv run va selfcheck
-uv run va folds show data/folds/folds_v1.csv   # once a fold file exists
+uv run va folds show <path>/folds_v1.csv       # once a fold file exists
 ```
 
 `install-hooks.sh` is not optional. It installs the data guard described in
