@@ -499,8 +499,8 @@ def test_one_group_per_stratum_still_fills_every_fold():
 def test_a_future_fold_file_version_is_refused(tmp_path):
     ids, strata = make_population(n=120)
     csv_path, meta_path = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
-    meta_path.write_text(meta_path.read_text().replace("version: 1", "version: 2"))
-    with pytest.raises(FoldError, match="fold-file version 2"):
+    meta_path.write_text(meta_path.read_text().replace("version: 2", "version: 3"))
+    with pytest.raises(FoldError, match="fold-file version 3"):
         read_folds(csv_path)
 
 
@@ -913,3 +913,42 @@ def test_the_repository_fold_file_check_refuses_private_and_unreadable_files(tmp
     problems = _fold_file_problems(tmp_path)
     assert [problem.split(":")[0] for problem in problems] == ["folds_v2.csv", "folds_v3.csv"]
     assert "not public" in problems[0] and "read_folds refuses it" in problems[1]
+
+
+def test_the_fold_hash_of_a_fixed_scheme_is_pinned():
+    """A cited hash must mean the same scheme for good. Any change to the hash payload changes
+    this value and needs a new FOLD_FILE_VERSION, so an older file is refused by its version
+    instead of being reported as changed (HARNESS.md §3)."""
+    from va.folds import FOLD_FILE_VERSION
+
+    ids = [f"r{i}" for i in range(12)]
+    strata = ["AIDS", "TB", "Malaria"] * 4
+    groups = [f"g{i}" for i in range(12)]
+    groups[1] = groups[0]  # one mixed group: AIDS and TB
+    config = FoldConfig(
+        n_outer=2, n_inner=2, holdout_fraction=0.0, seed=0, public_strata=True, label_space=PUBLIC
+    )
+    assignment = build_folds(ids, strata, groups=groups, config=config)
+    assert FOLD_FILE_VERSION == 2
+    assert assignment.mixed_groups == ("g0",)
+    assert assignment.hash == "812850d40af8cabf"
+
+
+@pytest.mark.parametrize(
+    "mixed",
+    [("g1", "g0"), ("g0", "g1", "g2"), ("g1",)],
+    ids=["reversed", "a group that is not mixed", "a mixed group left out"],
+)
+def test_mixed_groups_must_be_exactly_the_groups_with_several_strata(mixed):
+    """Like the stratum names, the mixed-group list is written to the meta file and hashed, so it
+    must be the one list the rows imply: sorted, and only the groups whose records disagree."""
+    from dataclasses import replace
+
+    ids = [f"r{i}" for i in range(18)]
+    strata = ["AIDS", "AIDS", "TB", "Malaria", "Malaria", "TB"] + ["Malaria"] * 12
+    groups = ["g0"] * 3 + ["g1"] * 3 + [f"g{2 + i // 3}" for i in range(12)]
+    config = FoldConfig(n_outer=2, n_inner=2, holdout_fraction=0.0)
+    assignment = build_folds(ids, strata, groups=groups, config=config)
+    assert assignment.mixed_groups == ("g0", "g1")
+    with pytest.raises(FoldError, match="mixed_groups"):
+        validate_folds(replace(assignment, mixed_groups=mixed))

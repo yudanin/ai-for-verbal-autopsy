@@ -293,9 +293,10 @@ def h1_decision(
     ``predictions`` maps each member of :data:`H1_FAMILY` to its pooled outer-fold prediction
     set, and ``comparator`` is the pooled comparator set, each outer fold's pick. Every set is
     checked against the contract, and must be a ``Stage.OUTER`` set from the no-cutoff run
-    (``ANSWER_ALWAYS``, HARNESS.md §6) covering the same records, each with a reference cause in
-    ``truth``. Records are aligned by sorted record id, so neither the order within each set nor
-    the order of the mapping can move a verdict. A record scores 1.0 where the set's top cause
+    (``ANSWER_ALWAYS``, HARNESS.md §6) with no abstained record, under one shared
+    ``fold_scheme_hash``, covering the same records, each with a reference cause in ``truth``.
+    Records are aligned by sorted record id, so neither the order within each set nor the order
+    of the mapping can move a verdict. A record scores 1.0 where the set's top cause
     matches the reference.
 
     For each variant this computes the paired difference and its :data:`H1_LEVEL` interval,
@@ -400,6 +401,11 @@ def _decision_sets(
                 f"{hypothesis} is decided on the no-cutoff run ({ANSWER_ALWAYS_NAME!r}); "
                 f"{name!r} carries abstention policy {provenance.abstention_policy!r}"
             )
+        if predictions.abstain.any():
+            raise MetricError(
+                f"{hypothesis} is decided on the no-cutoff run, where no record abstains; "
+                f"{name!r} has {int(predictions.abstain.sum())} abstained record(s)"
+            )
         if set(predictions.record_ids) != set(ids):
             differ = len(set(predictions.record_ids) ^ set(ids))
             raise MetricError(
@@ -413,6 +419,12 @@ def _decision_sets(
             record_ids=ids,
             probs=predictions.probs[order],
             abstain=predictions.abstain[order],
+        )
+    schemes = {predictions.provenance.fold_scheme_hash for predictions in sets.values()}
+    if None in schemes or len(schemes) != 1:
+        raise MetricError(
+            f"{hypothesis} needs every arm scored under one fold scheme; the sets carry "
+            f"fold_scheme_hash {sorted(map(str, schemes))}"
         )
     _check_truth(ids, truth, label_space)
     return ids, aligned

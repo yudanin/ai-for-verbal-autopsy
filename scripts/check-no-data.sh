@@ -281,6 +281,10 @@ while IFS= read -r -d '' file; do
           if [ "$fold_python_looked" -eq 0 ]; then
             fold_python=$(find_fold_python)
             fold_python_looked=1
+            if [ -n "${VA_GUARD_PYTHON:-}" ] && [ "$fold_python" != "$VA_GUARD_PYTHON" ]; then
+              echo "data guard: note: VA_GUARD_PYTHON ($VA_GUARD_PYTHON) cannot import va,"
+              echo "  so it was not used."
+            fi
             if [ -z "$fold_python" ]; then
               echo "data guard: note: no Python that can import va was found, so staged fold files were"
               echo "  checked line by line only (DATA_POLICY.md). Set VA_GUARD_PYTHON to read them too."

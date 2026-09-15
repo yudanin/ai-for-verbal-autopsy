@@ -554,15 +554,25 @@ def test_va_guard_python_comes_before_the_repositorys_venv(repo, tmp_path_factor
     python = _python_wrapper(tmp_path_factory.mktemp("python") / "python")
     code, out = _guard(repo, VA_GUARD_PYTHON=str(python), PYTHONPATH=str(ROOT / "src"))
     assert code == 1 and "read_folds refuses it" in out
+    assert "cannot import va" not in out  # the note is only for a VA_GUARD_PYTHON not used
 
 
-def test_the_read_check_imports_the_checkouts_own_src(repo, tmp_path_factory):
+@pytest.mark.parametrize(
+    "stub_init, stub_folds",
+    [("", ""), ("raise ImportError('an installed va that cannot load')\n", None)],
+    ids=["installed va without the read function", "installed va that cannot be imported"],
+)
+def test_the_read_check_imports_the_checkouts_own_src(
+    repo, tmp_path_factory, stub_init, stub_folds
+):
     """A worktree borrows the main checkout's .venv, whose installed va can be another branch's
-    code. The read must import the checkout's own src/ first (DATA_POLICY.md)."""
+    code. The import probe and the read must both use the checkout's own src/ first
+    (DATA_POLICY.md)."""
     stub = tmp_path_factory.mktemp("stub")
     (stub / "va").mkdir()
-    (stub / "va" / "__init__.py").write_text("")
-    (stub / "va" / "folds.py").write_text("")  # an older va, without fold_file_commit_problem
+    (stub / "va" / "__init__.py").write_text(stub_init)
+    if stub_folds is not None:
+        (stub / "va" / "folds.py").write_text(stub_folds)
     (repo / "src").symlink_to(ROOT / "src", target_is_directory=True)
     _stage_hidden_config(repo)
     python = _python_wrapper(tmp_path_factory.mktemp("python") / "python", extra_path=stub)
@@ -570,7 +580,9 @@ def test_the_read_check_imports_the_checkouts_own_src(repo, tmp_path_factory):
     assert code == 1 and "read_folds refuses it" in out
 
 
-@pytest.mark.parametrize("output", ["", "   "], ids=["no output", "blank output"])
+@pytest.mark.parametrize(
+    "output", ["", "   ", "\t"], ids=["no output", "blank output", "tab output"]
+)
 def test_the_read_check_fails_closed_when_its_python_fails_silently(repo, tmp_path_factory, output):
     """The guard fails closed: a reader that dies without a message must block the file, and say
     why."""
@@ -585,3 +597,11 @@ def test_the_read_check_fails_closed_when_its_python_fails_silently(repo, tmp_pa
     python = _python_wrapper(wrapper, fail_reads=True, output=output)
     code, out = _guard(repo, VA_GUARD_PYTHON=str(python), PYTHONPATH=str(ROOT / "src"))
     assert code == 1 and "failed without a message" in out
+
+
+def test_an_unusable_va_guard_python_is_named(repo):
+    """An unusable VA_GUARD_PYTHON is skipped, and the guard says so (DATA_POLICY.md)."""
+    _stage_hidden_config(repo)
+    code, out = _guard(repo, VA_GUARD_PYTHON="/no/such/python", PYTHONPATH=str(ROOT / "src"))
+    assert "VA_GUARD_PYTHON (/no/such/python) cannot import va" in out
+    assert code == 0 and "line by line only" in out

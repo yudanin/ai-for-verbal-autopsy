@@ -62,10 +62,13 @@ data) via nested cross-validation.*
 **These boundaries are currently labelled, not enforced.** `Provenance` requires a `fold_id`
 for OOF and OUTER, and reports carry the stage — but nothing yet checks that an OUTER
 prediction's records equal `outer_test(k)`, that a DEV set excludes holdout ids, or that the
-holdout is touched once. `fold_scheme_hash` is carried and never compared against a
+holdout is touched once. `fold_scheme_hash` is carried, but nothing compares it against a
 `FoldAssignment.hash`. `validate(expected_records=…)` is the primitive for all of it; the
 glue arrives with the runner in M3. Until then the guarantee is a convention, and this
-paragraph exists so it is not mistaken for a check.
+paragraph exists so it is not mistaken for a check. The one place that already checks more is
+§6: `h1_decision()` and `h5_decision()` refuse sets that are not outer-fold sets of the no-cutoff
+run, that hold an abstained record, that cover different records, or that do not share one
+`fold_scheme_hash`.
 
 ## 3. Folds
 
@@ -88,7 +91,7 @@ Four properties, and why each is there:
 | **Grouped** — duplicates and near-duplicates share a `group` and always land in the same fold | A near-duplicate split across the boundary lets a model train on a record's twin and score its sibling. It raises every arm's number and looks like success; no metric would reveal it |
 | **Stratified** — causes spread across folds as evenly as the counts allow | With the 35-cause study list and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there. (The shipped `phmrc_adult_gs34` space is a different, 34-cause list for the PHMRC stand-in data.) |
 | **Nested** — 5 inner folds per outer fold, written into the file, not regenerated at run time | An inner split that is not in the hashed artifact is not reproducible |
-| **Hashed** — over the assignment *and* the configuration | A changed knob is a changed scheme. Reading a file whose content no longer matches its recorded hash is refused, because every result produced against the old hash has stopped being comparable |
+| **Hashed** — over the assignment *and* the configuration | A changed knob is a changed scheme. Reading a file whose assignment or configuration no longer matches its recorded hash is refused, because every result produced against the old hash has stopped being comparable. A change to how the hash is computed takes a new fold-file version, so an older file is refused by its version instead |
 
 **Grouping is supplied, not detected.** `build_folds` takes `groups` from the caller and
 defaults to one group per record, so today the scheme is group-*aware*, not duplicate-aware.

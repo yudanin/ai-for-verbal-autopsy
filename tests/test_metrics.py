@@ -528,6 +528,7 @@ def _decision_arms(n=120, seed=0, id_format="r{i:03d}"):
                 label_space_hash=SPACE4.hash,
                 stage=Stage.OUTER,
                 fold_id="pooled",
+                fold_scheme_hash="scheme-1",
             ),
         )
         return ANSWER_ALWAYS.apply(raw)
@@ -643,6 +644,22 @@ def test_h5_decision_is_the_csmf_interval_at_the_pre_registered_constants():
         assert results[name].non_inferior is (interval.low > -H5_CSMF_MARGIN)
 
 
+def _flagged(predictions):
+    """One record flagged as abstained, while the policy name still says answer-always."""
+    from dataclasses import replace
+
+    flags = np.zeros(len(predictions), dtype=bool)
+    flags[0] = True
+    return replace(predictions, abstain=flags)
+
+
+def _with_scheme(predictions, fold_scheme_hash):
+    from dataclasses import replace
+
+    provenance = replace(predictions.provenance, fold_scheme_hash=fold_scheme_hash)
+    return replace(predictions, provenance=provenance)
+
+
 def _renamed(predictions, index, record_id):
     from dataclasses import replace
 
@@ -674,6 +691,16 @@ def test_the_decisions_do_not_depend_on_record_or_key_order():
         (lambda v, c, t: (v, _at_stage(c, Stage.DEV), t), "pooled outer-fold"),
         (lambda v, c, t: (v, _first(c, len(c) - 1), t), "same records"),
         (lambda v, c, t: (v, _renamed(c, 0, "x000"), t), "same records"),
+        (lambda v, c, t: (v, _flagged(c), t), "no record abstains"),
+        (lambda v, c, t: (v, _with_scheme(c, "scheme-2"), t), "one fold scheme"),
+        (
+            lambda v, c, t: (
+                {name: _with_scheme(s, None) for name, s in v.items()},
+                _with_scheme(c, None),
+                t,
+            ),
+            "one fold scheme",
+        ),
         (lambda v, c, t: (v, c, {r: t[r] for r in list(t)[1:]}), "no reference cause"),
         (lambda v, c, t: ({"P6.1": v["P6.1"]}, c, t), "exactly the A6 variants"),
     ],
@@ -683,6 +710,9 @@ def test_the_decisions_do_not_depend_on_record_or_key_order():
         "development stage",
         "a record missing",
         "a record renamed",
+        "an abstained record under answer-always",
+        "another fold scheme",
+        "no fold scheme",
         "a reference missing",
         "one variant",
     ],

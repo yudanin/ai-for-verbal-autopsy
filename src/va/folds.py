@@ -45,8 +45,10 @@ import yaml
 
 from va.labels import get_label_space
 
-#: Written into the meta file so a reader knows how to interpret the columns.
-FOLD_FILE_VERSION = 1
+#: Written into the meta file and hashed, so a reader knows how to interpret the columns and the
+#: hash. Any change to the columns or to the hash payload needs a new version. Version 2: rows are
+#: hashed in sorted record-id order.
+FOLD_FILE_VERSION = 2
 
 #: Value used in the inner-fold columns for a record that is the test set for that outer
 #: fold, or is in the sequestered holdout. Empty in the CSV.
@@ -494,6 +496,18 @@ def validate_folds(assignment: FoldAssignment) -> FoldAssignment:
         raise FoldError(
             f"group(s) {names} are split across folds. Duplicates must share a fold, or a "
             "model trains on a record's twin and is scored on its sibling."
+        )
+
+    # The mixed-group list is written to the meta file and hashed, so, like the stratum names, it
+    # must be the one list the rows imply.
+    group_codes: dict[str, set[int]] = defaultdict(set)
+    for row in assignment.rows:
+        group_codes[row.group].add(row.stratum_code)
+    mixed = sorted(g for g, found in group_codes.items() if len(found) > 1)
+    if list(assignment.mixed_groups) != mixed:
+        raise FoldError(
+            "mixed_groups must list, sorted, exactly the groups whose records carry more than one "
+            f"stratum code: {mixed[:5]}; got {list(assignment.mixed_groups)[:5]}"
         )
 
     # An empty fold is not a small fold: a CV loop over it scores nothing and reports a

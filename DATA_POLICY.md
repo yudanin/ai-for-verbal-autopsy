@@ -58,9 +58,10 @@ beside the data, outside the working tree. Under `data/folds/` the data guard al
 
 `validate_folds`, which `build_folds`, `write_folds` and `read_folds` all run, refuses stratum
 names that are not causes of the label space a scheme declares (`FoldConfig(label_space=…)`),
-that are not distinct and sorted, or that no record uses. `read_folds` also refuses another
-column, a repeated or reordered column, a row with the wrong number of cells, a repeated meta
-key, and a meta key `write_folds` never writes.
+that are not distinct and sorted, or that no record uses, and a `mixed_groups` list that is not,
+sorted, exactly the groups whose records carry more than one stratum code. `read_folds` also
+refuses another column, a repeated or reordered column, a row with the wrong number of cells, a
+repeated meta key, and a meta key `write_folds` never writes.
 
 **What the line checks cannot check** is the content of the cells, the values in the meta file
 outside its `config` block, a quoted meta value that spans lines, and where the records come
@@ -71,9 +72,9 @@ PyYAML reads them, and refuse one whose label space is not public (`fold_file_co
 
 - the pre-commit hook reads every staged fold file from the index, when a Python that can import
   `va` is available (`VA_GUARD_PYTHON`, the repository's `.venv`, or for a worktree the main
-  checkout's `.venv`, in that order). The read imports the checkout's own `src/`, and a read that
-  fails for any reason blocks the commit. Without such a Python, the hook says it checked line
-  by line only;
+  checkout's `.venv`, in that order; a `VA_GUARD_PYTHON` that cannot import `va` is skipped with a
+  note). The read imports the checkout's own `src/`, and a read that fails for any reason blocks
+  the commit. Without such a Python, the hook says it checked line by line only;
 - a test that CI runs (`test_every_fold_file_in_the_repository_reads_back_as_public` in
   `tests/test_folds.py`) reads every fold file in `data/folds/`. CI runs after a push, so a
   failure there means the file has already reached GitHub: handle it as data committed anyway
