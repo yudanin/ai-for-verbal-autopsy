@@ -70,6 +70,7 @@ def _guard(cwd, mode="--staged", **env):
         env=_env(**env),
         capture_output=True,
         text=True,
+        errors="replace",  # the guard prints paths, which need not be valid UTF-8
     )
     return result.returncode, result.stdout + result.stderr
 
