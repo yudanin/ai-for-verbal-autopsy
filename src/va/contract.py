@@ -111,13 +111,14 @@ class Provenance:
             )
 
     @property
-    def identity(self) -> tuple[str, ...]:
+    def identity(self) -> tuple[str | None, ...]:
         """The fields a single prediction set must agree on.
 
         ``abstention_policy`` and ``fold_scheme_hash`` are in here because the out-of-fold
         matrix is a meta-learner's training input: stitching a thresholded part together with an
         unthresholded one, or parts held out under two fold schemes, would train P6.1 or P7 on
-        rows that are not one out-of-fold matrix.
+        rows that are not one out-of-fold matrix. A missing value stays ``None``, so it never
+        equals the text ``"None"``.
         """
         return (
             self.model_id,
@@ -126,9 +127,9 @@ class Provenance:
             self.label_space_hash,
             self.stage.value,
             self.config_hash,
-            str(self.prompt_hash),
-            str(self.fold_scheme_hash),
-            str(self.abstention_policy),
+            self.prompt_hash,
+            self.fold_scheme_hash,
+            self.abstention_policy,
         )
 
 

@@ -248,6 +248,22 @@ def test_stack_oof_refuses_parts_from_different_fold_schemes():
     assert stack_oof(same, SPACE).provenance.fold_scheme_hash == "scheme-A"
 
 
+@pytest.mark.parametrize("field", ["prompt_hash", "fold_scheme_hash", "abstention_policy"])
+def test_stack_oof_does_not_mistake_a_missing_value_for_the_text_none(field):
+    """A part with no value and a part whose value is the text "None" have different
+    provenances, so they are not stitched into one out-of-fold matrix."""
+
+    def part(ids, fold_id, value):
+        return PredictionSet(
+            record_ids=ids,
+            probs=np.full((len(ids), len(SPACE)), 1.0 / len(SPACE)),
+            provenance=provenance(Stage.OOF, fold_id=fold_id, **{field: value}),
+        )
+
+    with pytest.raises(ContractError, match="2 distinct provenances"):
+        stack_oof([part(["a", "b"], "f1", None), part(["c", "d"], "f2", "None")], SPACE)
+
+
 def test_stack_oof_rejects_incomplete_coverage():
     with pytest.raises(ContractError, match="coverage mismatch"):
         stack_oof([fold_part(["a", "b"], "f1")], SPACE, expected_records=["a", "b", "c"])

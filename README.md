@@ -108,7 +108,7 @@ rules are in [HARNESS.md §6](HARNESS.md#6-hypotheses-and-decision-rules); the r
 | H1 margin | 3 percentage points of individual-level agreement (Chu 2025) |
 | A6 selection metric | Individual-level agreement picks each variant's configuration inside each outer fold, subject to a 5-point CSMF constraint (H5: 97.5% interval) |
 | P1/P2 knowledge base | Built-in, following the anchor study |
-| P4.2 search cap | 4 configurations compared on one inner split per outer fold; the chosen one fit on all 5 inner folds, with a fixed epoch count, for out-of-fold predictions; 50 fits (2 configurations and 40 fits if the timing gate fires) |
+| P4.2 search cap | 4 configurations compared on one inner split per outer fold; the chosen one fit on all 5 inner folds, with a fixed epoch count, for out-of-fold predictions; the same search once more on all non-holdout records for the holdout model; 55 fits (2 configurations and 43 fits if the timing gate fires) |
 
 None of these may be revisited after the first confirmatory run. The diff that closed them
 is the audit trail.

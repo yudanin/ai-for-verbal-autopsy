@@ -45,9 +45,13 @@ Three tiers, plus deployment. Nested CV: the inner loop selects, the outer loop 
    each outer fold tunes its own configurations and picks its own comparator — so M3 records
    each fold's model, config hash and pick beside it, and reports name them.
 3. **Sequestered holdout** (`Stage.HOLDOUT`) — touched once, after the analysis plan locks.
-   It is reported as a confirmation — the estimate and its 97.5% interval, read on the
-   no-cutoff run like the decision, with the 0.4-cutoff run beside it — and carries no second
-   test.
+   It is predicted once, by one final pick and fit. The selection procedure runs once more, on
+   all non-holdout records with their outer folds as the selection folds: the comparator pick,
+   each A6 variant's configuration and P4.2's search (docs/pipelines.md §5). Every trained arm
+   is then fit once more, in its chosen configuration, on all non-holdout records. This is the
+   usual final model of nested cross-validation, and the one that would be deployed. It is
+   reported as a confirmation — the estimate and its 97.5% interval, read on the no-cutoff run
+   like the decision, with the 0.4-cutoff run beside it — and carries no second test.
 
 `Stage.OOF` is the out-of-fold matrix: row *i* comes from a model that did not train on
 record *i*, stitched across inner folds by `contract.stack_oof()`. It is the only input a
@@ -242,7 +246,9 @@ between folds, and reports name each fold's pick. Choosing on all development fo
 would choose on the records that decide H1, which biases the comparator upward and makes
 "ruled out" fire more often than the rates below. Arms that do not train (P1, P2) are no
 exception: their inner-fold agreement is agreement on the outer fold's training records, never
-on its test records. The rule is not re-run if the holdout ranking differs.
+on its test records. For the holdout, the rule runs once more, on all non-holdout records with
+their outer folds as the selection folds, before the holdout is scored (§2). It is not re-run if
+the holdout ranking differs.
 
 **The no-cutoff run decides.** Every arm is reported twice (§4). H1, the comparator pick, the
 A6 selection and the measured discordance rate all use the `ANSWER_ALWAYS` run: top-1
@@ -311,7 +317,8 @@ Selection runs separately inside P6.1 — its pairing of base models and its fus
 and inside P6.2, so both variants stay in the H1 family. Like the comparator, it runs inside
 each outer fold, on that fold's inner folds. In a fold where no configuration of a variant
 meets the constraint, that variant uses its configuration with the highest CSMF accuracy, and
-the report names the fold.
+the report names the fold. For the holdout model it runs once more, on all non-holdout records
+with their outer folds as the selection folds (§2).
 
 **H5 CSMF constraint: 5 percentage points.** Set by what the field already tolerates, not by
 what we hope to achieve — the anchor study reports 88% (InterVA-5) against 83% (InSilicoVA)
