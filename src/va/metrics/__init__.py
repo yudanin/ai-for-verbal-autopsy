@@ -6,7 +6,7 @@ docstrings and in HARNESS.md §4-§6:
 
 * CSMF is probability-aggregated by default — close to, but not identical to, what openVA
   reports (see :mod:`va.metrics.csmf`);
-* abstention counts as disagreement in the primary agreement number, and per-cause rates
+* abstention counts as disagreement in the all-records agreement number, and per-cause rates
   and CCC are conditional on answering, with coverage shown beside them;
 * per-cause rates below 10 answered records are withheld, with the denominators shown;
 * paired differences use a 10,000-replicate bootstrap with records resampled jointly.

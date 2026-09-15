@@ -493,6 +493,10 @@ def test_holms_second_step_can_win_while_the_interval_includes_the_margin():
     assert 0.0125 <= second.p_value < 0.025
     assert second.interval.low <= H1_MARGIN
     assert second.outcome is Outcome.SUPERIOR
+    # The same replicates as the direct calls with the same seed (HARNESS.md §6).
+    same = {"n_bootstrap": 2000, "seed": 0}
+    assert second.p_value == bootstrap_p_above_margin(family["P6.2"], comparator, **same)
+    assert second.interval == paired_bootstrap(family["P6.2"], comparator, **same)
 
 
 # -- abstention: one rule per number, each saying which -----------------------------
@@ -830,6 +834,8 @@ def test_the_pre_registered_constants_are_the_documented_ones():
     assert default(inference.paired_csmf_difference, "level") == metrics.H5_LEVEL
     assert default(inference.holm, "alpha") == metrics.H1_ONE_SIDED_ALPHA
     assert default(inference.superiority_power, "alpha") == metrics.H1_FIRST_STEP_ALPHA
+    assert default(inference.h1_decision, "n_bootstrap") == metrics.N_BOOTSTRAP
+    assert default(inference.paired_csmf_difference, "method") == metrics.PROBABILITY
 
 
 def test_holm_is_strict_at_each_step():
@@ -848,6 +854,7 @@ def test_holm_is_strict_at_each_step():
 
 _FAMILY = {"P6.1": [1.0, 0.0], "P6.2": [0.0, 0.0]}
 _OTHER_FAMILY = {"arm": [1.0, 0.0], "other": [0.0, 0.0]}
+_NOT_AGREEMENT = {"P6.1": [0.9, 0.9], "P6.2": [0.0, 1.0]}
 
 
 def _interval(low, high):
@@ -1021,6 +1028,7 @@ def test_the_report_says_how_many_causes_ccc_averages_over():
         (lambda: paired_bootstrap_statistic(lambda idx: 0.0, 5, seed=None), "seed"),
         (lambda: h1_decision({"P6.1": [1.0, 0.0]}, [0.0, 0.0], n_bootstrap=10), "H1 family"),
         (lambda: h1_decision(_OTHER_FAMILY, [0.0, 0.0], n_bootstrap=10), "H1 family"),
+        (lambda: h1_decision(_NOT_AGREEMENT, [0.0, 1.0], n_bootstrap=10), "1.0 or 0.0"),
         (lambda: csmf_non_inferior(_interval_at(0.95, -0.01, 0.02)), "decided on the 97.5%"),
         (lambda: superiority_power(0.06, 700.5, 0.35), "positive integer"),
         (lambda: minimum_detectable_effect(True, 0.35), "positive integer"),

@@ -896,11 +896,12 @@ def _fold_file_problems(directory):
 
 
 def test_every_fold_file_in_the_repository_reads_back_as_public():
-    """DATA_POLICY.md: CI runs this, so a fold file that gets past the guard's line parser is
-    still refused before it is merged."""
+    """DATA_POLICY.md: CI runs this, so a fold file that gets past the guard's line parser still
+    fails the build. CI runs after a push, so a failure here means the file has reached GitHub."""
     from pathlib import Path
 
     folds = Path(__file__).resolve().parents[1] / "data" / "folds"
+    assert folds.is_dir(), f"{folds} is missing, so this test would check nothing"
     assert _fold_file_problems(folds) == []
 
 

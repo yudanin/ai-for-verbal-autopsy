@@ -4,11 +4,13 @@ The reference standard is physician coding, which is itself roughly 45% chance-c
 concordant with clinical gold standards (Lozano et al. 2011). An arm that disagrees with it
 is not thereby wrong, so nothing in this module is named ``accuracy``.
 
-**Abstention counts as disagreement in the primary number.** Excluding abstained records
+**Abstention counts as disagreement in the all-records number.** Excluding abstained records
 would let an arm win by abstaining on everything hard, and undetermined cases are
 NCD-enriched (Chu 2025, ch. 5), so dropping them biases evaluation toward easy causes.
 Coverage and the conditional agreement among answered records are reported alongside, so
-nothing is hidden — but the headline number is over all records.
+nothing is hidden — but the headline number is over all records. The hypotheses are decided
+on the no-cutoff run, where nothing abstains (HARNESS.md §6), so this rule shapes the reported
+0.4-cutoff numbers.
 
 **Per-cause rates carry their denominator.** With the 35-cause study list and at most 876
 labels, some causes hold three or four records. A sensitivity of 0.33 on n=3 is noise
@@ -36,7 +38,8 @@ class Agreement:
     """Individual-level agreement with the reference standard.
 
     Attributes:
-        agreement: over all records, abstention counted as disagreement. The primary number.
+        agreement: over all records, abstention counted as disagreement. The headline number
+            of each run.
         conditional_agreement: over answered records only. ``None`` if everything abstained.
         coverage: fraction of records the arm answered.
         n: records scored.
@@ -219,7 +222,7 @@ def discordance(
 ) -> Discordance:
     """Discordance between two arms against the same reference.
 
-    Uses the **primary** rule — an abstained record is a disagreement — so the rate describes
+    Uses the all-records rule — an abstained record is a disagreement — so the rate describes
     the arms as they are scored. For the H1 power calculation, pass the no-cutoff run
     (``ANSWER_ALWAYS``): H1 is decided on it (HARNESS.md §6), and no record abstains there.
 

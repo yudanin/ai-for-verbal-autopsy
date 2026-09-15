@@ -307,16 +307,22 @@ def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_
     """The guard's idea of a fold file must match what write_folds writes, with the stratum
     names written or withheld, or the one fold file the policy allows could never be committed.
     csv.writer ends every CSV line with CRLF; the meta file has CRLF line ends when write_folds
-    runs on Windows."""
+    runs on Windows. Thin strata and a mixed group give the quoted keys and the wrapped quoted
+    ids that real meta files contain."""
     from va.folds import build_folds, write_folds
 
     causes = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia"]
     ids = [f"Adult{i}" for i in range(1, 301)]
     strata = [causes[i % len(causes)] for i in range(len(ids))]
+    strata[-2:] = ["Epilepsy", "Epilepsy"]  # a thin stratum: thin_strata gets quoted keys
+    groups = list(ids)
+    # A mixed group whose id YAML must quote, long enough that yaml.safe_dump wraps it.
+    groups[0] = groups[1] = "rhsp: 12 # household " + "x" * 70
     config = FoldConfig(public_strata=public_strata, label_space=PUBLIC)
-    _, meta_path = write_folds(
-        build_folds(ids, strata, config=config), repo / "data" / "folds" / "folds_v1.csv"
-    )
+    assignment = build_folds(ids, strata, groups=groups, config=config)
+    _, meta_path = write_folds(assignment, repo / "data" / "folds" / "folds_v1.csv")
+    assert assignment.thin_strata() and assignment.mixed_groups
+    assert "'" in meta_path.read_text()
     if crlf_meta:
         meta_path.write_bytes(meta_path.read_bytes().replace(b"\n", b"\r\n"))
     _git(repo, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")

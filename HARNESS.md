@@ -110,8 +110,8 @@ or can guess that list can reverse it: a fold file for private data is a table o
 cause of death either way. So the RHSP fold file is never committed. The data guard allows a
 committed fold file only when its meta file names a public label space
 (`FoldConfig(label_space=…)`; today only `phmrc_adult_gs34`) and the pair is in the exact form
-`write_folds` writes; `validate_folds` refuses stratum names that are not causes of the
-declared label space. DATA_POLICY.md lists the guard's full rule and what it cannot check.
+`write_folds` writes. DATA_POLICY.md lists the guard's full rule, what it cannot check, and the
+stratum-name rules `validate_folds` applies.
 
 **Holdout size is 20% by default and is a pre-registration decision, not a default to
 inherit.** At n = 876 it costs about 175 labels; if the 876/236 question resolves to 640,
@@ -130,7 +130,7 @@ rules in one table is the failure this prevents.
 Indeterminate output is a first-class endpoint, not a failure mode: undetermined cases are
 NCD-enriched (Chu 2025, ch. 5), so dropping them biases evaluation toward easy causes.
 
-**Which rule applies where.** Abstention counts as **disagreement** in the primary
+**Which rule applies where.** Abstention counts as **disagreement** in the all-records
 agreement number: excluding abstained records would let an arm win by abstaining on
 everything hard. Coverage and the conditional agreement among answered records are reported
 beside it, so nothing is hidden — but the headline number is over all records. Per-cause
@@ -139,7 +139,8 @@ this follows the field's convention, where "Undetermined" is its own outcome rat
 wrong answer, and it stops a per-cause rate being dragged to zero by a policy decision rather
 than by the model. `discordance()` uses the same rule; for the power calculation it is
 measured on the no-cutoff run (§6), where no record abstains. Calibration ignores abstention
-entirely: it measures the raw probability the policy acts on.
+entirely: it measures the raw probability the policy acts on. Since the hypotheses are
+decided on the no-cutoff run, these rules change only the reported 0.4-cutoff numbers.
 
 **Every arm is also reported with the cutoff switched off**, using `ANSWER_ALWAYS`, as in the
 anchor study's S4 table. Both sets of numbers are reported, not one instead of the other. The
@@ -171,7 +172,7 @@ Four choices are pinned here, because each one changes the numbers:
 | Choice | Pinned as | Why |
 |---|---|---|
 | CSMF definition | probability-aggregated (mean of the vectors) | Defined identically for every arm, since all emit full vectors, which is what a cross-arm comparison needs. It is *close to* but not identical to what openVA reports: InSilicoVA's `getCSMF()` returns the posterior of a population-level CSMF parameter, not the mean of per-record posteriors, and InterVA-5's `CSMF5()` carries an Undetermined category ours does not. So comparisons to the anchor study's 88%/83% carry that caveat until the M3 runner lets us check both paths on the same records. |
-| Abstention | disagreement in the headline number; conditional-on-answering for per-cause rates and CCC | See §4. One report, two rules, each number saying which. The counts agree — per-cause hits and `n_agreed` both count answered records only — but the denominators differ: per-cause rates divide by answered records, headline agreement by all records. |
+| Abstention | disagreement in the all-records agreement number; conditional-on-answering for per-cause rates and CCC | See §4. One report, two rules, each number saying which. The counts agree — per-cause hits and `n_agreed` both count answered records only — but the denominators differ: per-cause rates divide by answered records, headline agreement by all records. |
 | Per-cause rates | withheld below 10 *answered* records | A sensitivity of 0.33 on n=3 is noise printed as a number. Both denominators — reference records and answered records — are always shown, so the size of the abstention exclusion is visible. |
 | Paired intervals | 10,000 bootstrap replicates, records resampled jointly, seed recorded | Both arms scored the same records under the same fold file, so the difference is paired. Resampling independently would widen the interval for nothing. |
 
@@ -246,9 +247,11 @@ by many points. How well an arm's probabilities are calibrated is H4's question,
 is the same in both runs, because CSMF accuracy ignores abstention.
 
 **H1 margin: 3 percentage points** of individual-level agreement, from Chu 2025 (tuned
-LightGBM 0.665 to best fusion 0.695). `h1_decision()` and `csmf_non_inferior()` use the
-pre-registered margins, level and family-wise alpha and take none of them as an argument, so
-none can be changed at reporting time.
+LightGBM 0.665 to best fusion 0.695). `h1_decision()` fixes the H1 margin, level, family and
+Holm alpha, and `csmf_non_inferior()` fixes the H5 margin and level; neither takes them as an
+argument. Three inputs are still arguments: the bootstrap replicate count and seed, for H1 and
+H5, and the CSMF `method`, for H5. Reports use the values §5 pins: 10,000 replicates, a
+recorded seed and probability-aggregated CSMF.
 
 **H1 is reported as a three-way outcome, not a binary one.** It is decided on the non-holdout
 records (§2): about 700 at n = 876, and 512 if the labelled n is 640. Two different power

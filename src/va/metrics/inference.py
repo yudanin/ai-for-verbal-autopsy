@@ -1,7 +1,8 @@
 """Comparing two arms: paired bootstrap intervals, Holm correction, the H1 decision rule.
 
-This module implements HARNESS.md §6. Nothing here decides anything on its own — it turns
-two prediction sets into the interval and the verdict the pre-registration asks for.
+This module implements HARNESS.md §6. It turns per-record scores and prediction sets into the
+intervals and verdicts the pre-registration asks for: :func:`h1_decision` runs the whole H1
+decision, and H5 is :func:`paired_csmf_difference` followed by :func:`csmf_non_inferior`.
 
 Three properties are load-bearing:
 
@@ -299,16 +300,23 @@ def h1_decision(
     Every variant is resampled with the same seed, so the whole family rests on the same
     resamples of records.
 
-    Nothing that moves a verdict is an argument. The margin, the level, the family-wise alpha
-    and the family are the pre-registered constants, so no verdict can be decided at reporting
-    time; a sensitivity analysis needs its own, separately named function. ``n_bootstrap`` and
-    ``seed`` change only the Monte Carlo error, and both are recorded in each interval.
+    The margin, the level, the family-wise alpha and the family are the pre-registered
+    constants, not arguments; a sensitivity analysis needs its own, separately named function.
+    ``n_bootstrap`` and ``seed`` are arguments, and both are recorded in each interval. They can
+    still move a verdict: near a bar another seed can flip it, and with 80 replicates or fewer
+    the ``1 / n_bootstrap`` floor on the p-value makes superiority impossible. Reports use
+    :data:`N_BOOTSTRAP` and record the seed (HARNESS.md §5).
     """
     if set(variant_scores) != set(H1_FAMILY):
         raise MetricError(
             f"the H1 family is exactly {list(H1_FAMILY)}; got {sorted(variant_scores)}. "
             "Testing any other family would move Holm's bars."
         )
+    for name, scores in [*variant_scores.items(), ("comparator", comparator_scores)]:
+        if not np.isin(np.asarray(scores, dtype=np.float64), (0.0, 1.0)).all():
+            raise MetricError(
+                f"H1 scores are per-record agreement, 1.0 or 0.0; {name!r} has other values"
+            )
     intervals = {
         name: paired_bootstrap(
             scores, comparator_scores, level=H1_LEVEL, n_bootstrap=n_bootstrap, seed=seed
@@ -356,8 +364,10 @@ def csmf_non_inferior(interval: Interval) -> bool:
     Decided on the lower bound of an :data:`H5_LEVEL` interval from
     :func:`paired_csmf_difference`. Strict, like the H1 boundaries: a lower bound sitting
     exactly on -5 points fails. Like :func:`h1_decision`, it takes no margin argument, and it
-    refuses an interval at any other level. Development-fold selection is looser on purpose:
-    it uses point estimates and admits a configuration exactly 5 points below (HARNESS.md §6).
+    refuses an interval at any other level. It cannot see how the interval was computed: pass
+    one from :func:`paired_csmf_difference` with its default CSMF ``method``, ``PROBABILITY``
+    (HARNESS.md §5). Development-fold selection is looser on purpose: it uses point estimates
+    and admits a configuration exactly 5 points below (HARNESS.md §6).
     """
     if interval.level != H5_LEVEL:
         raise MetricError(

@@ -24,9 +24,9 @@ public label space. The code is a pseudonym, not a protection: it is the cause's
 among the causes that occur in the data, sorted by name, so anyone who knows or can guess
 that list can reverse it. What protects private data is that its fold file never enters the
 repository — the data guard allows a committed fold file only when its meta file names a
-label space in :data:`PUBLIC_LABEL_SPACES`, and :func:`validate_folds` refuses stratum names
-that are not causes of the label space a scheme declares. DATA_POLICY.md lists the guard's
-full rule.
+label space in :data:`PUBLIC_LABEL_SPACES`, and :func:`validate_folds` checks the stratum
+names against the label space a scheme declares. DATA_POLICY.md lists the guard's full rule and
+every stratum-name rule.
 """
 
 from __future__ import annotations

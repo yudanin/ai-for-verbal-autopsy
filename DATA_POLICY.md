@@ -58,9 +58,9 @@ beside the data, outside the working tree. Under `data/folds/` the data guard al
 
 `validate_folds`, which `build_folds`, `write_folds` and `read_folds` all run, refuses stratum
 names that are not causes of the label space a scheme declares (`FoldConfig(label_space=…)`),
-or that are not distinct and sorted. `read_folds` also refuses another column, a repeated or
-reordered column, a row with the wrong number of cells, a repeated meta key, and a meta key
-`write_folds` never writes.
+that are not distinct and sorted, or that no record uses. `read_folds` also refuses another
+column, a repeated or reordered column, a row with the wrong number of cells, a repeated meta
+key, and a meta key `write_folds` never writes.
 
 **What the guard cannot check** is the content of the cells, the values in the meta file
 outside its `config` block, a quoted meta value that spans lines, and where the records come
@@ -68,10 +68,11 @@ from. A hand-edited meta file can use such a quoted value to show the guard a pu
 space while PyYAML reads another. So a test that CI runs
 (`test_every_fold_file_in_the_repository_reads_back_as_public` in `tests/test_folds.py`) reads
 every fold file in `data/folds/` with `read_folds`, as PyYAML reads it, and fails unless its
-label space is public. CI runs after a push, so this catches the file in the pull request, not
-before it leaves the machine. A well-formed fold file that declares `phmrc_adult_gs34` but
-holds RHSP record ids, or text in its id columns or in a meta list, would pass both. Declaring
-a public label space for private data is the one mistake left to the person building the folds.
+label space is public. CI runs after a push, so a failure there means the file has already
+reached GitHub: handle it as data committed anyway (below). A well-formed fold file that
+declares `phmrc_adult_gs34` but holds RHSP record ids, or text in its id columns or in a meta
+list, would pass both. Declaring a public label space for private data is the one mistake left
+to the person building the folds.
 
 ## Results are data
 

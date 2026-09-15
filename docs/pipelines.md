@@ -239,9 +239,9 @@ path still requires `convert.type` to be pinned — it defaults silently to `qua
 |---|---|
 | Searched | LoRA rank `r ∈ {8, 16}` × learning rate `∈ {1e-4, 2e-4}` = 4 configurations |
 | Inner selection | one inner split per outer fold — inner fold 0 of the pre-registered 5 — not all 5 inner folds |
-| Out-of-fold predictions | the chosen configuration is also fit on inner folds 1–4 of each outer fold, so P4.2 has a full out-of-fold matrix and can feed P6.1 and P7 (`require_oof()`, HARNESS.md §2). Inner fold 0's rows carry some selection optimism, because the configuration was chosen on them (1 of 5 folds) |
+| Out-of-fold predictions | the chosen configuration is also fit on inner folds 1–4 of each outer fold, so P4.2 has a full out-of-fold matrix and can feed P6.1 and P7 (`require_oof()`, HARNESS.md §2). Inner fold 0's rows come from the search fits, so they carry two kinds of optimism: the configuration was chosen on them, and those fits stopped early on them (1 of 5 folds) |
 | Fits | 5 outer × 4 configs = 20 on inner fold 0, plus 5 × 4 = 20 for the chosen configuration on inner folds 1–4, plus 5 refits on the full training partition = **45** |
-| Fixed, not searched | 4-bit NF4, double quantisation, adapters on all linear layers, bf16 compute, epochs by early stopping on inner fold 0 during the search, and that epoch count reused for the chosen configuration's fits on inner folds 1–4 and its refits, so no fit stops early on the rows it predicts, max sequence length from the narrative length distribution, one seed |
+| Fixed, not searched | 4-bit NF4, double quantisation, adapters on all linear layers, bf16 compute, epochs by early stopping on inner fold 0 during the search, and that epoch count reused for the chosen configuration's fits on inner folds 1–4 and its refits, so none of these later fits stops early on the rows it predicts, max sequence length from the narrative length distribution, one seed |
 | Estimated cost | ~22.5 GPU-h, down from 52.5 for a full search over the 5 inner folds, which gives out-of-fold predictions for every configuration (5 × 4 × 5 + 5 = 105 fits) |
 
 Why this cap and not a larger one:

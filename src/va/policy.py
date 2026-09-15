@@ -9,7 +9,7 @@ Engines emit ``abstain=False`` throughout; this layer decides.
 Abstention is a first-class endpoint, not a failure mode. Undetermined cases are
 NCD-enriched (Chu 2025, ch. 5), so an arm that abstains heavily is not thereby cautious —
 it may be systematically dropping the causes we most want to recover. That is why
-:mod:`va.metrics.agreement` counts abstention as disagreement in the primary number and
+:mod:`va.metrics.agreement` counts abstention as disagreement in the all-records number and
 reports coverage beside it.
 """
 
