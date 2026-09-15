@@ -14,7 +14,8 @@ The rules enforced here are the ones that make cross-arm comparison meaningful:
   they were held out from — a prediction that cannot say this cannot be used to train
   a meta-learner without leaking;
 * a set is homogeneous in provenance: one model, one config hash, one label space.
-  HARNESS.md §2 states the one exception, the pooled outer-fold set, which arrives with M3.
+  HARNESS.md §2 states the one exception, the pooled comparator set, which
+  ``va.score.pooled_comparator()`` builds.
 
 Abstention is recorded here but not decided here: the threshold policy is a single
 cross-cutting layer (see HARNESS.md), so the 0.4 cutoff lives in ``va.policy``, never

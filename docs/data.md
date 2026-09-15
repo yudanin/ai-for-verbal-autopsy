@@ -44,7 +44,9 @@ From the anchor study's published tables (transcribed in `src/va/synth/study_sha
   1,037 − 876 = 161 Rakai VAs have no review, so at least 75 of the 236 must be reviewed deaths.
   If all 236 are, about 640 deaths carry a determinate label. The paper does not say; this stays
   a question for RHSP.
-- **The cause list has 35 entries:** Table 3's 34 specific causes plus "Undetermined".
+- **The cause list has 35 entries:** Table 3's 34 specific causes plus "Undetermined". The
+  study label space, `rakai_study34`, holds the 34 causes. Undetermined deaths are not labels
+  (HARNESS.md §8).
 - **The paper's own tables disagree in two places:** Rakai deaths by year sum to 1,244 against a
   header of 1,243, and the male external-cause rows of Table 3 sum to 21.46% against a broad
   total of 18.57%.

@@ -63,14 +63,15 @@ P1/P2 need no out-of-fold treatment: they do not train on our labels. That is wh
 Standard phrasing for tables and cards: *selected on development folds (tuning/selection
 data) via nested cross-validation.*
 
-**These boundaries are currently labelled, not enforced.** `Provenance` requires a `fold_id`
-for OOF and OUTER, and reports carry the stage — but nothing yet checks that an OUTER
-prediction's records equal `outer_test(k)`, that a DEV set excludes holdout ids, or that the
-holdout is touched once. `fold_scheme_hash` is carried, but nothing compares it against a
-`FoldAssignment.hash`. `validate(expected_records=…)` is the primitive for all of it; the
-glue arrives with the runner in M3. Until then the guarantee is a convention, and this
-paragraph exists so it is not mistaken for a check. Two places already check more.
-`stack_oof()` refuses out-of-fold parts that do not share one `fold_scheme_hash`. In §6,
+**The runner enforces these boundaries** (`va/cv.py`). A fit receives only the records, and the
+labels, of its own training partition. Each outer-fold set must cover exactly `outer_test(k)`,
+each out-of-fold set exactly `outer_train(k)`, and the holdout set exactly the holdout, which
+only the final model predicts. Every set carries the fold file's hash as `fold_scheme_hash`, and
+the fold file must cover exactly the data file's labelled records under the same label space.
+Engines return raw probabilities; `va/score.py` applies both runs. One boundary stays a
+convention: nothing stops a second run from predicting the holdout again. Downstream, two more
+checks apply. `stack_oof()` refuses out-of-fold parts that do not share one
+`fold_scheme_hash`. In §6,
 `h1_decision()` and `h5_decision()` refuse sets that are not outer-fold sets of the no-cutoff run,
 that hold an abstained record, that cover different records, or that do not share one non-blank
 `fold_scheme_hash`.
@@ -95,7 +96,7 @@ Four properties, and why each is there:
 | Property | Why |
 |---|---|
 | **Grouped** — duplicates and near-duplicates share a `group` and always land in the same fold | A near-duplicate split across the boundary lets a model train on a record's twin and score its sibling. It raises every arm's number and looks like success; no metric would reveal it |
-| **Stratified** — causes spread across folds as evenly as the counts allow | With the 35-cause study list and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there. (The shipped `phmrc_adult_gs34` space is a different, 34-cause list for the PHMRC stand-in data.) |
+| **Stratified** — causes spread across folds as evenly as the counts allow | With the 34-cause study list (`rakai_study34`) and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there. (`phmrc_adult_gs34` is a different 34-cause list, for the PHMRC stand-in data.) |
 | **Nested** — 5 inner folds per outer fold, written into the file, not regenerated at run time | An inner split that is not in the hashed artifact is not reproducible |
 | **Hashed** — over the assignment *and* the configuration | A changed knob is a changed scheme. Reading a file whose assignment or configuration no longer matches its recorded hash is refused, because every result produced against the old hash has stopped being comparable. A change to how the hash is computed takes a new fold-file version, so an older file is refused by its version instead |
 
@@ -353,6 +354,14 @@ Per-arm, fitted on training folds only, reported for every arm. `calibratedVA`
 Physician-assigned cause, eligible Rakai subset. It is roughly 45% chance-corrected
 concordant with clinical gold standards (Lozano et al. 2011), so an arm that disagrees
 with it is not thereby wrong. All language is *agreement*, never *accuracy*.
+
+**What counts as a label** (decided 2026-09-14). A record is labelled when a physician reviewed
+the death and recorded one of the 34 causes of the study label space, `rakai_study34`: Table 3
+of the anchor study, without its "Undetermined" row. Deaths the physician recorded as
+`Undetermined`, and deaths no physician reviewed, are not labels. Pipelines never train on them
+and are never scored against them, and folds are cut over the labelled records only. The
+reference is read from the data file's physician-cause column by `va/ingest.py`, the one loader
+every pipeline reads through, which refuses any other value in that column.
 
 ## 9. Reproducibility
 

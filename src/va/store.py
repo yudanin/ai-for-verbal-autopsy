@@ -1,6 +1,171 @@
-"""Result store.
+"""Result store: prediction sets on disk, outside the repository.
 
-Prediction sets on disk, addressed by (model, config hash, fold scheme, stage).
+A stored arm run is one folder, addressed by model, config hash and fold scheme:
 
-Empty until M3.
+    <root>/<model_id>/<config_hash>/<fold_scheme_hash>/
+        run.json         what the folder holds
+        outer-0.npz …    one set per outer fold
+        oof-0.npz …      one out-of-fold set per outer fold
+        holdout.npz      when the fold file has a holdout
+
+Each ``.npz`` holds the record ids, the probabilities, the abstention flags and the provenance as
+JSON. Nothing in it needs pickle to load. A prediction set is record-level data, so the store
+refuses any folder inside the repository (DATA_POLICY.md). A stored run is written once:
+replacing it takes ``overwrite=True``, as it does for a fold file.
 """
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+from dataclasses import fields
+from pathlib import Path
+
+import numpy as np
+
+from va.contract import PredictionSet, Provenance, Stage, validate
+from va.cv import ArmRun
+from va.labels import LabelSpace
+from va.paths import refuse_inside_repository
+
+#: The index file of a stored run.
+RUN_INDEX = "run.json"
+
+#: A folder name the store creates: letters, digits, dot, underscore and hyphen, not only dots.
+_SEGMENT = re.compile(r"^(?!\.+$)[A-Za-z0-9._-]+$")
+
+
+class StoreError(ValueError):
+    """A prediction set cannot be stored, or read back, as asked."""
+
+
+def save_arm_run(run: ArmRun, root: str | Path, *, overwrite: bool = False) -> Path:
+    """Write every set of ``run`` under ``root``. Returns the run's folder."""
+    _check_segment(run.model_id)
+    _check_segment(run.fold_scheme_hash)
+    sets = run.sets()
+    if {s.provenance.model_id for s in sets} != {run.model_id}:
+        raise StoreError(f"the run's sets are not all from model {run.model_id!r}")
+    if {s.provenance.fold_scheme_hash for s in sets} != {run.fold_scheme_hash}:
+        raise StoreError(f"the run's sets are not all under fold scheme {run.fold_scheme_hash!r}")
+    config_hashes = {s.provenance.config_hash for s in sets}
+    if len(config_hashes) != 1:
+        raise StoreError(f"the run's sets carry {len(config_hashes)} config hashes")
+    config_hash = config_hashes.pop()
+    _check_segment(config_hash)
+
+    base = refuse_inside_repository(root, "A prediction set")
+    directory = base / run.model_id / config_hash / run.fold_scheme_hash
+    if directory.exists() and any(directory.iterdir()):
+        if not overwrite:
+            raise StoreError(f"{directory} already holds a stored run; pass overwrite=True")
+        for old in [*directory.glob("*.npz"), directory / RUN_INDEX]:
+            old.unlink(missing_ok=True)
+    directory.mkdir(parents=True, exist_ok=True)
+
+    for k, predictions in enumerate(run.outer):
+        _write_set(predictions, directory / f"outer-{k}.npz")
+    for k, predictions in enumerate(run.oof):
+        _write_set(predictions, directory / f"oof-{k}.npz")
+    if run.holdout is not None:
+        _write_set(run.holdout, directory / "holdout.npz")
+    first = sets[0].provenance
+    index = {
+        "model_id": run.model_id,
+        "config_hash": config_hash,
+        "fold_scheme_hash": run.fold_scheme_hash,
+        "label_space_id": first.label_space_id,
+        "label_space_hash": first.label_space_hash,
+        "n_outer": len(run.outer),
+        "holdout": run.holdout is not None,
+    }
+    (directory / RUN_INDEX).write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+    return directory
+
+
+def load_arm_run(directory: str | Path, label_space: LabelSpace) -> ArmRun:
+    """Read a stored run back, validating every set against ``label_space``."""
+    directory = Path(directory)
+    try:
+        index = json.loads((directory / RUN_INDEX).read_text(encoding="utf-8"))
+        n_outer = int(index["n_outer"])
+        holdout = bool(index["holdout"])
+        model_id = str(index["model_id"])
+        scheme = str(index["fold_scheme_hash"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StoreError(f"{directory} holds no readable {RUN_INDEX}: {exc}") from exc
+    run = ArmRun(
+        model_id=model_id,
+        fold_scheme_hash=scheme,
+        outer=tuple(_read_set(directory / f"outer-{k}.npz", label_space) for k in range(n_outer)),
+        oof=tuple(_read_set(directory / f"oof-{k}.npz", label_space) for k in range(n_outer)),
+        holdout=_read_set(directory / "holdout.npz", label_space) if holdout else None,
+    )
+    sets = run.sets()
+    if {s.provenance.model_id for s in sets} != {model_id} or {
+        s.provenance.fold_scheme_hash for s in sets
+    } != {scheme}:
+        raise StoreError(f"{directory}: the stored sets do not match {RUN_INDEX}")
+    return run
+
+
+def find_arm_runs(root: str | Path, fold_scheme_hash: str) -> dict[str, Path]:
+    """Every stored run under ``root`` for one fold scheme, by model id."""
+    base = Path(root).resolve()
+    found: dict[str, Path] = {}
+    for index in sorted(base.glob(f"*/*/{fold_scheme_hash}/{RUN_INDEX}")):
+        directory = index.parent
+        model_id = directory.parent.parent.name
+        if model_id in found:
+            raise StoreError(
+                f"{model_id} has runs under more than one config hash for fold scheme "
+                f"{fold_scheme_hash}: {found[model_id].parent.name} and {directory.parent.name}"
+            )
+        found[model_id] = directory
+    return found
+
+
+def _check_segment(value: str) -> None:
+    if not _SEGMENT.match(value or ""):
+        raise StoreError(f"{value!r} cannot be used as a path segment in the store")
+
+
+def _write_set(predictions: PredictionSet, path: Path) -> None:
+    provenance = {}
+    for item in fields(Provenance):
+        value = getattr(predictions.provenance, item.name)
+        if isinstance(value, Stage):
+            value = value.value
+        elif isinstance(value, dt.datetime):
+            value = value.isoformat()
+        provenance[item.name] = value
+    np.savez(
+        path,
+        record_ids=np.array(predictions.record_ids, dtype=str),
+        probs=predictions.probs,
+        abstain=predictions.abstain,
+        provenance=np.array(json.dumps(provenance)),
+    )
+
+
+def _read_set(path: Path, label_space: LabelSpace) -> PredictionSet:
+    try:
+        with np.load(path, allow_pickle=False) as archive:
+            record_ids = tuple(str(r) for r in archive["record_ids"])
+            probs = np.array(archive["probs"], dtype=np.float64)
+            abstain = np.array(archive["abstain"], dtype=bool)
+            raw = json.loads(str(archive["provenance"]))
+    except (OSError, KeyError, ValueError) as exc:
+        raise StoreError(f"cannot read {path}: {exc}") from exc
+    expected = {item.name for item in fields(Provenance)}
+    if set(raw) != expected:
+        raise StoreError(
+            f"{path}: provenance fields differ from this code's: {sorted(set(raw) ^ expected)}"
+        )
+    raw["stage"] = Stage(raw["stage"])
+    raw["created_at"] = dt.datetime.fromisoformat(raw["created_at"])
+    predictions = PredictionSet(
+        record_ids=record_ids, probs=probs, abstain=abstain, provenance=Provenance(**raw)
+    )
+    return validate(predictions, label_space)

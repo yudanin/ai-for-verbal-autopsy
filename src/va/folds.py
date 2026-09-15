@@ -12,7 +12,7 @@ Three properties are load-bearing:
   the same fold. A near-duplicate split across the boundary lets a model see a record's twin
   during training and score its sibling at test — leakage that no metric would reveal.
 * **Stratified.** Causes are spread across folds as evenly as the counts allow. With the
-  35-cause study list and at most 876 labels, unstratified folds would leave whole causes
+  34-cause study list and at most 876 labels, unstratified folds would leave whole causes
   absent from some folds, making per-cause rates undefined there. (The shipped
   ``phmrc_adult_gs34`` space is a different, 34-cause list for the PHMRC stand-in data.)
 * **Nested.** Inner folds are written into the file, not regenerated at run time. An inner
