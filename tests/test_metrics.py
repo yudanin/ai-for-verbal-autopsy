@@ -633,6 +633,28 @@ def test_h5_decision_is_the_csmf_interval_at_the_pre_registered_constants():
         assert results[name].non_inferior is (interval.low > -H5_CSMF_MARGIN)
 
 
+def _renamed(predictions, index, record_id):
+    from dataclasses import replace
+
+    ids = list(predictions.record_ids)
+    ids[index] = record_id
+    return replace(predictions, record_ids=tuple(ids))
+
+
+def test_the_decisions_do_not_depend_on_record_or_key_order():
+    """The bootstrap draws record positions, so an order the caller chose would act as a second
+    seed. Both decisions align every set to sorted record ids."""
+    variants, comparator, truth = _decision_arms(n=40)
+    reordered = {
+        "P6.2": _shuffled(variants["P6.2"], seed=3),
+        "P6.1": _shuffled(variants["P6.1"], seed=4),
+    }
+    shuffled_comparator = _shuffled(comparator, seed=5)
+    for decision in (h1_decision, h5_decision):
+        expected = decision(variants, comparator, truth, SPACE4)
+        assert decision(reordered, shuffled_comparator, truth, SPACE4) == expected
+
+
 @pytest.mark.parametrize("decision", ["h1_decision", "h5_decision"])
 @pytest.mark.parametrize(
     "damage, message",
@@ -641,6 +663,7 @@ def test_h5_decision_is_the_csmf_interval_at_the_pre_registered_constants():
         (lambda v, c, t: (v, _without_policy(c), t), "no-cutoff run"),
         (lambda v, c, t: (v, _at_stage(c, Stage.DEV), t), "pooled outer-fold"),
         (lambda v, c, t: (v, _first(c, len(c) - 1), t), "same records"),
+        (lambda v, c, t: (v, _renamed(c, 0, "x000"), t), "same records"),
         (lambda v, c, t: (v, c, {r: t[r] for r in list(t)[1:]}), "no reference cause"),
         (lambda v, c, t: ({"P6.1": v["P6.1"]}, c, t), "exactly the A6 variants"),
     ],
@@ -649,6 +672,7 @@ def test_h5_decision_is_the_csmf_interval_at_the_pre_registered_constants():
         "no policy",
         "development stage",
         "a record missing",
+        "a record renamed",
         "a reference missing",
         "one variant",
     ],

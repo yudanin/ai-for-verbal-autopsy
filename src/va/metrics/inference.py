@@ -293,9 +293,10 @@ def h1_decision(
     ``predictions`` maps each member of :data:`H1_FAMILY` to its pooled outer-fold prediction
     set, and ``comparator`` is the pooled comparator set, each outer fold's pick. Every set is
     checked against the contract, and must be a ``Stage.OUTER`` set from the no-cutoff run
-    (``ANSWER_ALWAYS``, decision 19) covering the same records, each with a reference cause in
-    ``truth``. Records are aligned by id, so the order within each set does not matter. A
-    record scores 1.0 where the set's top cause matches the reference.
+    (``ANSWER_ALWAYS``, HARNESS.md §6) covering the same records, each with a reference cause in
+    ``truth``. Records are aligned by sorted record id, so neither the order within each set nor
+    the order of the mapping can move a verdict. A record scores 1.0 where the set's top cause
+    matches the reference.
 
     For each variant this computes the paired difference and its :data:`H1_LEVEL` interval,
     and the one-sided p-value against :data:`H1_MARGIN` from the same replicates. Holm then
@@ -381,9 +382,10 @@ def _decision_sets(
 ) -> tuple[tuple[str, ...], dict[str, PredictionSet]]:
     """Check the sets a pre-registered decision reads, and align them by record id.
 
-    Returns the record ids, in the first set's order, and every set reordered to them.
+    Returns the record ids, sorted, and every set reordered to them. The bootstrap draws record
+    positions, so an order the caller chose would act as a second seed; sorting fixes it.
     """
-    ids = next(iter(sets.values())).record_ids
+    ids = tuple(sorted(next(iter(sets.values())).record_ids))
     aligned: dict[str, PredictionSet] = {}
     for name, predictions in sets.items():
         validate(predictions, label_space)
@@ -616,7 +618,8 @@ def minimum_effect_for_superiority(
     variant with the smaller p-value faces, which is every variant when the other one has no
     effect. When both variants carry the effect, Holm's second step lets the other one win at
     0.025, so the verdict fires somewhat more often than this says;
-    ``scripts/simulate_h1_power.py`` measures both cases through the decision functions.
+    ``scripts/simulate_h1_power.py`` measures both cases through the score-level core of
+    :func:`h1_decision`.
 
     Superiority requires clearing ``margin``, not zero, so this sits ``margin`` above
     :func:`minimum_detectable_effect`: about 9.9 points at the n ≈ 700 records that decide H1

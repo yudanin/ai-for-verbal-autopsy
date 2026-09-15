@@ -252,9 +252,10 @@ accuracy ignores abstention. `h1_decision()` and `h5_decision()` refuse sets fro
 **H1 margin: 3 percentage points** of individual-level agreement, from Chu 2025 (tuned
 LightGBM 0.665 to best fusion 0.695). `h1_decision()` and `h5_decision()` take the pooled
 outer-fold prediction sets and the reference, and fix everything that could move a verdict: the
-margins, the level, the family, the Holm alpha, 10,000 replicates, seed 0 and, for H5,
-probability-aggregated CSMF. None of these is an argument, so no verdict can be changed at
-reporting time; near a bar, another seed or replicate count could move either verdict.
+margins, the level, the family, the Holm alpha, 10,000 replicates, seed 0, the record order
+(sorted by record id) and, for H5, probability-aggregated CSMF. None of these is an argument, so
+no verdict can be changed at reporting time; near a bar, another seed, replicate count or record
+order could move either verdict.
 
 **H1 is reported as a three-way outcome, not a binary one.** It is decided on the non-holdout
 records (§2): about 700 at n = 876, and 512 if the labelled n is 640. Two different power

@@ -246,7 +246,8 @@ fold_read_problem() {
   if ! out=$(PYTHONPATH="$top/src${PYTHONPATH:+:$PYTHONPATH}" "$fold_python" -c \
     'import sys; from va.folds import fold_file_commit_problem as f; r = f(sys.argv[1]); print(r or ""); sys.exit(1 if r else 0)' \
     "$tmp/${csv##*/}" 2>&1); then
-    echo "${out//$'\n'/ }"
+    out=${out//$'\n'/ }
+    echo "${out:-the fold-file reader failed without a message}"
   fi
   rm -rf "$tmp"
 }

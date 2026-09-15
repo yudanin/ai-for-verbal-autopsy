@@ -108,7 +108,9 @@ Two mechanisms, because one is bypassable:
 
 Both call the same script, so there is one definition of the rule. Both read what git
 commits — the index — rather than the working copy, so a file edited after `git add` cannot
-hide what is staged.
+hide what is staged. One difference: the hook's `--staged` mode also reads staged fold files with
+`read_folds` when it finds a project Python. CI makes that read in its test job, not in the
+`data-guard` job (see "What the line checks cannot check" above).
 
 ## If data is committed anyway
 

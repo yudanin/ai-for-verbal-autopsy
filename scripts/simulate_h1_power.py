@@ -1,4 +1,4 @@
-"""Simulate how often each H1 verdict fires, through the function that decides it.
+"""Simulate how often each H1 verdict fires, through the score-level core of h1_decision.
 
 HARNESS.md §6 and docs/pipelines.md §2 quote these numbers. The power helper in
 ``va.metrics.inference`` is a normal approximation; this checks it against the decision path

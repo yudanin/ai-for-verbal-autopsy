@@ -304,14 +304,18 @@ def test_the_hook_checks_staged_files_and_ci_checks_tracked_files():
     assert re.search(r"^\s+run: bash scripts/check-no-data\.sh --tracked\s*$", ci, re.MULTILINE)
 
 
+@pytest.mark.parametrize("read_check", [False, True], ids=["line checks", "with read check"])
 @pytest.mark.parametrize("crlf_meta", [False, True], ids=["LF meta", "CRLF meta"])
 @pytest.mark.parametrize("public_strata", [True, False], ids=["names written", "names withheld"])
-def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_meta):
+def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_meta, read_check):
     """The guard's idea of a fold file must match what write_folds writes, with the stratum
     names written or withheld, or the one fold file the policy allows could never be committed.
     csv.writer ends every CSV line with CRLF; the meta file has CRLF line ends when write_folds
     runs on Windows. Thin strata and a mixed group give the quoted keys and the wrapped quoted
-    ids that real meta files contain."""
+    ids that real meta files contain. With a project Python, the hook's read check must pass it
+    too."""
+    import sys
+
     from va.folds import build_folds, write_folds
 
     causes = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia"]
@@ -332,7 +336,11 @@ def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_
     if crlf_meta:
         meta_path.write_bytes(meta_path.read_bytes().replace(b"\n", b"\r\n"))
     _git(repo, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
-    assert _both_modes(repo) == (0, 0)
+    python = {"VA_GUARD_PYTHON": sys.executable, "PYTHONPATH": str(ROOT / "src")}
+    env = python if read_check else {}
+    code, out = _guard(repo, **env)
+    assert code == 0 and ("line by line only" in out) is not read_check
+    assert _guard(repo, "--tracked", **env)[0] == 0
 
 
 @pytest.mark.parametrize(
@@ -467,28 +475,7 @@ def test_staged_fold_files_are_also_read_as_pyyaml_reads_them(repo):
     hook also reads staged fold files with read_folds when a Python that can import va is found."""
     import sys
 
-    from va.folds import build_folds, write_folds
-
-    causes = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia"]
-    ids = [f"Adult{i}" for i in range(1, 301)]
-    strata = [causes[i % len(causes)] for i in range(len(ids))]
-    config = FoldConfig(public_strata=True, label_space=PUBLIC)
-    _, meta_path = write_folds(
-        build_folds(ids, strata, config=config), repo / "data" / "folds" / "folds_v1.csv"
-    )
-    lines = meta_path.read_text().splitlines()
-    start = lines.index("config:")
-    # A quoted value opened before the config block and closed after it: the line checks see a
-    # public config block, and PyYAML sees no config at all.
-    hidden = (
-        lines[:start]
-        + ["stratum_names_note: 'swallowed"]
-        + lines[start : start + 7]
-        + ["thin_strata: end'"]
-        + [line for line in lines[start + 7 :] if not line.startswith("thin_strata")]
-    )
-    meta_path.write_text("\n".join(hidden) + "\n")
-    _git(repo, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
+    _stage_hidden_config(repo)
 
     code, out = _guard(repo)
     assert code == 0 and "line by line only" in out
@@ -497,3 +484,68 @@ def test_staged_fold_files_are_also_read_as_pyyaml_reads_them(repo):
     code, out = _guard(repo, **python)
     assert code == 1 and "read_folds refuses it" in out
     assert _guard(repo, "--tracked", **python)[0] == 0  # CI's test job reads tracked fold files
+
+
+def _stage_hidden_config(root):
+    """Stage real write_folds output whose meta file hides the config block inside a quoted value
+    that spans lines: the line checks see a public config block, and PyYAML sees no config."""
+    from va.folds import build_folds, write_folds
+
+    causes = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia"]
+    ids = [f"Adult{i}" for i in range(1, 301)]
+    strata = [causes[i % len(causes)] for i in range(len(ids))]
+    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    _, meta_path = write_folds(
+        build_folds(ids, strata, config=config), root / "data" / "folds" / "folds_v1.csv"
+    )
+    lines = meta_path.read_text().splitlines()
+    start = lines.index("config:")
+    hidden = (
+        lines[:start]
+        + ["stratum_names_note: 'swallowed"]
+        + lines[start : start + 7]
+        + ["thin_strata: end'"]
+        + [line for line in lines[start + 7 :] if not line.startswith("thin_strata")]
+    )
+    meta_path.write_text("\n".join(hidden) + "\n")
+    _git(root, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
+
+
+def _python_wrapper(path, *, fail_reads=False):
+    """A stand-in project Python. With ``fail_reads`` it passes the guard's import probe but
+    exits 1, silently, when asked to read a fold file."""
+    import sys
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    run = f'exec "{sys.executable}" "$@"'
+    body = f'if [ "$2" = "import va.folds" ]; then {run}; fi\nexit 1' if fail_reads else run
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize("venv_in", ["main checkout", "worktree"])
+def test_the_guard_finds_a_project_python_from_a_worktree(repo, tmp_path_factory, venv_in):
+    """The guard looks for the worktree's own .venv, then the main checkout's (DATA_POLICY.md)."""
+    _git(repo, "add", "--", "scripts/check-no-data.sh")
+    _git(repo, "commit", "-qm", "guard")
+    worktree = tmp_path_factory.mktemp("worktree") / "checkout"
+    _git(repo, "worktree", "add", "-q", "--detach", str(worktree))
+    _stage_hidden_config(worktree)
+    _python_wrapper((repo if venv_in == "main checkout" else worktree) / ".venv" / "bin" / "python")
+    code, out = _guard(worktree, PYTHONPATH=str(ROOT / "src"))
+    assert code == 1 and "read_folds refuses it" in out
+
+
+def test_the_read_check_fails_closed_when_its_python_fails_silently(repo, tmp_path_factory):
+    """The guard fails closed: a reader that dies without a message must block the file."""
+    from va.folds import build_folds, write_folds
+
+    ids = [f"Adult{i}" for i in range(1, 301)]
+    strata = [["AIDS", "Malaria", "TB"][i % 3] for i in range(len(ids))]
+    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    write_folds(build_folds(ids, strata, config=config), repo / "data" / "folds" / "folds_v1.csv")
+    _git(repo, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
+    python = _python_wrapper(tmp_path_factory.mktemp("python") / "python", fail_reads=True)
+    code, out = _guard(repo, VA_GUARD_PYTHON=str(python), PYTHONPATH=str(ROOT / "src"))
+    assert code == 1 and "failed without a message" in out
