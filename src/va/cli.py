@@ -1,7 +1,7 @@
 """Command-line entry point.
 
-Inspection, fold-building and scoring commands. Arms run through ``va.cv.run_arm``, which has no
-command yet; ``va score`` reads what it stored.
+Inspection, fold-building, running and scoring commands. ``va run`` puts an arm through every
+fold of a fold file and stores its predictions; ``va score`` reads what it stored.
 
     va --version
     va labels list
@@ -10,6 +10,9 @@ command yet; ``va score`` reads what it stored.
     va labels verify rakai_study34 --data <csv> --column physician_cause --ignore Undetermined
     va folds build --data <data file> --label-space rakai_study34 --out <folder>/folds_v1.csv
     va folds show <path>/folds_v1.csv
+    va embed download
+    va embed narratives --data <data file> --label-space rakai_study34
+    va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
     va score --data <data file> --label-space rakai_study34 --folds <fold file> --results <folder>
     va synth format-twin --out <folder outside the repository>
     va selfcheck
@@ -19,7 +22,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
+import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import fields, is_dataclass
 from pathlib import Path
@@ -120,6 +126,37 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="a stored A1-A3 model id; repeat in tie-break order",
     )
 
+    embed = sub.add_parser("embed", help="the frozen narrative embedder P4.1 uses")
+    embed_sub = embed.add_subparsers(dest="embed_command", required=True)
+    embed_sub.add_parser(
+        "download", help="download e5-large-v2 at its pinned revision (about 1.34 GB)"
+    )
+    narratives = embed_sub.add_parser(
+        "narratives", help="embed a data file's labelled narratives into the cache"
+    )
+    narratives.add_argument("--data", required=True, help="the data file")
+    narratives.add_argument("--label-space", required=True, help="label space id")
+    narratives.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    narratives.add_argument(
+        "--cache", help="embedding cache folder (default ~/.cache/va/embeddings)"
+    )
+
+    run = sub.add_parser("run", help="run an arm through every fold and store its predictions")
+    run_sub = run.add_subparsers(dest="arm", required=True)
+    p4_1 = run_sub.add_parser(
+        "p4.1", help="P4.1: frozen e5-large-v2 embeddings plus the selected classifier"
+    )
+    p4_1.add_argument("--data", required=True, help="the data file")
+    p4_1.add_argument("--label-space", required=True, help="label space id")
+    p4_1.add_argument("--folds", required=True, help="the fold file")
+    p4_1.add_argument("--results", required=True, help="the result store's root folder")
+    p4_1.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    p4_1.add_argument("--cache", help="embedding cache folder (default ~/.cache/va/embeddings)")
+    p4_1.add_argument("--jobs", type=int, default=1, help="fits run in parallel (default 1)")
+    p4_1.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run of the same configuration"
+    )
+
     sub.add_parser("synth", help="build a stand-in dataset: va synth format-twin --out <folder>")
 
     sub.add_parser("selfcheck", help="run the null pipelines through the contract")
@@ -159,6 +196,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.codebook,
             args.family,
             args.comparator,
+        )
+
+    if args.command == "embed" and args.embed_command == "download":
+        return _embed_download()
+
+    if args.command == "embed" and args.embed_command == "narratives":
+        return _embed_narratives(args.data, args.label_space, args.codebook, args.cache)
+
+    if args.command == "run" and args.arm == "p4.1":
+        return _run_p4_1(
+            args.data,
+            args.label_space,
+            args.folds,
+            args.results,
+            args.codebook,
+            args.cache,
+            args.jobs,
+            args.overwrite,
         )
 
     if args.command == "synth":
@@ -378,6 +433,120 @@ def _score(
     except (ValueError, RunError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    return 0
+
+
+def _embed_download() -> int:
+    """Download the pinned embedder's files into the local model cache."""
+    from va.embeddings import MODEL_ID, REVISION, download_model
+
+    print(
+        f"downloading {MODEL_ID} at revision {REVISION[:8]}: model.safetensors (about 1.34 GB) "
+        "and its config and tokenizer files"
+    )
+    try:
+        path = download_model()
+    except (RuntimeError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"model files in {path}")
+    return 0
+
+
+def _embed_narratives(
+    data: str, label_space_name: str, codebook: str | None, cache_dir: str | None
+) -> int:
+    """Embed a data file's labelled narratives into the cache. It loads torch, so it runs alone."""
+    space = _load_label_space(label_space_name)
+    if space is None:
+        return 2
+    from va.embeddings import E5Embedder, EmbeddingCache
+
+    try:
+        dataset = load_dataset(data, space, codebook=codebook)
+        embedder = E5Embedder()
+        cache = EmbeddingCache(cache_dir)
+        narratives = [n for n in dataset.subset(dataset.labelled_ids).narratives() if n]
+        start = time.perf_counter()
+        new = cache.missing(narratives, embedder.spec)
+        cache.vectors(narratives, embedder)
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(
+        f"embedded {len(new)} new narratives ({len(set(narratives))} distinct in all) in "
+        f"{time.perf_counter() - start:.0f}s: {cache.path(embedder.spec)}"
+    )
+    return 0
+
+
+def _run_p4_1(
+    data: str,
+    label_space_name: str,
+    folds_path: str,
+    results: str,
+    codebook: str | None,
+    cache_dir: str | None,
+    jobs: int,
+    overwrite: bool,
+) -> int:
+    """Embed every labelled narrative once, run P4.1 through every fold, and store the run."""
+    space = _load_label_space(label_space_name)
+    if space is None:
+        return 2
+    from va.cv import run_arm
+    from va.embeddings import E5Embedder, EmbeddingCache
+    from va.pipelines.p4_1_embedding import FrozenEmbeddingClassifier
+    from va.store import save_arm_run
+
+    try:
+        dataset = load_dataset(data, space, codebook=codebook)
+        assignment = read_folds(folds_path)
+        check_fold_file(assignment, dataset)
+        embedder = E5Embedder()
+        cache = EmbeddingCache(cache_dir)
+        narratives = [n for n in dataset.subset(dataset.labelled_ids).narratives() if n]
+        start = time.perf_counter()
+        if cache.missing(narratives, embedder.spec):
+            # In its own process: the embedder loads torch, and XGBoost crashes beside torch.
+            command = [sys.executable, "-m", "va.cli", "embed", "narratives", "--data", data]
+            command += ["--label-space", label_space_name, "--cache", str(cache.directory)]
+            if codebook:
+                command += ["--codebook", codebook]
+            if subprocess.run(command).returncode != 0:
+                print("embedding the narratives failed", file=sys.stderr)
+                return 1
+        left = cache.missing(narratives, embedder.spec)
+        if left:
+            print(f"{len(left)} narratives still have no embedding", file=sys.stderr)
+            return 1
+        print(
+            f"embeddings for {len(narratives)} narratives of {len(dataset.labelled_ids)} labelled "
+            f"records ready in {time.perf_counter() - start:.0f}s: {cache.path(embedder.spec)}"
+        )
+        made = []
+
+        def make() -> FrozenEmbeddingClassifier:
+            arm = FrozenEmbeddingClassifier(space, embedder=embedder, cache=cache, n_jobs=jobs)
+            made.append(arm)
+            return arm
+
+        start = time.perf_counter()
+        arm_run = run_arm(make, dataset, assignment)
+        directory = save_arm_run(arm_run, results, overwrite=overwrite)
+        log = {"config": made[0].config(), "fits": [arm.selection_summary() for arm in made]}
+        (directory / "selection.json").write_text(
+            json.dumps(log, indent=2) + "\n", encoding="utf-8"
+        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    for fit in log["fits"]:
+        print(
+            f"{fit['fold_id']}: chose {fit['chosen']['name']}, agreement "
+            f"{fit['chosen_agreement']:.3f} on its selection folds"
+        )
+    print(f"stored {arm_run.model_id} in {time.perf_counter() - start:.0f}s under {directory}")
     return 0
 
 

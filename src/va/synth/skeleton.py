@@ -39,7 +39,6 @@ import math
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TypeVar
 
 import numpy as np
 
@@ -56,8 +55,6 @@ MATERNAL_BROAD = "Maternal causes of death"
 
 #: Age bands in which a woman can carry a maternal cause.
 REPRODUCTIVE_BANDS = frozenset({"15-29", "30-49"})
-
-K = TypeVar("K")
 
 
 class SkeletonError(ValueError):
@@ -79,7 +76,7 @@ class SkeletonRecord:
     latent_cause: str
 
 
-def apportion(weights: Mapping[K, float], n: int) -> dict[K, int]:
+def apportion[K](weights: Mapping[K, float], n: int) -> dict[K, int]:
     """Split ``n`` into whole counts proportional to ``weights`` (largest remainder).
 
     Ties in the remainder go to the key that comes first in ``weights``, so the result is
@@ -245,7 +242,7 @@ def _place_maternal(
     return [cause if cause is not None else next(others) for cause in placed]
 
 
-def _expand(counts: Mapping[K, int]) -> list[K]:
+def _expand[K](counts: Mapping[K, int]) -> list[K]:
     out: list[K] = []
     for key, count in counts.items():
         out.extend([key] * int(count))

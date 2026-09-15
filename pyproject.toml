@@ -7,7 +7,7 @@ name = "va"
 version = "0.1.0"
 description = "Multi-modal cause-of-death assignment for verbal autopsy: evaluation harness and pipeline arms A1-A7"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = { text = "MIT" }
 dependencies = [
     "numpy>=1.26",
@@ -22,6 +22,16 @@ dev = [
 # Building the synthetic format twin: reads InterVA-4's probbase3.rda without R.
 synth = [
     "rdata>=1.1,<2",
+]
+# The classifier selector P3 and P4.1 share: penalised regression, Random Forest, XGBoost, MLP.
+classifiers = [
+    "scikit-learn>=1.9",
+    "xgboost>=3.4",
+]
+# P4.1's frozen narrative embedder: e5-large-v2 through sentence-transformers, on the CPU.
+embed = [
+    "sentence-transformers>=6.0",
+    "torch>=2.14",
 ]
 
 [project.scripts]

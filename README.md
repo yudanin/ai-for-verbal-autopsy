@@ -25,6 +25,10 @@ What exists:
   fold boundaries checked
 - `va/store.py` — prediction sets on disk, outside the repository
 - `va/score.py` — scoring in both runs, the comparator pick, and the H1 and H5 decisions
+- `va/classifiers.py` — the four-family classifier selector P3 and P4.1 share: random search,
+  selected inside each fold
+- `va/embeddings.py` — frozen e5-large-v2 narrative embeddings, cached outside the repository
+- `va/pipelines/p4_1_embedding.py` — P4.1, frozen embeddings plus the selected classifier
 - `label_spaces/rakai_study34.yaml` — the study's 34 causes (Table 3), unverified
 - data policy enforced by a pre-commit hook and a CI job
 
@@ -50,13 +54,15 @@ src/va/          the package. `src/` is a build-layout directory and is never im
   cv.py          the cross-validation runner
   store.py       prediction sets on disk, outside the repository
   score.py       scoring, the comparator pick, and the H1 and H5 decisions
+  classifiers.py the classifier selector P3 and P4.1 share
+  embeddings.py  frozen narrative embeddings and their cache
   paths.py       refuses record-level output inside the repository
   policy.py      the single abstention policy
   report.py      tables and card renders (M4)
   cli.py
   metrics/       csmf, agreement, calibration, inference
   synth/         stand-in generators: the format twin (docs/stand-ins/format-twin.md)
-  pipelines/     base.py, null.py, then p1_interva.py … p7_ensemble.py
+  pipelines/     base.py, null.py, p4_1_embedding.py, then the other arms, one file each
 tests/
 ```
 
@@ -78,12 +84,16 @@ exists to prevent.
 ## Setup
 
 ```bash
-uv sync --extra dev
+uv sync --extra dev             # add --extra classifiers --extra embed to run P4.1
 ./scripts/install-hooks.sh    # once per clone; git does not transfer hooks
 uv run pytest
 uv run va selfcheck
 uv run va folds show <path>/folds_v1.csv       # once a fold file exists
+uv run va embed download                       # P4.1's embedder, about 1.34 GB, once
+uv run va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
 ```
+
+The project needs Python 3.12 or newer.
 
 `install-hooks.sh` is not optional. It installs the data guard described in
 [DATA_POLICY.md](DATA_POLICY.md): record-level VA data never enters git history.
