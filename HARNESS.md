@@ -123,11 +123,13 @@ committed fold file only when its meta file names a public label space
 `write_folds` writes. DATA_POLICY.md lists the guard's full rule, what it cannot check, and the
 stratum-name rules `validate_folds` applies.
 
-**Holdout size is 20% by default and is a pre-registration decision, not a default to
-inherit.** At n = 876 it costs about 175 labels; if the 876/236 question resolves to 640,
-it costs 128 and leaves 512 for everything else — including the H1 and H5 decisions, which
-use only the non-holdout records (§2). Confirm the number before the first fold file is cut,
-because re-cutting folds mid-study breaks the pairing this section exists to protect.
+**Holdout size: 20%, pre-registered.** At n = 876 it costs about 175 labels; if the 876/236
+question resolves to 640, it costs 128 and leaves 512 for everything else — including the H1
+and H5 decisions, which use only the non-holdout records (§2). A smaller holdout buys little: at
+n = 876, no holdout at all lowers the superiority threshold only from 9.9 to 9.2 points, and no
+affordable size makes the holdout confirmation precise enough to test the 3-point margin. Its
+job is an untouched check of the final model. The size is fixed before the first fold file is
+cut, because re-cutting folds mid-study breaks the pairing this section exists to protect.
 
 ## 4. Abstention and thresholds
 
