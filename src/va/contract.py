@@ -114,9 +114,10 @@ class Provenance:
     def identity(self) -> tuple[str, ...]:
         """The fields a single prediction set must agree on.
 
-        ``abstention_policy`` is in here because the out-of-fold matrix is a meta-learner's
-        training input: stitching a thresholded part together with an unthresholded one
-        would train P6.1 or P7 on rows scored under two different rules.
+        ``abstention_policy`` and ``fold_scheme_hash`` are in here because the out-of-fold
+        matrix is a meta-learner's training input: stitching a thresholded part together with an
+        unthresholded one, or parts held out under two fold schemes, would train P6.1 or P7 on
+        rows that are not one out-of-fold matrix.
         """
         return (
             self.model_id,
@@ -126,6 +127,7 @@ class Provenance:
             self.stage.value,
             self.config_hash,
             str(self.prompt_hash),
+            str(self.fold_scheme_hash),
             str(self.abstention_policy),
         )
 
@@ -263,8 +265,8 @@ def stack_oof(
 
     This is the object a meta-learner (P6.1, P7) trains on: row *i* is the probability
     vector for record *i* from a model that did not see record *i*. Every part must be
-    stage OOF, from the same model and config, and no record may appear twice — a record
-    predicted by two folds means the fold file is broken.
+    stage OOF, from the same model, config and fold scheme, and no record may appear twice —
+    a record predicted by two folds means the fold file is broken.
     """
     if not parts:
         raise ContractError("stack_oof needs at least one part")
@@ -286,7 +288,7 @@ def stack_oof(
             else ""
         )
         raise ContractError(
-            "stack_oof parts disagree on model/config/label space/abstention policy: "
+            "stack_oof parts disagree on model/config/label space/fold scheme/abstention policy: "
             f"{len(identities)} distinct provenances{detail}"
         )
 

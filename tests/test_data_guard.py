@@ -21,7 +21,7 @@ SCRIPT = ROOT / "scripts" / "check-no-data.sh"
 PUBLIC = "phmrc_adult_gs34"
 # A meta file in write_folds form, for a scheme with two outer folds, as FOLD_CSV has.
 META = (
-    "version: 1\nhash: abc\nconfig:\n  n_outer: 2\n  n_inner: 5\n  holdout_fraction: 0.2\n"
+    "version: 2\nhash: abc\nconfig:\n  n_outer: 2\n  n_inner: 5\n  holdout_fraction: 0.2\n"
     "  seed: 0\n  public_strata: false\n  label_space: {label}\n"
 )
 FOLD_CSV = "record_id,group,stratum_code,holdout,outer,inner_o0,inner_o1\nr1,r1,0,0,0,,0\n"
@@ -351,7 +351,7 @@ def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_
         META.format(label=PUBLIC) + "config:\n  n_outer: 3\n",
         # PyYAML keeps the last of two config entries; this one declares no label space.
         META.format(label=PUBLIC) + "config: {label_space: null}\n",
-        "version: 1\nconfig: {n_outer: 2, n_inner: 5, holdout_fraction: 0.2, seed: 0, "
+        "version: 2\nconfig: {n_outer: 2, n_inner: 5, holdout_fraction: 0.2, seed: 0, "
         f"public_strata: false, label_space: {PUBLIC}}}\n",
         META.format(label=PUBLIC) + "hash: def\n",
         META.format(label=PUBLIC) + "  seed: 1\n",
@@ -364,13 +364,13 @@ def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_
         META.format(label=PUBLIC + " # public"),
         META.format(label=PUBLIC) + "-notes: rhsp-1\n",
         "---\n" + META.format(label=PUBLIC),
-        "version: 1\nhash: abc\n",
-        META.format(label=PUBLIC).replace("version: 1\nhash: abc\n", ""),
+        "version: 2\nhash: abc\n",
+        META.format(label=PUBLIC).replace("version: 2\nhash: abc\n", ""),
         META.format(label=PUBLIC).replace("hash: abc\n", ""),
-        META.format(label=PUBLIC).replace("version: 1\n", ""),
+        META.format(label=PUBLIC).replace("version: 2\n", ""),
         META.format(label=PUBLIC).replace("  seed: 0\n", "  seed: 0 # rhsp extract, 2026\n"),
-        "version: 1\nconfig:\n  n_outer: 5\n    label_space: phmrc_adult_gs34\n",
-        "version: 1\nconfig:\n  n_outer: 5\nthin_strata:\n  label_space: phmrc_adult_gs34\n",
+        "version: 2\nconfig:\n  n_outer: 5\n    label_space: phmrc_adult_gs34\n",
+        "version: 2\nconfig:\n  n_outer: 5\nthin_strata:\n  label_space: phmrc_adult_gs34\n",
     ],
     ids=[
         "unknown key",
@@ -605,3 +605,28 @@ def test_an_unusable_va_guard_python_is_named(repo):
     code, out = _guard(repo, VA_GUARD_PYTHON="/no/such/python", PYTHONPATH=str(ROOT / "src"))
     assert "VA_GUARD_PYTHON (/no/such/python) cannot import va" in out
     assert code == 0 and "line by line only" in out
+
+
+def test_va_guard_python_may_name_a_command_on_path(repo, tmp_path_factory):
+    """VA_GUARD_PYTHON=python3 is a usual way to name a Python, so the guard resolves a bare name
+    on PATH (DATA_POLICY.md)."""
+    _stage_hidden_config(repo)
+    bin_dir = tmp_path_factory.mktemp("bin")
+    _python_wrapper(bin_dir / "guard-python")
+    code, out = _guard(
+        repo,
+        VA_GUARD_PYTHON="guard-python",
+        PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        PYTHONPATH=str(ROOT / "src"),
+    )
+    assert code == 1 and "read_folds refuses it" in out
+    assert "cannot import va" not in out
+
+
+def test_an_unusable_va_guard_python_is_named_when_the_venv_reads(repo):
+    """The note is not only for the case where no Python is found: the .venv still reads."""
+    _stage_hidden_config(repo)
+    _python_wrapper(repo / ".venv" / "bin" / "python")
+    code, out = _guard(repo, VA_GUARD_PYTHON="/no/such/python", PYTHONPATH=str(ROOT / "src"))
+    assert "VA_GUARD_PYTHON (/no/such/python) cannot import va" in out
+    assert code == 1 and "read_folds refuses it" in out

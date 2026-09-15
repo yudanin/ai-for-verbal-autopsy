@@ -701,6 +701,14 @@ def test_the_decisions_do_not_depend_on_record_or_key_order():
             ),
             "one fold scheme",
         ),
+        (
+            lambda v, c, t: (
+                {name: _with_scheme(s, "  ") for name, s in v.items()},
+                _with_scheme(c, "  "),
+                t,
+            ),
+            "one fold scheme",
+        ),
         (lambda v, c, t: (v, c, {r: t[r] for r in list(t)[1:]}), "no reference cause"),
         (lambda v, c, t: ({"P6.1": v["P6.1"]}, c, t), "exactly the A6 variants"),
     ],
@@ -713,6 +721,7 @@ def test_the_decisions_do_not_depend_on_record_or_key_order():
         "an abstained record under answer-always",
         "another fold scheme",
         "no fold scheme",
+        "a blank fold scheme",
         "a reference missing",
         "one variant",
     ],

@@ -231,6 +231,23 @@ def test_stack_oof_rejects_mixed_models():
         stack_oof([fold_part(["a", "b"], "f1"), other], SPACE)
 
 
+def test_stack_oof_refuses_parts_from_different_fold_schemes():
+    """Parts held out under two fold schemes are not one out-of-fold matrix, and the stacked set
+    would record the first part's hash for every row."""
+
+    def part(ids, fold_id, scheme):
+        return PredictionSet(
+            record_ids=ids,
+            probs=np.full((len(ids), len(SPACE)), 1.0 / len(SPACE)),
+            provenance=provenance(Stage.OOF, fold_id=fold_id, fold_scheme_hash=scheme),
+        )
+
+    with pytest.raises(ContractError, match="fold scheme"):
+        stack_oof([part(["a", "b"], "f1", "scheme-A"), part(["c", "d"], "f2", "scheme-B")], SPACE)
+    same = [part(["a", "b"], "f1", "scheme-A"), part(["c", "d"], "f2", "scheme-A")]
+    assert stack_oof(same, SPACE).provenance.fold_scheme_hash == "scheme-A"
+
+
 def test_stack_oof_rejects_incomplete_coverage():
     with pytest.raises(ContractError, match="coverage mismatch"):
         stack_oof([fold_part(["a", "b"], "f1")], SPACE, expected_records=["a", "b", "c"])

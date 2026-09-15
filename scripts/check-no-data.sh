@@ -20,9 +20,9 @@
 # What the line checks cannot check: the cell values of a fold file, the values in its meta file
 # outside the config block, a quoted meta value that spans lines, and where its records come
 # from. For the quoted value, --staged mode also reads each staged fold file with read_folds when
-# a Python that can import va is available (VA_GUARD_PYTHON, the repository's .venv, or for a
-# worktree the main checkout's .venv), and tests/test_folds.py reads every fold file in
-# data/folds/ the same way in CI.
+# a Python that can import va is available (VA_GUARD_PYTHON, a path or a command on PATH; the
+# repository's .venv; or for a worktree the main checkout's .venv), and tests/test_folds.py reads
+# every fold file in data/folds/ the same way in CI.
 #
 # Both modes read what git commits - the index - not the working copy, so a file edited
 # after `git add` cannot hide what is staged.
@@ -219,16 +219,18 @@ fold_csv_problem() {
   fi
 }
 
-# A Python that can import va, for reading staged fold files as PyYAML does. Prints its path, or
-# nothing. VA_GUARD_PYTHON comes first; then the repository's .venv, or, in a worktree, the main
-# checkout's.
+# A Python that can import va, for reading staged fold files as PyYAML does. Prints it as given,
+# or nothing. VA_GUARD_PYTHON comes first, and may be a path or a command on PATH such as
+# python3; then the repository's .venv, or, in a worktree, the main checkout's.
 find_fold_python() {
-  local top common candidate
+  local top common candidate resolved
   top=$(git rev-parse --show-toplevel)
   common=$(git rev-parse --path-format=absolute --git-common-dir)
   for candidate in "${VA_GUARD_PYTHON:-}" "$top/.venv/bin/python" "${common%/.git}/.venv/bin/python"; do
-    if [ -n "$candidate" ] && [ -x "$candidate" ] &&
-      PYTHONPATH="$top/src${PYTHONPATH:+:$PYTHONPATH}" "$candidate" -c "import va.folds" >/dev/null 2>&1; then
+    [ -n "$candidate" ] || continue
+    resolved=$(command -v -- "$candidate" 2>/dev/null) || continue
+    if [ -x "$resolved" ] &&
+      PYTHONPATH="$top/src${PYTHONPATH:+:$PYTHONPATH}" "$resolved" -c "import va.folds" >/dev/null 2>&1; then
       echo "$candidate"
       return
     fi

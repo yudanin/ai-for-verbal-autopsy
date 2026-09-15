@@ -65,9 +65,10 @@ prediction's records equal `outer_test(k)`, that a DEV set excludes holdout ids,
 holdout is touched once. `fold_scheme_hash` is carried, but nothing compares it against a
 `FoldAssignment.hash`. `validate(expected_records=…)` is the primitive for all of it; the
 glue arrives with the runner in M3. Until then the guarantee is a convention, and this
-paragraph exists so it is not mistaken for a check. The one place that already checks more is
-§6: `h1_decision()` and `h5_decision()` refuse sets that are not outer-fold sets of the no-cutoff
-run, that hold an abstained record, that cover different records, or that do not share one
+paragraph exists so it is not mistaken for a check. Two places already check more.
+`stack_oof()` refuses out-of-fold parts that do not share one `fold_scheme_hash`. In §6,
+`h1_decision()` and `h5_decision()` refuse sets that are not outer-fold sets of the no-cutoff run,
+that hold an abstained record, that cover different records, or that do not share one non-blank
 `fold_scheme_hash`.
 
 ## 3. Folds
@@ -77,7 +78,8 @@ and a hash — under `data/folds/` for a public label space, and beside the data
 working tree, for the RHSP extract (see the stratum column below). Every pipeline card cites
 the same hash, which is what makes A6 − A3 a paired difference with a confidence interval
 rather than two unrelated numbers. Implemented in `va/folds.py`; `va folds show <path>` prints
-any fold file, and reading one re-checks its hash.
+any fold file, and reading one re-checks its hash. The `N` in `folds_vN` numbers the scheme; the
+`version` in the meta file is the file format (`FOLD_FILE_VERSION`), a separate number.
 
 "Generated once" is enforced, not merely stated: `write_folds()` refuses to overwrite an
 existing scheme unless asked explicitly. Replacing a file already cited by a card, or already

@@ -651,7 +651,7 @@ def read_folds(path: str | Path) -> FoldAssignment:
         raise FoldError(f"{meta_path.name} has key(s) write_folds never writes: {unknown[:5]}")
     if meta["version"] != FOLD_FILE_VERSION:
         raise FoldError(
-            f"{meta_path.name} is fold-file version {meta['version']}, this code reads "
+            f"{meta_path.name} is fold-file version {meta['version']!r}, this code reads "
             f"version {FOLD_FILE_VERSION}. Columns and hash payload may differ between "
             "versions, so reading it here could misparse silently."
         )

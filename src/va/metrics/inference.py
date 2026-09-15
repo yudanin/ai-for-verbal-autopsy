@@ -293,7 +293,7 @@ def h1_decision(
     ``predictions`` maps each member of :data:`H1_FAMILY` to its pooled outer-fold prediction
     set, and ``comparator`` is the pooled comparator set, each outer fold's pick. Every set is
     checked against the contract, and must be a ``Stage.OUTER`` set from the no-cutoff run
-    (``ANSWER_ALWAYS``, HARNESS.md §6) with no abstained record, under one shared
+    (``ANSWER_ALWAYS``, HARNESS.md §6) with no abstained record, under one shared, non-blank
     ``fold_scheme_hash``, covering the same records, each with a reference cause in ``truth``.
     Records are aligned by sorted record id, so neither the order within each set nor the order
     of the mapping can move a verdict. A record scores 1.0 where the set's top cause
@@ -421,7 +421,8 @@ def _decision_sets(
             abstain=predictions.abstain[order],
         )
     schemes = {predictions.provenance.fold_scheme_hash for predictions in sets.values()}
-    if None in schemes or len(schemes) != 1:
+    # A blank hash names no scheme, as a blank fold_id names no fold for Provenance.
+    if len(schemes) != 1 or not (next(iter(schemes)) or "").strip():
         raise MetricError(
             f"{hypothesis} needs every arm scored under one fold scheme; the sets carry "
             f"fold_scheme_hash {sorted(map(str, schemes))}"

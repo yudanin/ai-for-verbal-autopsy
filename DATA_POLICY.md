@@ -71,10 +71,11 @@ PyYAML reads them, and refuse one whose label space is not public (`fold_file_co
 `va/folds.py`):
 
 - the pre-commit hook reads every staged fold file from the index, when a Python that can import
-  `va` is available (`VA_GUARD_PYTHON`, the repository's `.venv`, or for a worktree the main
-  checkout's `.venv`, in that order; a `VA_GUARD_PYTHON` that cannot import `va` is skipped with a
-  note). The read imports the checkout's own `src/`, and a read that fails for any reason blocks
-  the commit. Without such a Python, the hook says it checked line by line only;
+  `va` is available (`VA_GUARD_PYTHON`, a path or a command on `PATH`; the repository's `.venv`;
+  or for a worktree the main checkout's `.venv`; in that order). A `VA_GUARD_PYTHON` that cannot
+  import `va` is skipped with a note. The read imports the checkout's own `src/`, and a read that
+  fails for any reason blocks the commit. Without such a Python, the hook says it checked line by
+  line only;
 - a test that CI runs (`test_every_fold_file_in_the_repository_reads_back_as_public` in
   `tests/test_folds.py`) reads every fold file in `data/folds/`. CI runs after a push, so a
   failure there means the file has already reached GitHub: handle it as data committed anyway

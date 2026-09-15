@@ -496,11 +496,17 @@ def test_one_group_per_stratum_still_fills_every_fold():
 # -- the meta file ------------------------------------------------------------------
 
 
-def test_a_future_fold_file_version_is_refused(tmp_path):
+@pytest.mark.parametrize(
+    "line, shown",
+    [("version: 3", "fold-file version 3,"), ("version: '2'", "fold-file version '2',")],
+    ids=["a future version", "a version written as a string"],
+)
+def test_a_fold_file_of_another_version_is_refused(tmp_path, line, shown):
+    """The message shows the version as read, so a string '2' does not read as version 2."""
     ids, strata = make_population(n=120)
     csv_path, meta_path = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
-    meta_path.write_text(meta_path.read_text().replace("version: 2", "version: 3"))
-    with pytest.raises(FoldError, match="fold-file version 3"):
+    meta_path.write_text(meta_path.read_text().replace("version: 2", line))
+    with pytest.raises(FoldError, match=shown):
         read_folds(csv_path)
 
 
@@ -916,28 +922,51 @@ def test_the_repository_fold_file_check_refuses_private_and_unreadable_files(tmp
 
 
 def test_the_fold_hash_of_a_fixed_scheme_is_pinned():
-    """A cited hash must mean the same scheme for good. Any change to the hash payload changes
-    this value and needs a new FOLD_FILE_VERSION, so an older file is refused by its version
-    instead of being reported as changed (HARNESS.md §3)."""
-    from va.folds import FOLD_FILE_VERSION
+    """A cited hash must mean the same scheme for good. The scheme is written out row by row, so
+    only a change to the hash payload moves this value. Such a change needs a new
+    FOLD_FILE_VERSION, so an older file is refused by its version instead of being reported as
+    changed (HARNESS.md §3). A change to where build_folds places records needs no new version:
+    files already written still read back."""
+    from va.folds import FOLD_FILE_VERSION, FoldAssignment, Row
 
-    ids = [f"r{i}" for i in range(12)]
-    strata = ["AIDS", "TB", "Malaria"] * 4
-    groups = [f"g{i}" for i in range(12)]
-    groups[1] = groups[0]  # one mixed group: AIDS and TB
-    config = FoldConfig(
-        n_outer=2, n_inner=2, holdout_fraction=0.0, seed=0, public_strata=True, label_space=PUBLIC
+    na = NOT_APPLICABLE
+    # record, group, stratum code (AIDS, Malaria, TB), outer fold, inner folds; g0 is mixed
+    table = [
+        ("r0", "g0", 0, 0, (na, 0)),
+        ("r1", "g0", 2, 0, (na, 0)),
+        ("r2", "g2", 1, 1, (1, na)),
+        ("r3", "g3", 0, 1, (1, na)),
+        ("r4", "g4", 2, 0, (na, 1)),
+        ("r5", "g5", 1, 0, (na, 1)),
+        ("r6", "g6", 0, 1, (0, na)),
+        ("r7", "g7", 2, 1, (1, na)),
+        ("r8", "g8", 1, 1, (0, na)),
+        ("r9", "g9", 0, 0, (na, 1)),
+        ("r10", "g10", 2, 1, (0, na)),
+        ("r11", "g11", 1, 0, (na, 0)),
+    ]
+    assignment = FoldAssignment(
+        rows=tuple(Row(r, g, code, False, outer, inner) for r, g, code, outer, inner in table),
+        config=FoldConfig(
+            n_outer=2,
+            n_inner=2,
+            holdout_fraction=0.0,
+            seed=0,
+            public_strata=True,
+            label_space=PUBLIC,
+        ),
+        stratum_names=("AIDS", "Malaria", "TB"),
+        mixed_groups=("g0",),
     )
-    assignment = build_folds(ids, strata, groups=groups, config=config)
+    validate_folds(assignment)  # a scheme the reader accepts, not only a hash input
     assert FOLD_FILE_VERSION == 2
-    assert assignment.mixed_groups == ("g0",)
     assert assignment.hash == "812850d40af8cabf"
 
 
 @pytest.mark.parametrize(
     "mixed",
-    [("g1", "g0"), ("g0", "g1", "g2"), ("g1",)],
-    ids=["reversed", "a group that is not mixed", "a mixed group left out"],
+    [("g1", "g0"), ("g0", "g1", "g2"), ("g1",), ("g0", "g0", "g1")],
+    ids=["reversed", "a group that is not mixed", "a mixed group left out", "a repeated entry"],
 )
 def test_mixed_groups_must_be_exactly_the_groups_with_several_strata(mixed):
     """Like the stratum names, the mixed-group list is written to the meta file and hashed, so it
@@ -952,3 +981,24 @@ def test_mixed_groups_must_be_exactly_the_groups_with_several_strata(mixed):
     assert assignment.mixed_groups == ("g0", "g1")
     with pytest.raises(FoldError, match="mixed_groups"):
         validate_folds(replace(assignment, mixed_groups=mixed))
+
+
+def test_a_mixed_group_in_the_holdout_must_be_listed_too():
+    """build_folds lists mixed groups over every record, the holdout included, and so does the
+    check: a data-quality problem in the holdout is still one. The seed is searched for, so the
+    test does not depend on where build_folds places records."""
+    from dataclasses import replace
+
+    ids = [f"r{i:02d}" for i in range(40)]
+    strata = ["Malaria", "TB"] + ["Malaria"] * 19 + ["Stroke"] * 19
+    groups = ["mix", "mix"] + [f"s{i:02d}" for i in range(38)]
+    for seed in range(50):
+        config = FoldConfig(n_outer=2, n_inner=2, holdout_fraction=0.5, seed=seed)
+        assignment = build_folds(ids, strata, groups=groups, config=config)
+        if "r00" in assignment.holdout_ids:
+            break
+    else:
+        pytest.fail("no seed put the mixed group in the holdout")
+    assert assignment.mixed_groups == ("mix",)
+    with pytest.raises(FoldError, match="mixed_groups"):
+        validate_folds(replace(assignment, mixed_groups=()))
