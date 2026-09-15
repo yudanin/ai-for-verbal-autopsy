@@ -237,9 +237,9 @@ def paired_csmf_difference(
     this feeds the H5 decision, and a set scored against a reordered cause list would
     otherwise give a plausible number. Both arms must cover the same records; B is reordered
     to match A if needed, so the comparison stays paired. ``level`` defaults to
-    :data:`H5_LEVEL`, the level H5 is decided on. Near −5 points another seed, replicate count or
-    method can move H5, so :func:`h5_decision` calls it with the pre-registered method, level,
-    replicate count and seed.
+    :data:`H5_LEVEL`, the level H5 is decided on. Near −5 points another seed, replicate count,
+    method or record order can move H5, so :func:`h5_decision` calls it with the pre-registered
+    method, level, replicate count and seed, on sets aligned to sorted record ids.
     """
     validate(predictions_a, label_space)
     validate(predictions_b, label_space)
@@ -447,8 +447,9 @@ def _h1_decision_scores(
 
     Not the pre-registered entry point: it takes the replicate count and seed, which
     :func:`h1_decision` fixes, so the power simulation and the tests can run many studies
-    quickly. Near a bar another seed can flip a verdict, and with 80 replicates or fewer the
-    ``1 / n_bootstrap`` floor on the p-value makes superiority impossible.
+    quickly. Near a bar another seed or record order can flip a verdict, and with 80 replicates or
+    fewer the ``1 / n_bootstrap`` floor on the p-value makes superiority impossible.
+    :func:`h1_decision` passes scores in sorted record-id order.
     """
     if set(variant_scores) != set(H1_FAMILY):
         raise MetricError(

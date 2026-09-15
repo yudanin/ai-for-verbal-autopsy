@@ -204,6 +204,7 @@ def test_input_order_does_not_change_the_scheme():
     a = build_folds([i for i, _ in pairs], [s for _, s in pairs])
     b = build_folds([i for i, _ in shuffled], [s for _, s in shuffled])
     assert {r.record_id: r.outer for r in a.rows} == {r.record_id: r.outer for r in b.rows}
+    assert a.hash == b.hash  # rows are hashed in sorted record-id order
 
 
 def test_changing_a_knob_changes_the_hash():

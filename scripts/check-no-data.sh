@@ -247,7 +247,10 @@ fold_read_problem() {
     'import sys; from va.folds import fold_file_commit_problem as f; r = f(sys.argv[1]); print(r or ""); sys.exit(1 if r else 0)' \
     "$tmp/${csv##*/}" 2>&1); then
     out=${out//$'\n'/ }
-    echo "${out:-the fold-file reader failed without a message}"
+    if [[ -z ${out//[[:space:]]/} ]]; then
+      out="the fold-file reader failed without a message"
+    fi
+    echo "$out"
   fi
   rm -rf "$tmp"
 }

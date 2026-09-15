@@ -175,7 +175,8 @@ class FoldAssignment:
     @property
     def hash(self) -> str:
         """Stable hash over the assignment, the config, the stratum names and the mixed groups.
-        Cited by every pipeline card.
+        Cited by every pipeline card. Rows are hashed in sorted record-id order, so the same
+        assignment has the same hash whatever order its records were passed in.
 
         The meta file's derived counts (``n_records``, ``n_holdout``, ``thin_strata``,
         ``holdout_missing_strata``) are not hashed; :func:`read_folds` recomputes them and
@@ -187,7 +188,7 @@ class FoldAssignment:
             "mixed_groups": list(self.mixed_groups),
             "rows": [
                 [r.record_id, r.group, r.stratum_code, r.holdout, r.outer, list(r.inner)]
-                for r in self.rows
+                for r in sorted(self.rows, key=lambda row: row.record_id)
             ],
         }
         blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))

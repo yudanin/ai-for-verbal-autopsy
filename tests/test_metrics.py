@@ -505,12 +505,12 @@ def test_holms_second_step_can_win_while_the_interval_includes_the_margin():
         assert result.interval == paired_bootstrap(family[name], comparator, **same)
 
 
-def _decision_arms(n=120, seed=0):
+def _decision_arms(n=120, seed=0, id_format="r{i:03d}"):
     """Two A6 variants and a comparator as pooled outer-fold sets from the no-cutoff run."""
     from va.policy import ANSWER_ALWAYS
 
     rng = np.random.default_rng(seed)
-    ids = tuple(f"r{i:03d}" for i in range(n))
+    ids = tuple(id_format.format(i=i) for i in range(n))
     truth = {r: SPACE4.causes[i % len(SPACE4)] for i, r in enumerate(ids)}
 
     def arm(model_id, bias):
@@ -540,6 +540,18 @@ def _shuffled(predictions, seed=1):
     from dataclasses import replace
 
     order = np.random.default_rng(seed).permutation(len(predictions))
+    return replace(
+        predictions,
+        record_ids=tuple(predictions.record_ids[i] for i in order),
+        probs=predictions.probs[order],
+        abstain=predictions.abstain[order],
+    )
+
+
+def _in_sorted_order(predictions):
+    from dataclasses import replace
+
+    order = sorted(range(len(predictions)), key=lambda i: predictions.record_ids[i])
     return replace(
         predictions,
         record_ids=tuple(predictions.record_ids[i] for i in order),
@@ -584,17 +596,15 @@ def _first(predictions, n):
 
 def test_h1_decision_scores_top_causes_on_aligned_records_at_the_constants():
     """h1_decision is the score-level decision at N_BOOTSTRAP and BOOTSTRAP_SEED, on top-cause
-    agreement, with records aligned by id whatever order each set is in."""
+    agreement, in sorted record-id order whatever order each set is in. The ids are unpadded
+    (r1, r2, r10), so a different sort order gives a different result."""
     from va.metrics import BOOTSTRAP_SEED, N_BOOTSTRAP
 
-    variants, comparator, truth = _decision_arms()
+    variants, comparator, truth = _decision_arms(id_format="r{i}")
 
     def scores(predictions):
-        causes = predictions.top_cause(SPACE4)
-        return np.array(
-            [c == truth[r] for c, r in zip(causes, predictions.record_ids, strict=True)],
-            dtype=float,
-        )
+        causes = dict(zip(predictions.record_ids, predictions.top_cause(SPACE4), strict=True))
+        return np.array([causes[r] == truth[r] for r in sorted(truth)], dtype=float)
 
     expected = _h1_decision_scores(
         {name: scores(p) for name, p in variants.items()},
@@ -616,11 +626,11 @@ def test_h5_decision_is_the_csmf_interval_at_the_pre_registered_constants():
         paired_csmf_difference,
     )
 
-    variants, comparator, truth = _decision_arms()
+    variants, comparator, truth = _decision_arms(id_format="r{i}")
     results = h5_decision(variants, _shuffled(comparator), truth, SPACE4)
     for name, predictions in variants.items():
         interval = paired_csmf_difference(
-            predictions,
+            _in_sorted_order(predictions),
             comparator,
             truth,
             SPACE4,

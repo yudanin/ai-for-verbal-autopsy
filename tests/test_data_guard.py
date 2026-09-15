@@ -511,34 +511,69 @@ def _stage_hidden_config(root):
     _git(root, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
 
 
-def _python_wrapper(path, *, fail_reads=False):
-    """A stand-in project Python. With ``fail_reads`` it passes the guard's import probe but
-    exits 1, silently, when asked to read a fold file."""
+def _python_wrapper(path, *, fail_reads=False, output="", extra_path=None):
+    """A stand-in project Python. With ``fail_reads`` it passes the guard's import probe but,
+    when asked to read a fold file, prints ``output`` and exits 1. ``extra_path`` goes after any
+    PYTHONPATH the caller sets, the way an installed package would."""
     import sys
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    run = f'exec "{sys.executable}" "$@"'
-    body = f'if [ "$2" = "import va.folds" ]; then {run}; fi\nexit 1' if fail_reads else run
+    path_env = f'PYTHONPATH="${{PYTHONPATH:+$PYTHONPATH:}}{extra_path}" ' if extra_path else ""
+    run = f'{path_env}exec "{sys.executable}" "$@"'
+    if fail_reads:
+        body = (
+            f"if [ \"$2\" = \"import va.folds\" ]; then {run}; fi\nprintf '%s' '{output}'\nexit 1"
+        )
+    else:
+        body = run
     path.write_text(f"#!/bin/sh\n{body}\n")
     path.chmod(0o755)
     return path
 
 
-@pytest.mark.parametrize("venv_in", ["main checkout", "worktree"])
+@pytest.mark.parametrize("venv_in", ["main checkout", "worktree", "both"])
 def test_the_guard_finds_a_project_python_from_a_worktree(repo, tmp_path_factory, venv_in):
-    """The guard looks for the worktree's own .venv, then the main checkout's (DATA_POLICY.md)."""
+    """The guard looks for the worktree's own .venv first, then the main checkout's
+    (DATA_POLICY.md). With both present, a failing main-checkout Python must not be used."""
     _git(repo, "add", "--", "scripts/check-no-data.sh")
     _git(repo, "commit", "-qm", "guard")
     worktree = tmp_path_factory.mktemp("worktree") / "checkout"
     _git(repo, "worktree", "add", "-q", "--detach", str(worktree))
     _stage_hidden_config(worktree)
-    _python_wrapper((repo if venv_in == "main checkout" else worktree) / ".venv" / "bin" / "python")
+    if venv_in in ("worktree", "both"):
+        _python_wrapper(worktree / ".venv" / "bin" / "python")
+    if venv_in in ("main checkout", "both"):
+        _python_wrapper(repo / ".venv" / "bin" / "python", fail_reads=venv_in == "both")
     code, out = _guard(worktree, PYTHONPATH=str(ROOT / "src"))
     assert code == 1 and "read_folds refuses it" in out
 
 
-def test_the_read_check_fails_closed_when_its_python_fails_silently(repo, tmp_path_factory):
-    """The guard fails closed: a reader that dies without a message must block the file."""
+def test_va_guard_python_comes_before_the_repositorys_venv(repo, tmp_path_factory):
+    _stage_hidden_config(repo)
+    _python_wrapper(repo / ".venv" / "bin" / "python", fail_reads=True)
+    python = _python_wrapper(tmp_path_factory.mktemp("python") / "python")
+    code, out = _guard(repo, VA_GUARD_PYTHON=str(python), PYTHONPATH=str(ROOT / "src"))
+    assert code == 1 and "read_folds refuses it" in out
+
+
+def test_the_read_check_imports_the_checkouts_own_src(repo, tmp_path_factory):
+    """A worktree borrows the main checkout's .venv, whose installed va can be another branch's
+    code. The read must import the checkout's own src/ first (DATA_POLICY.md)."""
+    stub = tmp_path_factory.mktemp("stub")
+    (stub / "va").mkdir()
+    (stub / "va" / "__init__.py").write_text("")
+    (stub / "va" / "folds.py").write_text("")  # an older va, without fold_file_commit_problem
+    (repo / "src").symlink_to(ROOT / "src", target_is_directory=True)
+    _stage_hidden_config(repo)
+    python = _python_wrapper(tmp_path_factory.mktemp("python") / "python", extra_path=stub)
+    code, out = _guard(repo, VA_GUARD_PYTHON=str(python), PYTHONPATH="")
+    assert code == 1 and "read_folds refuses it" in out
+
+
+@pytest.mark.parametrize("output", ["", "   "], ids=["no output", "blank output"])
+def test_the_read_check_fails_closed_when_its_python_fails_silently(repo, tmp_path_factory, output):
+    """The guard fails closed: a reader that dies without a message must block the file, and say
+    why."""
     from va.folds import build_folds, write_folds
 
     ids = [f"Adult{i}" for i in range(1, 301)]
@@ -546,6 +581,7 @@ def test_the_read_check_fails_closed_when_its_python_fails_silently(repo, tmp_pa
     config = FoldConfig(public_strata=True, label_space=PUBLIC)
     write_folds(build_folds(ids, strata, config=config), repo / "data" / "folds" / "folds_v1.csv")
     _git(repo, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
-    python = _python_wrapper(tmp_path_factory.mktemp("python") / "python", fail_reads=True)
+    wrapper = tmp_path_factory.mktemp("python") / "python"
+    python = _python_wrapper(wrapper, fail_reads=True, output=output)
     code, out = _guard(repo, VA_GUARD_PYTHON=str(python), PYTHONPATH=str(ROOT / "src"))
     assert code == 1 and "failed without a message" in out
