@@ -97,6 +97,13 @@ write a fold file there unless its label space is public.
 Anything that leaves the machine — a report for the team, a table for RHSP or the OSU
 advisors — carries aggregates, never rows.
 
+The run viewer ([docs/run-viewer.md](docs/run-viewer.md)) follows the same rule. Its site holds
+run summaries (`va/report.py`): scores, configurations and selection scores, with no record id,
+narrative or per-record prediction. The summaries are encrypted with an access code, and the
+site is published from its own `gh-pages` branch, never from `main`. The site's address is
+public, so the code is the protection: share it outside the repository and never write it into
+it.
+
 ## Where the real data lives
 
 Outside the working tree, at a path given in a local config file that is itself gitignored.

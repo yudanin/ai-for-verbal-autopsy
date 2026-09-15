@@ -1,0 +1,166 @@
+"""The run viewer: summaries hold aggregates only, and the site holds them encrypted with a code."""
+
+from __future__ import annotations
+
+import json
+import shutil
+
+import pytest
+
+from twin_fixture import write_data_file
+from va.cli import main
+from va.cv import run_arm
+from va.folds import FoldConfig, build_folds, write_folds
+from va.ingest import load_dataset
+from va.labels import get_label_space
+from va.paths import REPO_ROOT
+from va.pipelines.null import NullUniform
+from va.report import is_stand_in, summarize_store
+from va.site import CRYPTO_SCRIPT, PAGE, SiteError, build_site, decrypt
+from va.store import save_arm_run
+
+SPACE = get_label_space("rakai_study34")
+CODE = "a-test-code-only"
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js encrypts the site")
+
+
+@pytest.fixture
+def store(tmp_path):
+    folder = tmp_path / "twin"
+    folder.mkdir()
+    data = write_data_file(folder / "data.csv")
+    (folder / "manifest.yaml").write_text("generator: format-twin\n", encoding="utf-8")
+    dataset = load_dataset(data, SPACE)
+    ids = dataset.labelled_ids
+    config = FoldConfig(n_outer=3, n_inner=2, holdout_fraction=0.2, label_space=SPACE.id)
+    assignment = build_folds(ids, [dataset.truth[r] for r in ids], config=config)
+    directory = save_arm_run(
+        run_arm(lambda: NullUniform(SPACE), dataset, assignment), tmp_path / "results"
+    )
+    chosen = {"name": "logistic-00", "family": "logistic", "C": 1.0}
+    log = {
+        "config": {"families": ["logistic", "mlp"], "candidates": [chosen], "search_seed": 0},
+        "fits": [
+            {
+                "fold_id": "outer-0",
+                "chosen": chosen,
+                "chosen_agreement": 0.5,
+                "best_by_family": {"logistic": {"name": "logistic-00", "agreement": 0.5}},
+                "scores": {"logistic-00": 0.5},
+                "failures": {},
+                "warnings": {},
+                "best_five": [["logistic-00", 0.5]],
+            }
+        ],
+    }
+    (directory / "selection.json").write_text(json.dumps(log), encoding="utf-8")
+    return data, dataset, assignment, tmp_path / "results"
+
+
+@pytest.fixture
+def summary(store):
+    data, dataset, assignment, results = store
+    return summarize_store(results, dataset, assignment, data_path=data)
+
+
+def test_a_summary_holds_the_run_its_scores_and_selection_but_no_record_id(store, summary):
+    _, dataset, assignment, _ = store
+    [run] = summary["runs"]
+    assert (run["model_id"], run["stand_in"], summary["format"]) == (
+        "P0_null_uniform",
+        True,
+        "va-runs-1",
+    )
+    assert [r["policy"] for r in run["results"]] == ["answer-always", "anchor-0.4"]
+    outer = len(dataset.labelled_ids) - len(assignment.holdout_ids)
+    assert run["results"][0]["outer"]["n"] == outer
+    assert run["results"][0]["holdout"]["n"] == len(assignment.holdout_ids)
+    assert run["fits"][0]["best_by_family"]["logistic"]["name"] == "logistic-00"
+    assert "best_five" not in run["fits"][0]
+    text = json.dumps(summary)
+    assert [r for r in dataset.record_ids if r in text] == []
+
+
+def test_a_data_file_without_a_stand_in_manifest_is_not_a_stand_in(tmp_path):
+    (tmp_path / "data.csv").write_text("sid\n", encoding="utf-8")
+    assert is_stand_in(tmp_path / "data.csv") is False
+    (tmp_path / "manifest.yaml").write_text("generator: rhsp-export\n", encoding="utf-8")
+    assert is_stand_in(tmp_path / "data.csv") is False
+
+
+@needs_node
+def test_the_site_holds_the_summary_encrypted_and_never_the_code(summary, tmp_path):
+    site = build_site(summary, tmp_path / "site", CODE)
+    assert sorted(p.name for p in site.iterdir()) == [".nojekyll", "data.enc", "index.html"]
+    envelope = (site / "data.enc").read_bytes()
+    assert b"P0_null_uniform" not in envelope
+    assert all(CODE.encode() not in path.read_bytes() for path in site.iterdir())
+    assert json.loads(decrypt(envelope, CODE)) == json.loads(json.dumps(summary))
+    with pytest.raises(SiteError, match="wrong code"):
+        decrypt(envelope, "not-the-code")
+
+
+@needs_node
+def test_each_build_encrypts_with_a_fresh_salt_and_iv(summary, tmp_path):
+    first = json.loads((build_site(summary, tmp_path / "a", CODE) / "data.enc").read_bytes())
+    second = json.loads((build_site(summary, tmp_path / "b", CODE) / "data.enc").read_bytes())
+    assert first["salt"] != second["salt"] and first["iv"] != second["iv"]
+    assert first["iterations"] >= 600_000
+
+
+@needs_node
+def test_the_site_is_built_outside_the_repository_and_not_over_another(summary, tmp_path):
+    with pytest.raises(SiteError, match="inside the repository"):
+        build_site(summary, REPO_ROOT / "site-must-not-be-built-here", CODE)
+    build_site(summary, tmp_path / "site", CODE)
+    with pytest.raises(SiteError, match="already holds a site"):
+        build_site(summary, tmp_path / "site", CODE)
+    build_site(summary, tmp_path / "site", CODE, overwrite=True)
+
+
+def _site_args(store, tmp_path):
+    data, _, assignment, results = store
+    folds, _ = write_folds(assignment, tmp_path / "folds_v1.csv")
+    args = ["site", "build", "--data", str(data), "--label-space", SPACE.id, "--folds", str(folds)]
+    return [*args, "--results", str(results), "--out", str(tmp_path / "site")]
+
+
+@needs_node
+def test_va_site_build_takes_the_code_from_the_environment_and_never_prints_it(
+    store, tmp_path, monkeypatch, capsys
+):
+    args = _site_args(store, tmp_path)
+    monkeypatch.setenv("VA_SITE_CODE", CODE)
+    assert main(args) == 0
+    printed = capsys.readouterr().out
+    assert "P0_null_uniform config" in printed and "[stand-in: not results]" in printed
+    assert CODE not in printed
+    [run] = json.loads(decrypt((tmp_path / "site" / "data.enc").read_bytes(), CODE))["runs"]
+    assert run["model_id"] == "P0_null_uniform"
+    assert main(args) == 1
+    assert "already holds a site" in capsys.readouterr().err
+    assert main([*args, "--overwrite"]) == 0
+
+
+def test_va_site_build_without_a_code_or_a_terminal_writes_nothing(
+    store, tmp_path, monkeypatch, capsys
+):
+    args = _site_args(store, tmp_path)
+    monkeypatch.delenv("VA_SITE_CODE", raising=False)
+    assert main(args) == 2
+    assert "set VA_SITE_CODE" in capsys.readouterr().err
+    assert not (tmp_path / "site").exists()
+
+
+def test_an_empty_code_is_refused(summary, tmp_path):
+    with pytest.raises(SiteError, match="code is empty"):
+        build_site(summary, tmp_path / "site", "")
+
+
+def test_the_page_and_the_encryption_script_agree_and_the_page_injects_no_html():
+    page = PAGE.read_text(encoding="utf-8")
+    script = CRYPTO_SCRIPT.read_text(encoding="utf-8")
+    for token in ('"va-site-1"', '"PBKDF2"', '"SHA-256"', '"AES-GCM"', "length: 256"):
+        assert token in page and token in script, token
+    assert '"va-runs-1"' in page
+    assert "innerHTML" not in page and "eval(" not in page

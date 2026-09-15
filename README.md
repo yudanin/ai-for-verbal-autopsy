@@ -29,10 +29,10 @@ What exists:
   selected inside each fold
 - `va/embeddings.py` — frozen e5-large-v2 narrative embeddings, cached outside the repository
 - `va/pipelines/p4_1_embedding.py` — P4.1, frozen embeddings plus the selected classifier
+- `va/report.py` and `va/site.py` — run summaries (aggregates only) and the run viewer, a web
+  page locked with a code ([docs/run-viewer.md](docs/run-viewer.md))
 - `label_spaces/rakai_study34.yaml` — the study's 34 causes (Table 3), unverified
 - data policy enforced by a pre-commit hook and a CI job
-
-Stub until its milestone: `report.py`.
 
 Next: **M3** — the openVA runner behind P1/P2: a pinned container, a config-driven R
 script, and the WHO 2012 → WHO 2016 conversion that InterVA-5 requires.
@@ -58,7 +58,8 @@ src/va/          the package. `src/` is a build-layout directory and is never im
   embeddings.py  frozen narrative embeddings and their cache
   paths.py       refuses record-level output inside the repository
   policy.py      the single abstention policy
-  report.py      tables and card renders (M4)
+  report.py      run summaries: aggregates only
+  site.py        the run viewer: the page (site_page.html) and the encrypted summaries
   cli.py
   metrics/       csmf, agreement, calibration, inference
   synth/         stand-in generators: the format twin (docs/stand-ins/format-twin.md)
@@ -91,7 +92,10 @@ uv run va selfcheck
 uv run va folds show <path>/folds_v1.csv       # once a fold file exists
 uv run va embed download                       # P4.1's embedder, about 1.34 GB, once
 uv run va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
+uv run va site build --data <data file> --label-space rakai_study34 --folds <file> --results <folder> --out <folder>
 ```
+
+`va site build` needs Node.js 18 or newer; see [docs/run-viewer.md](docs/run-viewer.md).
 
 The project needs Python 3.12 or newer.
 
@@ -106,6 +110,7 @@ The project needs Python 3.12 or newer.
 | [docs/pipelines.md](docs/pipelines.md) | The P1–P7 table, the A6/A7 boundary, and the five pre-registration decisions with their reasoning |
 | [DATA_POLICY.md](DATA_POLICY.md) | What may be committed, and what enforces it |
 | [docs/data.md](docs/data.md) | The study population (adults 15+), the stand-in datasets, and how each was built |
+| [docs/run-viewer.md](docs/run-viewer.md) | The run viewer: what it shows, how to build and publish it, and its limits |
 
 ## The one design idea
 

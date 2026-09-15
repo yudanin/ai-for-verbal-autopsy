@@ -1,7 +1,8 @@
 """Command-line entry point.
 
 Inspection, fold-building, running and scoring commands. ``va run`` puts an arm through every
-fold of a fold file and stores its predictions; ``va score`` reads what it stored.
+fold of a fold file and stores its predictions; ``va score`` reads what it stored; ``va site
+build`` writes the run viewer from it (docs/run-viewer.md).
 
     va --version
     va labels list
@@ -14,6 +15,8 @@ fold of a fold file and stores its predictions; ``va score`` reads what it store
     va embed narratives --data <data file> --label-space rakai_study34
     va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
     va score --data <data file> --label-space rakai_study34 --folds <fold file> --results <folder>
+    va site build --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
+        --out <folder outside the repository>
     va synth format-twin --out <folder outside the repository>
     va selfcheck
 """
@@ -22,7 +25,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+import getpass
 import json
+import os
 import subprocess
 import sys
 import time
@@ -157,6 +162,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--overwrite", action="store_true", help="replace a stored run of the same configuration"
     )
 
+    site = sub.add_parser("site", help="the run viewer: stored runs in a site locked with a code")
+    site_sub = site.add_subparsers(dest="site_command", required=True)
+    site_build = site_sub.add_parser(
+        "build",
+        help="summarize the stored runs and write the viewer; the code comes from VA_SITE_CODE "
+        "or a prompt",
+    )
+    site_build.add_argument("--data", required=True, help="the data file")
+    site_build.add_argument("--label-space", required=True, help="label space id")
+    site_build.add_argument("--folds", required=True, help="the fold file the runs used")
+    site_build.add_argument("--results", required=True, help="the result store's root folder")
+    site_build.add_argument("--out", required=True, help="the site folder, outside the repository")
+    site_build.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    site_build.add_argument(
+        "--overwrite", action="store_true", help="replace a site already in the folder"
+    )
+
     sub.add_parser("synth", help="build a stand-in dataset: va synth format-twin --out <folder>")
 
     sub.add_parser("selfcheck", help="run the null pipelines through the contract")
@@ -213,6 +235,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.codebook,
             args.cache,
             args.jobs,
+            args.overwrite,
+        )
+
+    if args.command == "site" and args.site_command == "build":
+        return _site_build(
+            args.data,
+            args.label_space,
+            args.folds,
+            args.results,
+            args.out,
+            args.codebook,
             args.overwrite,
         )
 
@@ -548,6 +581,67 @@ def _run_p4_1(
         )
     print(f"stored {arm_run.model_id} in {time.perf_counter() - start:.0f}s under {directory}")
     return 0
+
+
+def _site_build(
+    data: str,
+    label_space_name: str,
+    folds_path: str,
+    results: str,
+    out: str,
+    codebook: str | None,
+    overwrite: bool,
+) -> int:
+    """Summarize every stored run under the fold file and write the viewer, locked with the code."""
+    space = _load_label_space(label_space_name)
+    if space is None:
+        return 2
+    code = _site_code()
+    if code is None:
+        return 2
+    from va.report import summarize_store
+    from va.site import build_site
+
+    try:
+        dataset = load_dataset(data, space, codebook=codebook)
+        assignment = read_folds(folds_path)
+        summary = summarize_store(results, dataset, assignment, data_path=data)
+        if not summary["runs"]:
+            print(
+                f"no stored run under fold scheme {assignment.hash} in {results}", file=sys.stderr
+            )
+            return 1
+        directory = build_site(summary, out, code, overwrite=overwrite)
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    for run in summary["runs"]:
+        stand_in = " [stand-in: not results]" if run["stand_in"] else ""
+        print(
+            f"{run['model_id']} config {run['config_hash']}, created {run['created_at']}: "
+            f"{len(run['fits'])} selection fits logged{stand_in}"
+        )
+    print(f"wrote {directory}: index.html, data.enc (encrypted with the code) and .nojekyll")
+    print(f"preview: python -m http.server --directory {directory}, then http://localhost:8000")
+    return 0
+
+
+def _site_code() -> str | None:
+    """The site code from VA_SITE_CODE, or typed twice at a prompt. It is never printed."""
+    code = os.environ.get("VA_SITE_CODE")
+    if code:
+        return code
+    if not sys.stdin.isatty():
+        print("no code: set VA_SITE_CODE, or run this in a terminal to type it", file=sys.stderr)
+        return None
+    code = getpass.getpass("site code: ")
+    if not code:
+        print("the code is empty", file=sys.stderr)
+        return None
+    if getpass.getpass("the code again: ") != code:
+        print("the two codes differ", file=sys.stderr)
+        return None
+    return code
 
 
 def _describe(result: object) -> str:
