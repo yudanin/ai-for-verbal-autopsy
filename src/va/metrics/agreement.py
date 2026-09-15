@@ -8,7 +8,7 @@ is not thereby wrong, so nothing in this module is named ``accuracy``.
 would let an arm win by abstaining on everything hard, and undetermined cases are
 NCD-enriched (Chu 2025, ch. 5), so dropping them biases evaluation toward easy causes.
 Coverage and the conditional agreement among answered records are reported alongside, so
-nothing is hidden — but the headline number is over all records. The hypotheses are decided
+nothing is hidden — but the main number is over all records. The hypotheses are decided
 on the no-cutoff run, where nothing abstains (HARNESS.md §6), so this rule shapes the reported
 0.4-cutoff numbers.
 
@@ -38,8 +38,8 @@ class Agreement:
     """Individual-level agreement with the reference standard.
 
     Attributes:
-        agreement: over all records, abstention counted as disagreement. The headline number
-            of each run.
+        agreement: over all records, abstention counted as disagreement. The main number of
+            each run.
         conditional_agreement: over answered records only. ``None`` if everything abstained.
         coverage: fraction of records the arm answered.
         n: records scored.

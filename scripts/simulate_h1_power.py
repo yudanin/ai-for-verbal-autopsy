@@ -2,15 +2,17 @@
 
 HARNESS.md §6 and docs/pipelines.md §2 quote these numbers. The power helper in
 ``va.metrics.inference`` is a normal approximation; this checks it against the decision path
-itself — ``h1_decision``, which runs ``paired_bootstrap``, ``bootstrap_p_above_margin`` and
-``holm`` with the pre-registered constants — as the pre-registration runs it.
+itself — ``_h1_decision_scores``, the score-level core of ``h1_decision``, which runs
+``paired_bootstrap``, ``bootstrap_p_above_margin`` and ``holm`` with the pre-registered margin,
+level, family and Holm alpha — as the pre-registration runs it. Unlike ``h1_decision`` it takes
+the replicate count and seed, so a simulation can run many studies quickly.
 
 Each simulated study draws per-record outcomes for a comparator (agreement 0.45) and for the
 two A6 variants. Each variant disagrees with the comparator on 35% of records and differs
 from it by a stated true difference; the two variants are independent given the comparator.
-``h1_decision`` gives each variant a 97.5% paired interval and a one-sided margin p-value from
-the same replicates, with one seed for the whole family, and runs Holm over both p-values. The
-table reports the first variant.
+``_h1_decision_scores`` gives each variant a 97.5% paired interval and a one-sided margin
+p-value from the same replicates, with one seed for the whole family, and runs Holm over both
+p-values. The table reports the first variant.
 
 Usage (about two minutes on 12 cores at the defaults):
 
@@ -28,7 +30,7 @@ import numpy as np
 from va.metrics.inference import (
     H1_MARGIN,
     Outcome,
-    h1_decision,
+    _h1_decision_scores,
     minimum_effect_for_superiority,
     superiority_power,
 )
@@ -80,7 +82,7 @@ def _study(args: tuple[int, float, float, int, int]) -> tuple[bool, bool, bool]:
         "P6.1": _variant(comparator, difference, rng),
         "P6.2": _variant(comparator, other_difference, rng),
     }
-    result = h1_decision(family, comparator, n_bootstrap=n_bootstrap, seed=study)["P6.1"]
+    result = _h1_decision_scores(family, comparator, n_bootstrap=n_bootstrap, seed=study)["P6.1"]
     return (
         result.outcome is Outcome.SUPERIOR,
         result.interval.low > H1_MARGIN,

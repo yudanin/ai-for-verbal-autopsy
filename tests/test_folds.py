@@ -13,11 +13,11 @@ import yaml
 from va.folds import (
     META_KEYS,
     NOT_APPLICABLE,
-    PUBLIC_LABEL_SPACES,
     FoldConfig,
     FoldError,
     build_folds,
     coverage_report,
+    fold_file_commit_problem,
     read_folds,
     validate_folds,
     write_folds,
@@ -883,16 +883,11 @@ def test_every_stratum_name_must_be_used_by_a_record(tmp_path):
 def _fold_file_problems(directory):
     """Why each fold file in ``directory`` may not stay in the repository, read as PyYAML reads
     it. The data guard's line parser cannot follow a quoted meta value that spans lines."""
-    problems = []
-    for csv_path in sorted(directory.glob("*.csv")):
-        try:
-            label_space = read_folds(csv_path).config.label_space
-        except FoldError as exc:
-            problems.append(f"{csv_path.name}: {exc}")
-            continue
-        if label_space not in PUBLIC_LABEL_SPACES:
-            problems.append(f"{csv_path.name}: label space {label_space!r} is not public")
-    return problems
+    return [
+        f"{csv_path.name}: {problem}"
+        for csv_path in sorted(directory.glob("*.csv"))
+        if (problem := fold_file_commit_problem(csv_path))
+    ]
 
 
 def test_every_fold_file_in_the_repository_reads_back_as_public():
@@ -916,3 +911,4 @@ def test_the_repository_fold_file_check_refuses_private_and_unreadable_files(tmp
     meta_path.write_text(meta_path.read_text() + "hash: abc\n")  # PyYAML alone keeps the last
     problems = _fold_file_problems(tmp_path)
     assert [problem.split(":")[0] for problem in problems] == ["folds_v2.csv", "folds_v3.csv"]
+    assert "not public" in problems[0] and "read_folds refuses it" in problems[1]

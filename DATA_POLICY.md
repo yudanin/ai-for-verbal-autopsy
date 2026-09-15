@@ -62,17 +62,24 @@ that are not distinct and sorted, or that no record uses. `read_folds` also refu
 column, a repeated or reordered column, a row with the wrong number of cells, a repeated meta
 key, and a meta key `write_folds` never writes.
 
-**What the guard cannot check** is the content of the cells, the values in the meta file
+**What the line checks cannot check** is the content of the cells, the values in the meta file
 outside its `config` block, a quoted meta value that spans lines, and where the records come
-from. A hand-edited meta file can use such a quoted value to show the guard a public label
-space while PyYAML reads another. So a test that CI runs
-(`test_every_fold_file_in_the_repository_reads_back_as_public` in `tests/test_folds.py`) reads
-every fold file in `data/folds/` with `read_folds`, as PyYAML reads it, and fails unless its
-label space is public. CI runs after a push, so a failure there means the file has already
-reached GitHub: handle it as data committed anyway (below). A well-formed fold file that
-declares `phmrc_adult_gs34` but holds RHSP record ids, or text in its id columns or in a meta
-list, would pass both. Declaring a public label space for private data is the one mistake left
-to the person building the folds.
+from. A hand-edited meta file can use such a quoted value to show the line checks a public label
+space while PyYAML reads another. So two more checks read fold files with `read_folds`, as
+PyYAML reads them, and refuse one whose label space is not public (`fold_file_commit_problem` in
+`va/folds.py`):
+
+- the pre-commit hook reads every staged fold file from the index, when a Python that can import
+  `va` is available (`VA_GUARD_PYTHON`, the repository's `.venv`, or for a worktree the main
+  checkout's `.venv`); without one, it says it checked line by line only;
+- a test that CI runs (`test_every_fold_file_in_the_repository_reads_back_as_public` in
+  `tests/test_folds.py`) reads every fold file in `data/folds/`. CI runs after a push, so a
+  failure there means the file has already reached GitHub: handle it as data committed anyway
+  (below).
+
+A well-formed fold file that declares `phmrc_adult_gs34` but holds RHSP record ids, or text in
+its id columns or in a meta list, passes all three. Declaring a public label space for private
+data is the one mistake left to the person building the folds.
 
 ## Results are data
 

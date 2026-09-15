@@ -54,6 +54,7 @@ from va.metrics.csmf import (
     truth_vector,
 )
 from va.metrics.inference import (
+    BOOTSTRAP_SEED,
     H1_ALPHA,
     H1_FAMILY,
     H1_FIRST_STEP_ALPHA,
@@ -64,12 +65,13 @@ from va.metrics.inference import (
     H5_LEVEL,
     N_BOOTSTRAP,
     H1Result,
+    H5Result,
     HolmResult,
     Interval,
     Outcome,
     bootstrap_p_above_margin,
-    csmf_non_inferior,
     h1_decision,
+    h5_decision,
     holm,
     mcnemar_p,
     minimum_detectable_effect,
@@ -82,6 +84,7 @@ from va.metrics.inference import (
 
 __all__ = [
     "ASSIGNMENT",
+    "BOOTSTRAP_SEED",
     "CHANCE_CSMF_ACCURACY",
     "H1_ALPHA",
     "H1_FAMILY",
@@ -101,6 +104,7 @@ __all__ = [
     "CauseRate",
     "Discordance",
     "H1Result",
+    "H5Result",
     "HolmResult",
     "Interval",
     "MetricError",
@@ -114,10 +118,10 @@ __all__ = [
     "csmf_accuracy",
     "csmf_from_causes",
     "csmf_from_probs",
-    "csmf_non_inferior",
     "discordance",
     "evaluate",
     "h1_decision",
+    "h5_decision",
     "holm",
     "individual_agreement",
     "mcnemar_p",
@@ -188,7 +192,7 @@ def evaluate(
     CSMF denominator.
 
     Abstention is applied per the split documented in :mod:`va.metrics.agreement`: as
-    disagreement in the headline agreement number, and conditional-on-answering in the
+    disagreement in the all-records agreement number, and conditional-on-answering in the
     per-cause rates and CCC. The policy that produced the flags is carried into the report,
     so a cutoff run and a no-cutoff run can never be confused for each other.
     """

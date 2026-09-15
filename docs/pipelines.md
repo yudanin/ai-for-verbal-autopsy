@@ -134,7 +134,7 @@ decided on pooled outer-fold predictions for the non-holdout records (HARNESS.md
 holdout's labels add no power. At n ≈ 700, when the other variant has no effect, the
 superiority verdict fires about **1%** of the time at Chu's 3-point prior, 18% at 6 points and
 67% at 9 points. When both variants carry the same effect, Holm's second step lifts these to
-about 2%, 20% and 75% (simulated through `h1_decision()`; HARNESS.md §6). Under a true
+about 2%, 20% and 75% (simulated through the H1 decision path; HARNESS.md §6). Under a true
 effect of zero, "ruled out" fires 19% of the time. So "inconclusive" is the expected outcome
 whichever way the truth falls.
 
@@ -149,7 +149,8 @@ the study is informative whichever way it lands:
 | Otherwise | **Inconclusive.** Underpowered. Report the estimate and its 97.5% interval; do not call it a null. |
 
 Every row is read on the no-cutoff run: top-1 agreement, as Chu measured the margin
-(HARNESS.md §6). The 0.4-cutoff run is reported beside it and is not tested.
+(HARNESS.md §6), and so is the holdout confirmation. The 0.4-cutoff run is reported beside it
+and is not tested.
 
 The power calculation and its discordance assumption go into the pre-registration. Measure
 the actual discordance rate early on PHMRC, on the no-cutoff run: it is the only unknown in
@@ -233,16 +234,16 @@ path still requires `convert.type` to be pinned — it defaults silently to `qua
 **Recorded secondary sensitivity analysis**, if compute allows: one trained-KB run, so that
 "what if you had trained it?" has an answer rather than a shrug.
 
-### 5. The P4.2 search is capped at 4 configurations and 45 fits
+### 5. The P4.2 search is capped at 4 configurations and 50 fits (2 and 40 if the gate fires)
 
 | Item | Decision |
 |---|---|
 | Searched | LoRA rank `r ∈ {8, 16}` × learning rate `∈ {1e-4, 2e-4}` = 4 configurations |
 | Inner selection | one inner split per outer fold — inner fold 0 of the pre-registered 5 — not all 5 inner folds |
-| Out-of-fold predictions | the chosen configuration is also fit on inner folds 1–4 of each outer fold, so P4.2 has a full out-of-fold matrix and can feed P6.1 and P7 (`require_oof()`, HARNESS.md §2). Inner fold 0's rows come from the search fits, so they carry two kinds of optimism: the configuration was chosen on them, and those fits stopped early on them (1 of 5 folds) |
-| Fits | 5 outer × 4 configs = 20 on inner fold 0, plus 5 × 4 = 20 for the chosen configuration on inner folds 1–4, plus 5 refits on the full training partition = **45** |
-| Fixed, not searched | 4-bit NF4, double quantisation, adapters on all linear layers, bf16 compute, epochs by early stopping on inner fold 0 during the search, and that epoch count reused for the chosen configuration's fits on inner folds 1–4 and its refits, so none of these later fits stops early on the rows it predicts, max sequence length from the narrative length distribution, one seed |
-| Estimated cost | ~22.5 GPU-h, down from 52.5 for a full search over the 5 inner folds, which gives out-of-fold predictions for every configuration (5 × 4 × 5 + 5 = 105 fits) |
+| Out-of-fold predictions | the chosen configuration is refit on inner fold 0 and fit on inner folds 1–4 of each outer fold, all with the epoch count from the search, so P4.2 has a full out-of-fold matrix and can feed P6.1 and P7 (`require_oof()`, HARNESS.md §2). No out-of-fold fit stops early on the rows it predicts. Inner fold 0's rows still carry selection optimism, because the configuration was chosen on them (1 of 5 folds) |
+| Fits | 5 outer × 4 configs = 20 on inner fold 0, plus 5 refits of the chosen configuration on inner fold 0, plus 5 × 4 = 20 on inner folds 1–4, plus 5 refits on the full training partition = **50** |
+| Fixed, not searched | 4-bit NF4, double quantisation, adapters on all linear layers, bf16 compute, epochs by early stopping on inner fold 0 during the search, and that epoch count reused for every later fit of the chosen configuration (inner folds 0–4 and the full refits), so no out-of-fold fit stops early on the rows it predicts, max sequence length from the narrative length distribution, one seed |
+| Estimated cost | ~25 GPU-h, down from 52.5 for a full search over the 5 inner folds, which gives out-of-fold predictions for every configuration (5 × 4 × 5 + 5 = 105 fits) |
 
 Why this cap and not a larger one:
 
@@ -258,30 +259,31 @@ Why this cap and not a larger one:
    matters more than whether `r` is 8, 16 or 32, so a 2×2 over rank and learning rate is the
    honest sweep rather than a token one.
 4. **Calendar is the constraint, not dollars.** At the Mac's 8× multiplier, the full 52.5
-   GPU-hours is about 17.5 days continuous; 22.5 is about 7.5. The project costs less than a
+   GPU-hours is about 17.5 days continuous; 25 is about 8.3. The project costs less than a
    laptop either way. What cannot be bought back is weeks in a 15-week term.
 
 Two conditions attached:
 
 * **Gate the cap on a real measurement.** The 0.5 GPU-h per fit figure is untested. Time one
   real fit on the actual data before committing. If it exceeds 1.0 GPU-h, drop to 2
-  configurations: 35 fits, because the 20 out-of-fold fits and 5 refits stay — about 35 GPU-h,
-  or about 11.7 days at 8×. This is the cheapest high-value measurement in the compute plan.
+  configurations: 40 fits, because the 25 out-of-fold fits and 5 full refits stay — about
+  40 GPU-h, or about 13.3 days at 8×. This is the cheapest high-value measurement in the compute
+  plan.
 * **Checkpoint every fit.** It makes spot and preemptible instances usable (roughly −75% on
   the cloud GPU line) and means a long run that dies near its end is not lost.
 
 **Required sentence in the P4.2 card's results section**, to stop the predictable misreading:
 
-> The hyperparameter search for this arm was capped in advance at 4 configurations with a
-> single inner split. A weak result for P4.2 reflects a capped search on a data-limited arm
-> and is not evidence that fine-tuning does not work for this task.
+> The hyperparameter search for this arm was capped in advance at 4 configurations (2 if the
+> timing gate fired) with a single inner split. A weak result for P4.2 reflects a capped search
+> on a data-limited arm and is not evidence that fine-tuning does not work for this task.
 
 **Required sentence in the P6.1 card's results section**, when P6.1's pairing includes P4.2 in
 any outer fold:
 
 > P6.1's base models include P4.2, whose hyperparameter search was capped in advance at 4
-> configurations with a single inner split (docs/pipelines.md §5). P6.1's result carries that
-> cap.
+> configurations (2 if the timing gate fired) with a single inner split (docs/pipelines.md §5).
+> P6.1's result carries that cap.
 
 ## Risks to carry into the cards
 

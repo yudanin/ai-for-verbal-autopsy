@@ -729,6 +729,23 @@ def read_folds(path: str | Path) -> FoldAssignment:
     return assignment
 
 
+def fold_file_commit_problem(path: str | Path) -> str | None:
+    """Why a fold file may not be committed, read as PyYAML reads it; ``None`` if it may.
+
+    The data guard checks fold files line by line and cannot follow a quoted meta value that
+    spans lines (DATA_POLICY.md). So the pre-commit hook and a CI test also read fold files with
+    this: :func:`read_folds` must accept the pair, and its label space must be in
+    :data:`PUBLIC_LABEL_SPACES`.
+    """
+    try:
+        label_space = read_folds(path).config.label_space
+    except FoldError as exc:
+        return f"read_folds refuses it: {exc}"
+    if label_space not in PUBLIC_LABEL_SPACES:
+        return f"it declares label space {label_space!r}, which is not public"
+    return None
+
+
 def coverage_report(
     assignment: FoldAssignment, stratum_names: Mapping[int, str] | None = None
 ) -> str:

@@ -17,9 +17,12 @@
 #                   depending on the record ids).
 # Everything else with a data-shaped extension (EXTENSIONS) is blocked.
 #
-# What this cannot check: the cell values of a fold file, the values in its meta file outside
-# the config block, a quoted meta value that spans lines, and where its records come from. For
-# the quoted value, tests/test_folds.py reads every fold file in data/folds/ with read_folds in CI.
+# What the line checks cannot check: the cell values of a fold file, the values in its meta file
+# outside the config block, a quoted meta value that spans lines, and where its records come
+# from. For the quoted value, --staged mode also reads each staged fold file with read_folds when
+# a Python that can import va is available (VA_GUARD_PYTHON, the repository's .venv, or for a
+# worktree the main checkout's .venv), and tests/test_folds.py reads every fold file in
+# data/folds/ the same way in CI.
 #
 # Both modes read what git commits - the index - not the working copy, so a file edited
 # after `git add` cannot hide what is staged.
@@ -73,6 +76,8 @@ esac
 sort -zu -o "$listing" "$listing"
 
 fail=0
+fold_python=""
+fold_python_looked=0
 
 block() {
   local line
@@ -95,11 +100,12 @@ has_word() {
 }
 
 # Prints why a fold meta file, as staged or committed, may not be committed; nothing if it may.
-# The file must be in the form yaml.safe_dump gives write_folds' dict: each top-level key once,
-# and a block-style config with each FoldConfig key once. Any other YAML spelling of the same
-# data - flow style, a repeated key, a quoted key, an anchor, a comment - is refused, because
-# this line parser and PyYAML could read it differently. A quoted value that spans lines is the
-# one spelling this parser cannot follow; see the header.
+# Every top-level key must be a plain write_folds key, once. The config block must be in the form
+# yaml.safe_dump writes: a block with each FoldConfig key once, one plain value per line. Inside
+# the config block any other spelling - flow style, a repeated or quoted key, an anchor, a
+# comment - is refused, because this line parser and PyYAML could read it differently. Values
+# outside the config block are not checked. A quoted value that spans lines is the one spelling
+# this parser cannot follow; see the header.
 fold_meta_problem() {
   local meta="$1" content line key value size allowed
   local label="" in_config=0 top_seen="" config_seen=""
@@ -213,6 +219,38 @@ fold_csv_problem() {
   fi
 }
 
+# A Python that can import va, for reading staged fold files as PyYAML does. Prints its path, or
+# nothing. VA_GUARD_PYTHON comes first; then the repository's .venv, or, in a worktree, the main
+# checkout's.
+find_fold_python() {
+  local top common candidate
+  top=$(git rev-parse --show-toplevel)
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  for candidate in "${VA_GUARD_PYTHON:-}" "$top/.venv/bin/python" "${common%/.git}/.venv/bin/python"; do
+    if [ -n "$candidate" ] && [ -x "$candidate" ] &&
+      PYTHONPATH="$top/src${PYTHONPATH:+:$PYTHONPATH}" "$candidate" -c "import va.folds" >/dev/null 2>&1; then
+      echo "$candidate"
+      return
+    fi
+  done
+}
+
+# Prints why a staged fold file, read from the index with va.folds.fold_file_commit_problem (that
+# is, with read_folds, as PyYAML reads it), may not be committed; nothing if it may.
+fold_read_problem() {
+  local csv="$1" meta="$2" tmp top out
+  top=$(git rev-parse --show-toplevel)
+  tmp=$(mktemp -d)
+  git show ":$csv" >"$tmp/${csv##*/}"
+  git show ":$meta" >"$tmp/${meta##*/}"
+  if ! out=$(PYTHONPATH="$top/src${PYTHONPATH:+:$PYTHONPATH}" "$fold_python" -c \
+    'import sys; from va.folds import fold_file_commit_problem as f; r = f(sys.argv[1]); print(r or ""); sys.exit(1 if r else 0)' \
+    "$tmp/${csv##*/}" 2>&1); then
+    echo "${out//$'\n'/ }"
+  fi
+  rm -rf "$tmp"
+}
+
 while IFS= read -r -d '' file; do
   # Deleted in the index: nothing of it will be committed.
   git cat-file -e ":$file" 2>/dev/null || continue
@@ -234,6 +272,19 @@ while IFS= read -r -d '' file; do
         problem=$(fold_meta_problem "${file%.csv}.meta.yaml")
         if [ -z "$problem" ]; then
           problem=$(fold_csv_problem "$file" "${file%.csv}.meta.yaml")
+        fi
+        if [ -z "$problem" ] && [ "$MODE" = --staged ]; then
+          if [ "$fold_python_looked" -eq 0 ]; then
+            fold_python=$(find_fold_python)
+            fold_python_looked=1
+            if [ -z "$fold_python" ]; then
+              echo "data guard: note: no Python that can import va was found, so staged fold files were"
+              echo "  checked line by line only (DATA_POLICY.md). Set VA_GUARD_PYTHON to read them too."
+            fi
+          fi
+          if [ -n "$fold_python" ]; then
+            problem=$(fold_read_problem "$file" "${file%.csv}.meta.yaml")
+          fi
         fi
       else
         problem=$(fold_meta_problem "$file")

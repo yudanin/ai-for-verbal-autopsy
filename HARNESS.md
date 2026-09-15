@@ -36,17 +36,18 @@ Three tiers, plus deployment. Nested CV: the inner loop selects, the outer loop 
    Not reportable.
 2. **Outer folds** (`Stage.OUTER`) — the honest estimate, and the records the confirmatory
    tests use. 5 outer folds, each with 5 inner folds. (P4.2 compares its configurations on one
-   inner split per outer fold, then fits the chosen one on the other four for its out-of-fold
-   predictions; docs/pipelines.md §5.) H1 and H5 (§6) are decided once, on the outer-fold
-   predictions pooled across all 5 folds: every non-holdout record, about 700 at n = 876 and
-   512 at n = 640. The M3 runner pools each arm's per-fold sets into one set per arm, because
-   `h1_decision()` and `paired_csmf_difference()` compare one arm with another; `stack_oof()`
+   inner split per outer fold, then fits the chosen one on all five with a fixed epoch count, for
+   its out-of-fold predictions; docs/pipelines.md §5.) H1 and H5 (§6) are decided once, on the
+   outer-fold predictions pooled across all 5 folds: every non-holdout record, about 700 at
+   n = 876 and 512 at n = 640. The M3 runner pools each arm's per-fold sets into one set per
+   arm, because `h1_decision()` and `h5_decision()` compare one arm with another; `stack_oof()`
    below is for `Stage.OOF` only. That pooled set is the one exception to §1's one-model rule —
    each outer fold tunes its own configurations and picks its own comparator — so M3 records
    each fold's model, config hash and pick beside it, and reports name them.
 3. **Sequestered holdout** (`Stage.HOLDOUT`) — touched once, after the analysis plan locks.
-   It is reported as a confirmation — the estimate and its 97.5% interval — and carries no
-   second test.
+   It is reported as a confirmation — the estimate and its 97.5% interval, read on the
+   no-cutoff run like the decision, with the 0.4-cutoff run beside it — and carries no second
+   test.
 
 `Stage.OOF` is the out-of-fold matrix: row *i* comes from a model that did not train on
 record *i*, stitched across inner folds by `contract.stack_oof()`. It is the only input a
@@ -133,7 +134,7 @@ NCD-enriched (Chu 2025, ch. 5), so dropping them biases evaluation toward easy c
 **Which rule applies where.** Abstention counts as **disagreement** in the all-records
 agreement number: excluding abstained records would let an arm win by abstaining on
 everything hard. Coverage and the conditional agreement among answered records are reported
-beside it, so nothing is hidden — but the headline number is over all records. Per-cause
+beside it, so nothing is hidden — but the main number is over all records. Per-cause
 sensitivity and CCC are **conditional on answering**, with coverage printed beside them —
 this follows the field's convention, where "Undetermined" is its own outcome rather than a
 wrong answer, and it stops a per-cause rate being dragged to zero by a policy decision rather
@@ -172,9 +173,9 @@ Four choices are pinned here, because each one changes the numbers:
 | Choice | Pinned as | Why |
 |---|---|---|
 | CSMF definition | probability-aggregated (mean of the vectors) | Defined identically for every arm, since all emit full vectors, which is what a cross-arm comparison needs. It is *close to* but not identical to what openVA reports: InSilicoVA's `getCSMF()` returns the posterior of a population-level CSMF parameter, not the mean of per-record posteriors, and InterVA-5's `CSMF5()` carries an Undetermined category ours does not. So comparisons to the anchor study's 88%/83% carry that caveat until the M3 runner lets us check both paths on the same records. |
-| Abstention | disagreement in the all-records agreement number; conditional-on-answering for per-cause rates and CCC | See §4. One report, two rules, each number saying which. The counts agree — per-cause hits and `n_agreed` both count answered records only — but the denominators differ: per-cause rates divide by answered records, headline agreement by all records. |
+| Abstention | disagreement in the all-records agreement number; conditional-on-answering for per-cause rates and CCC | See §4. One report, two rules, each number saying which. The counts agree — per-cause hits and `n_agreed` both count answered records only — but the denominators differ: per-cause rates divide by answered records, agreement by all records. |
 | Per-cause rates | withheld below 10 *answered* records | A sensitivity of 0.33 on n=3 is noise printed as a number. Both denominators — reference records and answered records — are always shown, so the size of the abstention exclusion is visible. |
-| Paired intervals | 10,000 bootstrap replicates, records resampled jointly, seed recorded | Both arms scored the same records under the same fold file, so the difference is paired. Resampling independently would widen the interval for nothing. |
+| Paired intervals | 10,000 bootstrap replicates, records resampled jointly, seed 0 (`BOOTSTRAP_SEED`), fixed in `h1_decision()` and `h5_decision()` and recorded in each interval | Both arms scored the same records under the same fold file, so the difference is paired. Resampling independently would widen the interval for nothing. |
 
 ### What "chance" means, and what it does not
 
@@ -223,7 +224,8 @@ smaller p-value they almost always agree: Holm rejects when the 97.5% lower boun
 exactly on a bar, which is rare, and then the p-value rule decides. The other arm is tested at
 0.025 once the first has won, so it can be declared superior while its 97.5% interval still
 includes 3 points. That is Holm's second step working as designed, not an error.
-`h1_decision()` runs this whole path with the pre-registered constants.
+`h1_decision()` runs this whole path, on the pooled outer-fold prediction sets of the no-cutoff
+run, with the pre-registered constants.
 `mcnemar_p()` tests a different hypothesis (difference equal to zero) and must not be fed to
 `holm()`.
 
@@ -243,15 +245,16 @@ agreement, which is what the 3-point margin was measured on (Chu 2025 applies no
 Under the 0.4 cutoff a correct top cause below 0.4 counts as a disagreement, so agreement there
 also rewards sharp probabilities: two arms with the same top cause on every record can differ
 by many points. How well an arm's probabilities are calibrated is H4's question, not H1's. The
-0.4-cutoff run and each arm's coverage are reported beside the verdict and are not tested. H5
-is the same in both runs, because CSMF accuracy ignores abstention.
+0.4-cutoff run and each arm's coverage are reported beside the verdict and are not tested. The
+holdout confirmation is read on the no-cutoff run too. H5 is the same in both runs, because CSMF
+accuracy ignores abstention. `h1_decision()` and `h5_decision()` refuse sets from any other run.
 
 **H1 margin: 3 percentage points** of individual-level agreement, from Chu 2025 (tuned
-LightGBM 0.665 to best fusion 0.695). `h1_decision()` fixes the H1 margin, level, family and
-Holm alpha, and `csmf_non_inferior()` fixes the H5 margin and level; neither takes them as an
-argument. Three inputs are still arguments: the bootstrap replicate count and seed, for H1 and
-H5, and the CSMF `method`, for H5. Reports use the values §5 pins: 10,000 replicates, a
-recorded seed and probability-aggregated CSMF.
+LightGBM 0.665 to best fusion 0.695). `h1_decision()` and `h5_decision()` take the pooled
+outer-fold prediction sets and the reference, and fix everything that could move a verdict: the
+margins, the level, the family, the Holm alpha, 10,000 replicates, seed 0 and, for H5,
+probability-aggregated CSMF. None of these is an argument, so no verdict can be changed at
+reporting time; near a bar, another seed or replicate count could move either verdict.
 
 **H1 is reported as a three-way outcome, not a binary one.** It is decided on the non-holdout
 records (§2): about 700 at n = 876, and 512 if the labelled n is 640. Two different power
@@ -273,7 +276,7 @@ so the bar sits one margin higher. Against Chu's 3-point prior, at n ≈ 700:
 | 9 points | 0.67 | 0.75 |
 
 The first column is `superiority_power()`. The second needs Holm's second step, so it comes
-from simulating studies through the decision function itself, `h1_decision()`
+from simulating studies through the decision path itself, `h1_decision()`'s score-level core
 (`scripts/simulate_h1_power.py`: 2,000 studies per row, 2,000 bootstrap replicates each rather
 than the pre-registered 10,000, comparator agreement 0.45). The same simulation reproduces the
 first column within sampling error (0.012, 0.180, 0.666).
@@ -317,8 +320,8 @@ variant must meet, not a claim made across them.
 
 **CSMF intervals are bootstrapped, not taken across folds.** Five outer folds give five
 numbers — too thin. Bootstrap records within the pooled outer-fold predictions, resampling
-the same records for both arms so the comparison stays paired. Use
-`metrics.paired_csmf_difference()` rather than writing it by hand: the reference CSMF is
+the same records for both arms so the comparison stays paired. `h5_decision()` does this
+through `metrics.paired_csmf_difference()`; never write it by hand: the reference CSMF is
 estimated from the same records as the predictions, so it must be recomputed on every
 resample. Holding it fixed at the full sample treats the true cause distribution as known
 and misstates the interval — which is the natural way to write it wrong. Report CCCSMF alongside:

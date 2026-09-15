@@ -1,8 +1,8 @@
 """Comparing two arms: paired bootstrap intervals, Holm correction, the H1 decision rule.
 
-This module implements HARNESS.md §6. It turns per-record scores and prediction sets into the
-intervals and verdicts the pre-registration asks for: :func:`h1_decision` runs the whole H1
-decision, and H5 is :func:`paired_csmf_difference` followed by :func:`csmf_non_inferior`.
+This module implements HARNESS.md §6. It turns pooled prediction sets into the intervals and
+verdicts the pre-registration asks for: :func:`h1_decision` runs the whole H1 decision and
+:func:`h5_decision` the whole H5 decision, each with every parameter fixed.
 
 Three properties are load-bearing:
 
@@ -24,24 +24,31 @@ Three properties are load-bearing:
 * **Three-way.** We are underpowered for a 3-point margin. An interval that includes zero
   and the margin is *inconclusive*, and saying so is not the same as reporting a null.
 
-Every boundary here is strict, so no verdict can be decided at reporting time.
+Every boundary here is strict, and :func:`h1_decision` and :func:`h5_decision` take no argument
+that could move a verdict, so no verdict can be decided at reporting time.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from numbers import Integral, Real
 
 import numpy as np
 
-from va.contract import PredictionSet, validate
+from va.contract import PredictionSet, Stage, validate
 from va.labels import LabelSpace
 from va.metrics.csmf import PROBABILITY, MetricError, csmf_accuracy, csmf_from_probs
+from va.policy import ANSWER_ALWAYS_NAME
 
 #: Bootstrap replicates for a paired difference interval.
 N_BOOTSTRAP = 10_000
+
+#: Pre-registered bootstrap seed for the H1 and H5 decisions (HARNESS.md §5). Near a bar another
+#: seed can flip a verdict, so :func:`h1_decision` and :func:`h5_decision` use this one and take
+#: no seed argument.
+BOOTSTRAP_SEED = 0
 
 #: Level at which both H1 differences are always reported. Fixed, for description.
 H1_LEVEL = 0.975
@@ -230,7 +237,9 @@ def paired_csmf_difference(
     this feeds the H5 decision, and a set scored against a reordered cause list would
     otherwise give a plausible number. Both arms must cover the same records; B is reordered
     to match A if needed, so the comparison stays paired. ``level`` defaults to
-    :data:`H5_LEVEL`, the level H5 is decided on.
+    :data:`H5_LEVEL`, the level H5 is decided on. Near −5 points another seed, replicate count or
+    method can move H5, so :func:`h5_decision` calls it with the pre-registered method, level,
+    replicate count and seed.
     """
     validate(predictions_a, label_space)
     validate(predictions_b, label_space)
@@ -244,15 +253,7 @@ def paired_csmf_difference(
     probs_a = predictions_a.probs
     probs_b = predictions_b.probs[order]
 
-    missing = [r for r in predictions_a.record_ids if r not in truth]
-    if missing:
-        raise MetricError(f"{len(missing)} record(s) have no reference cause: {missing[:5]}")
-    unknown = sorted({truth[r] for r in predictions_a.record_ids} - set(label_space.causes))
-    if unknown:
-        raise MetricError(
-            f"{len(unknown)} reference cause(s) not in label space {label_space.id!r}: "
-            f"{unknown[:5]}"
-        )
+    _check_truth(predictions_a.record_ids, truth, label_space)
     truth_index = np.array(
         [label_space.index(truth[r]) for r in predictions_a.record_ids], dtype=np.int64
     )
@@ -282,30 +283,170 @@ class H1Result:
 
 
 def h1_decision(
-    variant_scores: Mapping[str, Sequence[float]],
-    comparator_scores: Sequence[float],
-    *,
-    n_bootstrap: int = N_BOOTSTRAP,
-    seed: int = 0,
+    predictions: Mapping[str, PredictionSet],
+    comparator: PredictionSet,
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
 ) -> dict[str, H1Result]:
     """The pre-registered H1 decision, end to end (HARNESS.md §6).
 
-    ``variant_scores`` maps each member of :data:`H1_FAMILY` to its per-record scores on the
-    pooled outer-fold records of the no-cutoff run — 1.0 where the variant's top cause matched
-    the reference, 0.0 otherwise — in the same record order as ``comparator_scores``.
+    ``predictions`` maps each member of :data:`H1_FAMILY` to its pooled outer-fold prediction
+    set, and ``comparator`` is the pooled comparator set, each outer fold's pick. Every set is
+    checked against the contract, and must be a ``Stage.OUTER`` set from the no-cutoff run
+    (``ANSWER_ALWAYS``, decision 19) covering the same records, each with a reference cause in
+    ``truth``. Records are aligned by id, so the order within each set does not matter. A
+    record scores 1.0 where the set's top cause matches the reference.
 
     For each variant this computes the paired difference and its :data:`H1_LEVEL` interval,
     and the one-sided p-value against :data:`H1_MARGIN` from the same replicates. Holm then
     runs at :data:`H1_ONE_SIDED_ALPHA` across the family, and each variant gets its verdict.
-    Every variant is resampled with the same seed, so the whole family rests on the same
-    resamples of records.
 
-    The margin, the level, the family-wise alpha and the family are the pre-registered
-    constants, not arguments; a sensitivity analysis needs its own, separately named function.
-    ``n_bootstrap`` and ``seed`` are arguments, and both are recorded in each interval. They can
-    still move a verdict: near a bar another seed can flip it, and with 80 replicates or fewer
-    the ``1 / n_bootstrap`` floor on the p-value makes superiority impossible. Reports use
-    :data:`N_BOOTSTRAP` and record the seed (HARNESS.md §5).
+    Nothing that can move a verdict is an argument. The margin, the level, the family, the Holm
+    alpha, the replicate count (:data:`N_BOOTSTRAP`) and the seed (:data:`BOOTSTRAP_SEED`) are
+    the pre-registered constants, so no verdict can be decided at reporting time; a
+    sensitivity analysis needs its own, separately named function.
+    """
+    _check_family(predictions, "H1")
+    ids, arms = _decision_sets({**predictions, "comparator": comparator}, truth, label_space, "H1")
+    reference = np.array([truth[r] for r in ids], dtype=object)
+    scores = {
+        name: (np.array(arm.top_cause(label_space), dtype=object) == reference).astype(np.float64)
+        for name, arm in arms.items()
+    }
+    comparator_scores = scores.pop("comparator")
+    return _h1_decision_scores(
+        scores, comparator_scores, n_bootstrap=N_BOOTSTRAP, seed=BOOTSTRAP_SEED
+    )
+
+
+@dataclass(frozen=True)
+class H5Result:
+    """One A6 variant's H5 result: the CSMF-accuracy difference, and whether it passes."""
+
+    name: str
+    interval: Interval
+    non_inferior: bool
+
+
+def h5_decision(
+    predictions: Mapping[str, PredictionSet],
+    comparator: PredictionSet,
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
+) -> dict[str, H5Result]:
+    """The pre-registered H5 decision (HARNESS.md §6).
+
+    Takes the same sets as :func:`h1_decision` and applies the same checks. For each A6 variant
+    it computes the paired CSMF-accuracy difference with :func:`paired_csmf_difference`, using
+    probability-aggregated CSMF, the :data:`H5_LEVEL` interval, :data:`N_BOOTSTRAP` replicates
+    and :data:`BOOTSTRAP_SEED`. A variant passes when the lower bound sits strictly above
+    -:data:`H5_CSMF_MARGIN`: a bound exactly on -5 points fails. Each variant is tested on its
+    own, with no multiplicity correction, because H5 is a constraint every variant must meet,
+    not a claim made across them. None of these is an argument. Development-fold selection is
+    looser on purpose: it uses point estimates and admits a configuration exactly 5 points below.
+    """
+    _check_family(predictions, "H5")
+    _, arms = _decision_sets({**predictions, "comparator": comparator}, truth, label_space, "H5")
+    results = {}
+    for name in H1_FAMILY:
+        interval = paired_csmf_difference(
+            arms[name],
+            arms["comparator"],
+            truth,
+            label_space,
+            method=PROBABILITY,
+            level=H5_LEVEL,
+            n_bootstrap=N_BOOTSTRAP,
+            seed=BOOTSTRAP_SEED,
+        )
+        results[name] = H5Result(
+            name=name, interval=interval, non_inferior=_csmf_non_inferior(interval)
+        )
+    return results
+
+
+def _check_family(predictions: Mapping[str, object], hypothesis: str) -> None:
+    if set(predictions) != set(H1_FAMILY):
+        raise MetricError(
+            f"{hypothesis} is decided for exactly the A6 variants {list(H1_FAMILY)}; got "
+            f"{sorted(predictions)}. Any other family would move the decision."
+        )
+
+
+def _decision_sets(
+    sets: Mapping[str, PredictionSet],
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
+    hypothesis: str,
+) -> tuple[tuple[str, ...], dict[str, PredictionSet]]:
+    """Check the sets a pre-registered decision reads, and align them by record id.
+
+    Returns the record ids, in the first set's order, and every set reordered to them.
+    """
+    ids = next(iter(sets.values())).record_ids
+    aligned: dict[str, PredictionSet] = {}
+    for name, predictions in sets.items():
+        validate(predictions, label_space)
+        provenance = predictions.provenance
+        if provenance.stage is not Stage.OUTER:
+            raise MetricError(
+                f"{hypothesis} is decided on the pooled outer-fold predictions (stage 'outer'); "
+                f"{name!r} is stage {provenance.stage.value!r}"
+            )
+        if provenance.abstention_policy != ANSWER_ALWAYS_NAME:
+            raise MetricError(
+                f"{hypothesis} is decided on the no-cutoff run ({ANSWER_ALWAYS_NAME!r}); "
+                f"{name!r} carries abstention policy {provenance.abstention_policy!r}"
+            )
+        if set(predictions.record_ids) != set(ids):
+            differ = len(set(predictions.record_ids) ^ set(ids))
+            raise MetricError(
+                f"{hypothesis} needs every arm scored on the same records; {name!r} differs on "
+                f"{differ} record(s)"
+            )
+        position = {r: i for i, r in enumerate(predictions.record_ids)}
+        order = [position[r] for r in ids]
+        aligned[name] = replace(
+            predictions,
+            record_ids=ids,
+            probs=predictions.probs[order],
+            abstain=predictions.abstain[order],
+        )
+    _check_truth(ids, truth, label_space)
+    return ids, aligned
+
+
+def _check_truth(
+    record_ids: Sequence[str], truth: Mapping[str, str], label_space: LabelSpace
+) -> None:
+    missing = [r for r in record_ids if r not in truth]
+    if missing:
+        raise MetricError(f"{len(missing)} record(s) have no reference cause: {missing[:5]}")
+    unknown = sorted({truth[r] for r in record_ids} - set(label_space.causes))
+    if unknown:
+        raise MetricError(
+            f"{len(unknown)} reference cause(s) not in label space {label_space.id!r}: "
+            f"{unknown[:5]}"
+        )
+
+
+def _h1_decision_scores(
+    variant_scores: Mapping[str, Sequence[float]],
+    comparator_scores: Sequence[float],
+    *,
+    n_bootstrap: int = N_BOOTSTRAP,
+    seed: int = BOOTSTRAP_SEED,
+) -> dict[str, H1Result]:
+    """The score-level core of :func:`h1_decision`.
+
+    ``variant_scores`` maps each member of :data:`H1_FAMILY` to per-record agreement, 1.0 or
+    0.0, in the same record order as ``comparator_scores``. Every variant is resampled with the
+    same seed, so the whole family rests on the same resamples of records.
+
+    Not the pre-registered entry point: it takes the replicate count and seed, which
+    :func:`h1_decision` fixes, so the power simulation and the tests can run many studies
+    quickly. Near a bar another seed can flip a verdict, and with 80 replicates or fewer the
+    ``1 / n_bootstrap`` floor on the p-value makes superiority impossible.
     """
     if set(variant_scores) != set(H1_FAMILY):
         raise MetricError(
@@ -358,21 +499,8 @@ def _h1_outcome(interval: Interval, *, superior: bool) -> Outcome:
     return Outcome.INCONCLUSIVE
 
 
-def csmf_non_inferior(interval: Interval) -> bool:
-    """H5: the CSMF difference (arm minus comparator) must not fall below -:data:`H5_CSMF_MARGIN`.
-
-    Decided on the lower bound of an :data:`H5_LEVEL` interval from
-    :func:`paired_csmf_difference`. Strict, like the H1 boundaries: a lower bound sitting
-    exactly on -5 points fails. Like :func:`h1_decision`, it takes no margin argument, and it
-    refuses an interval at any other level. It cannot see how the interval was computed: pass
-    one from :func:`paired_csmf_difference` with its default CSMF ``method``, ``PROBABILITY``
-    (HARNESS.md §5). Development-fold selection is looser on purpose: it uses point estimates
-    and admits a configuration exactly 5 points below (HARNESS.md §6).
-    """
-    if interval.level != H5_LEVEL:
-        raise MetricError(
-            f"H5 is decided on the {H5_LEVEL:.1%} interval; got a {interval.level:.1%} interval"
-        )
+def _csmf_non_inferior(interval: Interval) -> bool:
+    """H5's rule on one interval: the lower bound sits strictly above -:data:`H5_CSMF_MARGIN`."""
     return interval.low > -H5_CSMF_MARGIN
 
 
@@ -412,7 +540,7 @@ def holm(p_values: Mapping[str, float], *, alpha: float = H1_ONE_SIDED_ALPHA) ->
     version. Results come back sorted by p-value.
 
     Rejection is strict: an adjusted p-value exactly equal to ``alpha`` is not rejected,
-    matching the strict boundaries of :func:`h1_decision` and :func:`csmf_non_inferior`.
+    matching the strict boundaries of :func:`h1_decision` and :func:`h5_decision`.
 
     Feed it :func:`bootstrap_p_above_margin` values, not :func:`mcnemar_p` values: the H1
     hypothesis is about the margin, not about zero.

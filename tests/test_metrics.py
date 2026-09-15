@@ -23,10 +23,10 @@ from va.metrics import (
     csmf,
     csmf_accuracy,
     csmf_from_causes,
-    csmf_non_inferior,
     discordance,
     evaluate,
     h1_decision,
+    h5_decision,
     holm,
     individual_agreement,
     mcnemar_p,
@@ -40,7 +40,9 @@ from va.metrics import (
     truth_vector,
 )
 from va.metrics.csmf import MetricError
+from va.metrics.inference import _csmf_non_inferior, _h1_decision_scores
 from va.pipelines.null import NullRandom, NullUniform
+from va.policy import ThresholdPolicy
 
 SPACE4 = LabelSpace(
     id="test4",
@@ -322,8 +324,8 @@ def test_csmf_non_inferiority_uses_the_lower_bound():
             estimate=low + 0.01, low=low, high=low + 0.02, level=0.975, n_bootstrap=10, seed=0
         )
 
-    assert csmf_non_inferior(interval(-0.03)) is True
-    assert csmf_non_inferior(interval(-0.07)) is False
+    assert _csmf_non_inferior(interval(-0.03)) is True
+    assert _csmf_non_inferior(interval(-0.07)) is False
 
 
 def test_holm_steps_down_and_stops():
@@ -462,7 +464,7 @@ def test_h1_decision_is_holm_on_the_margin_p_values_at_the_pre_registered_consta
 
     comparator = np.r_[np.ones(500), np.zeros(500)]
     scores = {"P6.1": np.r_[np.ones(600), np.zeros(400)], "P6.2": comparator.copy()}
-    results = h1_decision(scores, comparator, n_bootstrap=2000, seed=0)
+    results = _h1_decision_scores(scores, comparator, n_bootstrap=2000, seed=0)
     p_values = {
         name: bootstrap_p_above_margin(s, comparator, margin=H1_MARGIN, n_bootstrap=2000, seed=0)
         for name, s in scores.items()
@@ -486,17 +488,179 @@ def test_holms_second_step_can_win_while_the_interval_includes_the_margin():
 
     comparator = np.r_[np.ones(500), np.zeros(500)]
     family = {
-        "P6.1": np.r_[np.ones(700), np.zeros(300)],
+        "P6.1": np.r_[np.ones(548), np.zeros(452)],
         "P6.2": np.r_[np.ones(543), np.zeros(457)],
     }
-    second = h1_decision(family, comparator, n_bootstrap=2000, seed=0)["P6.2"]
+    results = _h1_decision_scores(family, comparator, n_bootstrap=2000, seed=0)
+    first, second = results["P6.1"], results["P6.2"]
+    assert 1 / 2000 < first.p_value < 0.0125  # off the p-value floor, and below the first bar
     assert 0.0125 <= second.p_value < 0.025
     assert second.interval.low <= H1_MARGIN
-    assert second.outcome is Outcome.SUPERIOR
-    # The same replicates as the direct calls with the same seed (HARNESS.md §6).
+    assert first.outcome is Outcome.SUPERIOR and second.outcome is Outcome.SUPERIOR
+    # Both p-values and intervals rest on the same replicates as same-seed direct calls
+    # (HARNESS.md §6).
     same = {"n_bootstrap": 2000, "seed": 0}
-    assert second.p_value == bootstrap_p_above_margin(family["P6.2"], comparator, **same)
-    assert second.interval == paired_bootstrap(family["P6.2"], comparator, **same)
+    for name, result in results.items():
+        assert result.p_value == bootstrap_p_above_margin(family[name], comparator, **same)
+        assert result.interval == paired_bootstrap(family[name], comparator, **same)
+
+
+def _decision_arms(n=120, seed=0):
+    """Two A6 variants and a comparator as pooled outer-fold sets from the no-cutoff run."""
+    from va.policy import ANSWER_ALWAYS
+
+    rng = np.random.default_rng(seed)
+    ids = tuple(f"r{i:03d}" for i in range(n))
+    truth = {r: SPACE4.causes[i % len(SPACE4)] for i, r in enumerate(ids)}
+
+    def arm(model_id, bias):
+        probs = rng.dirichlet(np.ones(len(SPACE4)), n)
+        for i, r in enumerate(ids):
+            probs[i, SPACE4.index(truth[r])] += bias
+        probs = probs / probs.sum(axis=1, keepdims=True)
+        raw = PredictionSet(
+            record_ids=ids,
+            probs=probs,
+            provenance=Provenance(
+                model_id=model_id,
+                model_version="1",
+                label_space_id=SPACE4.id,
+                label_space_hash=SPACE4.hash,
+                stage=Stage.OUTER,
+                fold_id="pooled",
+            ),
+        )
+        return ANSWER_ALWAYS.apply(raw)
+
+    variants = {"P6.1": arm("p6_1", 2.0), "P6.2": arm("p6_2", 0.3)}
+    return variants, arm("comparator", 0.3), truth
+
+
+def _shuffled(predictions, seed=1):
+    from dataclasses import replace
+
+    order = np.random.default_rng(seed).permutation(len(predictions))
+    return replace(
+        predictions,
+        record_ids=tuple(predictions.record_ids[i] for i in order),
+        probs=predictions.probs[order],
+        abstain=predictions.abstain[order],
+    )
+
+
+def _with_policy(predictions, policy):
+    from dataclasses import replace
+
+    raw = replace(
+        predictions,
+        abstain=np.zeros(len(predictions), dtype=bool),
+        provenance=replace(predictions.provenance, abstention_policy=None),
+    )
+    return policy.apply(raw)
+
+
+def _without_policy(predictions):
+    from dataclasses import replace
+
+    return replace(predictions, provenance=replace(predictions.provenance, abstention_policy=None))
+
+
+def _at_stage(predictions, stage):
+    from dataclasses import replace
+
+    return replace(predictions, provenance=replace(predictions.provenance, stage=stage))
+
+
+def _first(predictions, n):
+    from dataclasses import replace
+
+    return replace(
+        predictions,
+        record_ids=predictions.record_ids[:n],
+        probs=predictions.probs[:n],
+        abstain=predictions.abstain[:n],
+    )
+
+
+def test_h1_decision_scores_top_causes_on_aligned_records_at_the_constants():
+    """h1_decision is the score-level decision at N_BOOTSTRAP and BOOTSTRAP_SEED, on top-cause
+    agreement, with records aligned by id whatever order each set is in."""
+    from va.metrics import BOOTSTRAP_SEED, N_BOOTSTRAP
+
+    variants, comparator, truth = _decision_arms()
+
+    def scores(predictions):
+        causes = predictions.top_cause(SPACE4)
+        return np.array(
+            [c == truth[r] for c, r in zip(causes, predictions.record_ids, strict=True)],
+            dtype=float,
+        )
+
+    expected = _h1_decision_scores(
+        {name: scores(p) for name, p in variants.items()},
+        scores(comparator),
+        n_bootstrap=N_BOOTSTRAP,
+        seed=BOOTSTRAP_SEED,
+    )
+    assert h1_decision(variants, _shuffled(comparator), truth, SPACE4) == expected
+    assert expected["P6.1"].interval.n_bootstrap == 10_000
+
+
+def test_h5_decision_is_the_csmf_interval_at_the_pre_registered_constants():
+    from va.metrics import (
+        BOOTSTRAP_SEED,
+        H5_CSMF_MARGIN,
+        H5_LEVEL,
+        N_BOOTSTRAP,
+        PROBABILITY,
+        paired_csmf_difference,
+    )
+
+    variants, comparator, truth = _decision_arms()
+    results = h5_decision(variants, _shuffled(comparator), truth, SPACE4)
+    for name, predictions in variants.items():
+        interval = paired_csmf_difference(
+            predictions,
+            comparator,
+            truth,
+            SPACE4,
+            method=PROBABILITY,
+            level=H5_LEVEL,
+            n_bootstrap=N_BOOTSTRAP,
+            seed=BOOTSTRAP_SEED,
+        )
+        assert results[name].interval == interval
+        assert results[name].non_inferior is (interval.low > -H5_CSMF_MARGIN)
+
+
+@pytest.mark.parametrize("decision", ["h1_decision", "h5_decision"])
+@pytest.mark.parametrize(
+    "damage, message",
+    [
+        (lambda v, c, t: (v, _with_policy(c, ThresholdPolicy()), t), "no-cutoff run"),
+        (lambda v, c, t: (v, _without_policy(c), t), "no-cutoff run"),
+        (lambda v, c, t: (v, _at_stage(c, Stage.DEV), t), "pooled outer-fold"),
+        (lambda v, c, t: (v, _first(c, len(c) - 1), t), "same records"),
+        (lambda v, c, t: (v, c, {r: t[r] for r in list(t)[1:]}), "no reference cause"),
+        (lambda v, c, t: ({"P6.1": v["P6.1"]}, c, t), "exactly the A6 variants"),
+    ],
+    ids=[
+        "0.4-cutoff run",
+        "no policy",
+        "development stage",
+        "a record missing",
+        "a reference missing",
+        "one variant",
+    ],
+)
+def test_the_decisions_refuse_sets_they_are_not_decided_on(decision, damage, message):
+    """HARNESS.md §6: H1 and H5 are decided on the pooled outer-fold sets of the no-cutoff run,
+    every arm on the same records."""
+    from va.metrics import inference
+
+    variants, comparator, truth = damage(*_decision_arms(n=20))
+    with pytest.raises(MetricError, match=message):
+        getattr(inference, decision)(variants, comparator, truth, SPACE4)
 
 
 # -- abstention: one rule per number, each saying which -----------------------------
@@ -517,7 +681,7 @@ def test_per_cause_and_ccc_are_conditional_on_answering():
     predictions, truth = _abstaining_set()
     report = evaluate(predictions, truth, SPACE4, min_support=5)
 
-    assert report.agreement.agreement == 0.0  # primary rule: abstention is disagreement
+    assert report.agreement.agreement == 0.0  # all-records rule: abstention is disagreement
     malaria = next(c for c in report.per_cause if c.cause == "Malaria")
     assert malaria.value is None  # conditional rule: nothing was answered
     assert (malaria.support, malaria.answered) == (12, 0)
@@ -539,7 +703,7 @@ def test_per_cause_denominators_show_the_size_of_the_exclusion():
     assert rate.coverage == pytest.approx(0.6)
 
 
-def test_discordance_uses_the_primary_rule():
+def test_discordance_uses_the_all_records_rule():
     """An abstained record is a disagreement, because that is how the arm is scored."""
     reference = ["Malaria"] * 4
     arm_a = ["Malaria"] * 4
@@ -834,7 +998,13 @@ def test_the_pre_registered_constants_are_the_documented_ones():
     assert default(inference.paired_csmf_difference, "level") == metrics.H5_LEVEL
     assert default(inference.holm, "alpha") == metrics.H1_ONE_SIDED_ALPHA
     assert default(inference.superiority_power, "alpha") == metrics.H1_FIRST_STEP_ALPHA
-    assert default(inference.h1_decision, "n_bootstrap") == metrics.N_BOOTSTRAP
+    assert default(inference._h1_decision_scores, "n_bootstrap") == metrics.N_BOOTSTRAP
+    assert default(inference._h1_decision_scores, "seed") == metrics.BOOTSTRAP_SEED
+    assert metrics.BOOTSTRAP_SEED == 0
+    for decision in (inference.h1_decision, inference.h5_decision):
+        # Nothing that can move a verdict is an argument (HARNESS.md §6).
+        parameters = list(inspect.signature(decision).parameters)
+        assert parameters == ["predictions", "comparator", "truth", "label_space"]
     assert default(inference.paired_csmf_difference, "method") == metrics.PROBABILITY
 
 
@@ -852,9 +1022,9 @@ def test_holm_is_strict_at_each_step():
     assert {r.name: r for r in holm({"P6.1": 0.001, "P6.2": 0.0249})}["P6.2"].rejected is True
 
 
-_FAMILY = {"P6.1": [1.0, 0.0], "P6.2": [0.0, 0.0]}
 _OTHER_FAMILY = {"arm": [1.0, 0.0], "other": [0.0, 0.0]}
 _NOT_AGREEMENT = {"P6.1": [0.9, 0.9], "P6.2": [0.0, 1.0]}
+_BINARY_FAMILY = {"P6.1": [1.0, 0.0], "P6.2": [0.0, 1.0]}
 
 
 def _interval(low, high):
@@ -878,7 +1048,7 @@ def test_every_verdict_boundary_is_strict():
 
     # Superiority is Holm's decision, strict at each bar (test_holm_is_strict_at_each_step).
     assert _h1_outcome(_interval(-0.02, H1_MARGIN), superior=False) is Outcome.INCONCLUSIVE
-    assert csmf_non_inferior(_interval(-H5_CSMF_MARGIN, 0.0)) is False
+    assert _csmf_non_inferior(_interval(-H5_CSMF_MARGIN, 0.0)) is False
 
 
 def test_the_margin_p_value_counts_replicates_on_the_margin():
@@ -909,8 +1079,8 @@ def test_the_interval_and_the_p_value_rest_on_the_same_replicates():
 
 def test_the_power_helper_matches_the_decision_path():
     """superiority_power() is what HARNESS §6 quotes. Check it against the functions that
-    decide — h1_decision, which runs bootstrap_p_above_margin and holm — not against its
-    own formula.
+    decide — the score-level core of h1_decision, which runs bootstrap_p_above_margin and
+    holm — not against its own formula.
 
     The other variant has no effect here, so this one faces Holm's first step. At the n ≈ 700
     records that decide H1, the helper gives 0.18; a decision path run at one-sided 0.025
@@ -932,7 +1102,7 @@ def test_the_power_helper_matches_the_decision_path():
         )
         # The other variant has no effect: its scores equal the comparator's, so its p is 1.
         family = {"P6.1": arm, "P6.2": comparator}
-        results = h1_decision(family, comparator, n_bootstrap=n_bootstrap, seed=study)
+        results = _h1_decision_scores(family, comparator, n_bootstrap=n_bootstrap, seed=study)
         fired += results["P6.1"].outcome is Outcome.SUPERIOR
 
     expected = superiority_power(difference, n, discordance_rate)
@@ -1026,10 +1196,13 @@ def test_the_report_says_how_many_causes_ccc_averages_over():
         (lambda: paired_bootstrap([1.0, 0.0], [0.0, 0.0], seed=None), "seed"),
         (lambda: bootstrap_p_above_margin([1.0, 0.0], [0.0, 0.0], seed=-1), "seed"),
         (lambda: paired_bootstrap_statistic(lambda idx: 0.0, 5, seed=None), "seed"),
-        (lambda: h1_decision({"P6.1": [1.0, 0.0]}, [0.0, 0.0], n_bootstrap=10), "H1 family"),
-        (lambda: h1_decision(_OTHER_FAMILY, [0.0, 0.0], n_bootstrap=10), "H1 family"),
-        (lambda: h1_decision(_NOT_AGREEMENT, [0.0, 1.0], n_bootstrap=10), "1.0 or 0.0"),
-        (lambda: csmf_non_inferior(_interval_at(0.95, -0.01, 0.02)), "decided on the 97.5%"),
+        (
+            lambda: _h1_decision_scores({"P6.1": [1.0, 0.0]}, [0.0, 0.0], n_bootstrap=10),
+            "H1 family",
+        ),
+        (lambda: _h1_decision_scores(_OTHER_FAMILY, [0.0, 0.0], n_bootstrap=10), "H1 family"),
+        (lambda: _h1_decision_scores(_NOT_AGREEMENT, [0.0, 1.0], n_bootstrap=10), "1.0 or 0.0"),
+        (lambda: _h1_decision_scores(_BINARY_FAMILY, [0.5, 1.0], n_bootstrap=10), "'comparator'"),
         (lambda: superiority_power(0.06, 700.5, 0.35), "positive integer"),
         (lambda: minimum_detectable_effect(True, 0.35), "positive integer"),
     ],
@@ -1041,20 +1214,16 @@ def test_the_decision_path_refuses_inputs_that_would_read_as_evidence(call, mess
         call()
 
 
-@pytest.mark.parametrize(
-    "call, argument",
-    [
-        (lambda: h1_decision(_FAMILY, [0.0, 0.0], margin=0.02), "margin"),
-        (lambda: h1_decision(_FAMILY, [0.0, 0.0], alpha=0.10), "alpha"),
-        (lambda: h1_decision(_FAMILY, [0.0, 0.0], level=0.95), "level"),
-        (lambda: csmf_non_inferior(_interval(-0.01, 0.08), margin=0.02), "margin"),
-    ],
-)
-def test_the_verdicts_take_no_margin_level_or_alpha(call, argument):
-    """HARNESS.md §6: the margins, the level and the family-wise alpha are pre-registered. A
-    verdict that took one of them could be moved at reporting time."""
+@pytest.mark.parametrize("decision", ["h1_decision", "h5_decision"])
+@pytest.mark.parametrize("argument", ["margin", "level", "alpha", "n_bootstrap", "seed", "method"])
+def test_the_decisions_take_no_argument_that_could_move_a_verdict(decision, argument):
+    """HARNESS.md §6: the margins, level, family-wise alpha, replicate count, seed and CSMF
+    method are pre-registered. A decision that took one of them could be moved at reporting
+    time."""
+    from va.metrics import inference
+
     with pytest.raises(TypeError, match=argument):
-        call()
+        getattr(inference, decision)({}, None, {}, SPACE4, **{argument: 1})
 
 
 def test_paired_csmf_difference_checks_the_contract_like_evaluate():
@@ -1111,7 +1280,7 @@ def _finite_once_then_nan():
 
 def test_the_ruled_out_rate_at_zero_effect_matches_the_documents():
     """HARNESS.md §6: with no true difference, "ruled out" fires about 19% of the time at the
-    n ≈ 700 records that decide H1. Checked through h1_decision, with
+    n ≈ 700 records that decide H1. Checked through the score-level core of h1_decision, with
     enough studies to tell 19% from the 23% the table stated at n = 876."""
     rng = np.random.default_rng(7)
     n, discordance_rate, agreement = 700, 0.35, 0.45
@@ -1123,7 +1292,7 @@ def test_the_ruled_out_rate_at_zero_effect_matches_the_documents():
         right = comparator == 1
         arm[right] = rng.random(int(right.sum())) >= (discordance_rate / 2) / agreement
         arm[~right] = rng.random(int((~right).sum())) < (discordance_rate / 2) / (1 - agreement)
-        results = h1_decision(
+        results = _h1_decision_scores(
             {"P6.1": arm, "P6.2": comparator}, comparator, n_bootstrap=n_bootstrap, seed=study
         )
         ruled_out += results["P6.1"].outcome is Outcome.RULED_OUT

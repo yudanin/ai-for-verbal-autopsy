@@ -35,7 +35,10 @@ pytestmark = pytest.mark.skipif(
 def _env(**extra: str) -> dict[str, str]:
     # A hook or CI step can export GIT_DIR or GIT_INDEX_FILE, which would point git at the
     # real repository instead of the throwaway one. Drop them, and ignore the user's config.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    # VA_GUARD_PYTHON is dropped too: a test that wants the guard to read fold files sets it.
+    env = {
+        k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "VA_GUARD_PYTHON"
+    }
     env.update(
         GIT_AUTHOR_NAME="test",
         GIT_AUTHOR_EMAIL="test@example.com",
@@ -316,13 +319,16 @@ def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_
     strata = [causes[i % len(causes)] for i in range(len(ids))]
     strata[-2:] = ["Epilepsy", "Epilepsy"]  # a thin stratum: thin_strata gets quoted keys
     groups = list(ids)
-    # A mixed group whose id YAML must quote, long enough that yaml.safe_dump wraps it.
-    groups[0] = groups[1] = "rhsp: 12 # household " + "x" * 70
+    # A mixed group whose id YAML must quote, with spaces past column 80, so yaml.safe_dump
+    # wraps it onto more than one line.
+    groups[0] = groups[1] = "rhsp: 12 # household of " + " ".join(["member"] * 15)
     config = FoldConfig(public_strata=public_strata, label_space=PUBLIC)
     assignment = build_folds(ids, strata, groups=groups, config=config)
     _, meta_path = write_folds(assignment, repo / "data" / "folds" / "folds_v1.csv")
     assert assignment.thin_strata() and assignment.mixed_groups
     assert "'" in meta_path.read_text()
+    mixed = meta_path.read_text().split("mixed_groups:")[1].split("stratum_names")[0]
+    assert "\n  " in mixed  # the quoted id spans more than one line
     if crlf_meta:
         meta_path.write_bytes(meta_path.read_bytes().replace(b"\n", b"\r\n"))
     _git(repo, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
@@ -454,3 +460,40 @@ def test_a_fold_file_with_one_outer_fold_is_blocked(repo):
     _stage(repo, "data/folds/folds_v1.csv", header + "\nr1,r1,0,0,0,\n")
     code, out = _guard(repo)
     assert code == 1 and "no usable n_outer" in out
+
+
+def test_staged_fold_files_are_also_read_as_pyyaml_reads_them(repo):
+    """DATA_POLICY.md: the line checks cannot follow a quoted meta value that spans lines, so the
+    hook also reads staged fold files with read_folds when a Python that can import va is found."""
+    import sys
+
+    from va.folds import build_folds, write_folds
+
+    causes = ["AIDS", "Malaria", "TB", "Stroke", "Pneumonia"]
+    ids = [f"Adult{i}" for i in range(1, 301)]
+    strata = [causes[i % len(causes)] for i in range(len(ids))]
+    config = FoldConfig(public_strata=True, label_space=PUBLIC)
+    _, meta_path = write_folds(
+        build_folds(ids, strata, config=config), repo / "data" / "folds" / "folds_v1.csv"
+    )
+    lines = meta_path.read_text().splitlines()
+    start = lines.index("config:")
+    # A quoted value opened before the config block and closed after it: the line checks see a
+    # public config block, and PyYAML sees no config at all.
+    hidden = (
+        lines[:start]
+        + ["stratum_names_note: 'swallowed"]
+        + lines[start : start + 7]
+        + ["thin_strata: end'"]
+        + [line for line in lines[start + 7 :] if not line.startswith("thin_strata")]
+    )
+    meta_path.write_text("\n".join(hidden) + "\n")
+    _git(repo, "add", "--", "data/folds/folds_v1.csv", "data/folds/folds_v1.meta.yaml")
+
+    code, out = _guard(repo)
+    assert code == 0 and "line by line only" in out
+
+    python = {"VA_GUARD_PYTHON": sys.executable, "PYTHONPATH": str(ROOT / "src")}
+    code, out = _guard(repo, **python)
+    assert code == 1 and "read_folds refuses it" in out
+    assert _guard(repo, "--tracked", **python)[0] == 0  # CI's test job reads tracked fold files
