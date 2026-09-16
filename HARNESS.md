@@ -102,8 +102,7 @@ Four properties, and why each is there:
 
 **Grouping is supplied, not detected.** `build_folds` takes `groups` from the caller and
 defaults to one group per record, so today the scheme is group-*aware*, not duplicate-aware.
-Near-duplicate detection does not exist anywhere yet; it is an ingest task, unowned, and
-belongs on the same list as the WHO 2012 → WHO 2016 conversion.
+Near-duplicate detection does not exist anywhere yet; it is an ingest task, unowned.
 
 **Rare causes.** A cause with fewer records than folds cannot reach every fold. That is
 arithmetic, not a bug. `thin_strata()` reports which strata are missing from which folds,
