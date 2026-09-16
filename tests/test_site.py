@@ -186,8 +186,10 @@ def test_the_page_explains_the_pipeline_the_columns_and_the_empty_narrative_rule
     assert "function info(text)" in page and 'role: "tooltip"' in page
     for column in RESULT_COLUMNS + PICK_COLUMNS:
         assert f'"{column}": "' in page, column
-    for name in ("FOLD_TIP", "NO_NARRATIVE_TIP", "NO_NARRATIVE_RULES", "RUN_NOTE"):
+    for name in ("FOLD_TIP", "NO_NARRATIVE_TIP", "NO_NARRATIVE_RULES", "ANCHOR_STUDY_URL"):
         assert f"const {name}" in page, name
+    assert "https://doi.org/10.1371/journal.pgph.0006223" in page
+    assert "Nabukalu" in page and "function runNote()" in page
 
 
 def test_a_summary_carries_a_link_to_the_data_file_only_when_one_is_given(store):

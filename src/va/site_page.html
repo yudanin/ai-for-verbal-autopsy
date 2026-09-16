@@ -125,11 +125,9 @@ const NO_NARRATIVE_TIP = "The rule for a labelled record whose narrative text is
 const NO_NARRATIVE_RULES = {
   "training-cause-frequencies": "The record gets the cause frequencies of the training records as its probability vector — the prior, with nothing read from that death. This arm reads only the narrative, so an empty narrative carries no information about the death.",
 };
-const RUN_NOTE = [
-  "Each record is scored twice against the physician's cause. The predictions are the same in both rows; only the rule for reporting them differs.",
-  "answer-always: the model always names its top cause. The hypotheses are decided on this scoring.",
-  "anchor-0.4: the model answers only when its top cause reaches a probability of 0.4, and abstains below it, as the anchor study does. An abstention counts as a disagreement in Agreement, and Coverage says how often the model answered.",
-];
+// The anchor study: Nabukalu et al. 2026, PLOS Global Public Health (open access).
+const ANCHOR_STUDY_URL = "https://doi.org/10.1371/journal.pgph.0006223";
+const ANCHOR_STUDY_CITATION = "Nabukalu D, et al. (2026). A comparison of verbal autopsy assignment methods to obtain adult cause-specific mortality in two longitudinal studies in Rakai and Kalungu districts of South Central, Uganda. PLOS Global Public Health. doi:10.1371/journal.pgph.0006223";
 const RESULT_TIPS = {
   "Scoring": "Which of the two scoring rules this row uses. Both rows score the same predictions.",
   "Records": "Which records the row covers: the pooled outer folds, each scored by a model fitted without it, or the holdout, scored once at the end.",
@@ -355,6 +353,22 @@ function metadata(run) {
   ])));
 }
 
+function anchorStudy() {
+  return el("a", {
+    href: ANCHOR_STUDY_URL, target: "_blank", rel: "noopener noreferrer",
+    title: ANCHOR_STUDY_CITATION,
+  }, "anchor study");
+}
+
+function runNote() {
+  return el("div", { class: "note" },
+    el("p", {}, "Each record is scored twice against the physician's cause. The predictions are the same in both rows; only the rule for reporting them differs."),
+    el("p", {}, "answer-always: the model always names its top cause. The hypotheses are decided on this scoring."),
+    el("p", {}, "anchor-0.4: the model answers only when its top cause reaches a probability of 0.4, and abstains below it, as the ",
+      anchorStudy(),
+      " does. An abstention counts as a disagreement in Agreement, and Coverage says how often the model answered."));
+}
+
 function results(run) {
   const headers = ["Scoring", "Records", "n", "Agreement", "Coverage", "Agreement when answering",
     "CSMF accuracy", "CCCSMF", "CCC (causes)", "ECE"];
@@ -367,7 +381,7 @@ function results(run) {
     }
   }
   return section("Results against the physician cause",
-    el("div", { class: "note" }, RUN_NOTE.map((line) => el("p", {}, line))),
+    runNote(),
     table(headers, rows, new Set([2, 3, 4, 5, 6, 7, 8, 9]), RESULT_TIPS));
 }
 
