@@ -21,6 +21,19 @@ from va.store import save_arm_run
 
 SPACE = get_label_space("rakai_study34")
 CODE = "a-test-code-only"
+RESULT_COLUMNS = [
+    "Scoring",
+    "Records",
+    "n",
+    "Agreement",
+    "Coverage",
+    "Agreement when answering",
+    "CSMF accuracy",
+    "CCCSMF",
+    "CCC (causes)",
+    "ECE",
+]
+PICK_COLUMNS = ["Fit", "Chosen", "Settings", "Failed candidates", "Warnings"]
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js encrypts the site")
 
 
@@ -164,3 +177,25 @@ def test_the_page_and_the_encryption_script_agree_and_the_page_injects_no_html()
         assert token in page and token in script, token
     assert '"va-runs-1"' in page
     assert "innerHTML" not in page and "eval(" not in page
+
+
+def test_the_page_explains_the_pipeline_the_columns_and_the_empty_narrative_rule():
+    page = PAGE.read_text(encoding="utf-8")
+    assert '"P4.1": { title: "Frozen embedding + classifier"' in page
+    assert "Embeddings of the narrative unchanged during training + classifier" in page
+    assert "function info(text)" in page and 'role: "tooltip"' in page
+    for column in RESULT_COLUMNS + PICK_COLUMNS:
+        assert f'"{column}": "' in page, column
+    for name in ("FOLD_TIP", "NO_NARRATIVE_TIP", "NO_NARRATIVE_RULES", "RUN_NOTE"):
+        assert f"const {name}" in page, name
+
+
+def test_a_summary_carries_a_link_to_the_data_file_only_when_one_is_given(store):
+    data, dataset, assignment, results = store
+    plain = summarize_store(results, dataset, assignment, data_path=data)
+    assert plain["runs"][0]["data"]["url"] is None
+    linked = summarize_store(
+        results, dataset, assignment, data_path=data, data_url="https://drive.example/twin.csv"
+    )
+    assert linked["runs"][0]["data"]["url"] == "https://drive.example/twin.csv"
+    assert linked["runs"][0]["data"]["file"] == data.name

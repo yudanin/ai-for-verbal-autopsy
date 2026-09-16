@@ -50,6 +50,23 @@ dd { margin: 0; overflow-wrap: anywhere; }
 details summary { cursor: pointer; font-weight: 600; }
 svg { max-width: 100%; height: auto; }
 .error { color: var(--error); }
+a { color: var(--accent); }
+.pipeline-name { font-weight: 700; font-size: 1.05rem; margin: 0; }
+.pipeline ul { margin: 6px 0 0; padding-left: 20px; }
+.note { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin: 0 0 12px; }
+.note p { margin: 4px 0; font-size: .88rem; }
+.info {
+  display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px;
+  margin-left: 5px; border: 1px solid var(--line); border-radius: 50%; color: var(--muted);
+  font-size: 10px; font-weight: 700; font-style: normal; line-height: 1; cursor: help;
+  vertical-align: middle; user-select: none;
+}
+.info:hover, .info:focus { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); outline: none; }
+#tip {
+  position: fixed; z-index: 50; max-width: 320px; background: var(--card); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; font: 400 .82rem/1.45 inherit;
+  white-space: normal; box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+}
 [hidden] { display: none !important; }
 @media (max-width: 560px) { dl { grid-template-columns: 1fr; } dt { margin-top: 6px; } }
 </style>
@@ -88,6 +105,52 @@ const FAMILY_NAMES = {
   xgboost: "XGBoost",
   mlp: "Small neural net (MLP)",
 };
+// What each pipeline is, from docs/pipelines.md.
+const PIPELINES = {
+  "P1": { title: "InterVA", text: "InterVA-5 through openVA with the anchor study's settings. It emits full probability vectors and does not train on our labels." },
+  "P2": { title: "InSilicoVA", text: "InSilicoVA-v1.4 through openVA with the same settings, also emitting full probability vectors." },
+  "P3": { title: "Structured supervised", text: "A classifier on the coded responses. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
+  "P4.1": { title: "Frozen embedding + classifier", text: "Embeddings of the narrative unchanged during training + classifier. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
+  "P4.2": { title: "LoRA-tuned LLM classifier", text: "A QLoRA fine-tune of the pinned local model, with the output held to the cause list." },
+  "P5": { title: "Prompted LLM", text: "A locked prompt on a pinned model with fixed decoding, reading the narrative. It does not train." },
+  "P6.1": { title: "Learned fusion", text: "Out-of-fold probabilities into a meta-learner, or the embedding and the structured responses into one classifier." },
+  "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
+  "P7": { title: "Conventional + narrative ensemble", text: "The P1 and P2 probability vectors with the best narrative model, into a meta-learner." },
+  "P0_null_uniform": { title: "Null: uniform", text: "The same probability for every cause. One of the two arms that must lose." },
+  "P0_null_random": { title: "Null: random", text: "A random probability vector for each record, from a fixed seed. One of the two arms that must lose." },
+};
+
+const FOLD_TIP = "The labelled records are cut into folds once, and every arm uses the same cut. Each outer fold is scored by a model that was fitted without it, so no record is scored by a model that saw it. Inside each outer fold, the inner folds choose the classifier. The holdout is a separate fifth of the records, scored once at the end. The hash names this exact cut, so runs can be compared.";
+const NO_NARRATIVE_TIP = "The rule for a labelled record whose narrative text is empty.";
+const NO_NARRATIVE_RULES = {
+  "training-cause-frequencies": "The record gets the cause frequencies of the training records as its probability vector — the prior, with nothing read from that death. This arm reads only the narrative, so an empty narrative carries no information about the death.",
+};
+const RUN_NOTE = [
+  "Each record is scored twice against the physician's cause. The predictions are the same in both rows; only the rule for reporting them differs.",
+  "answer-always: the model always names its top cause. The hypotheses are decided on this scoring.",
+  "anchor-0.4: the model answers only when its top cause reaches a probability of 0.4, and abstains below it, as the anchor study does. An abstention counts as a disagreement in Agreement, and Coverage says how often the model answered.",
+];
+const RESULT_TIPS = {
+  "Scoring": "Which of the two scoring rules this row uses. Both rows score the same predictions.",
+  "Records": "Which records the row covers: the pooled outer folds, each scored by a model fitted without it, or the holdout, scored once at the end.",
+  "n": "How many records the row covers.",
+  "Agreement": "The share of records whose top cause is the physician's cause. An abstention counts as a disagreement. It is never called accuracy: physician coding is the reference, not a gold standard.",
+  "Coverage": "The share of records the model answered. It is 1.000 when nothing abstains.",
+  "Agreement when answering": "Agreement among the answered records only. Coverage beside it says how many records that is.",
+  "CSMF accuracy": "How close the predicted cause-specific mortality fractions are to the physician's, for the group as a whole. It is built from the full probability vectors, so abstention does not change it.",
+  "CCCSMF": "CSMF accuracy after chance correction, with a chance constant of 0.632. A model that knows nothing averages about 0.",
+  "CCC (causes)": "Chance-corrected concordance: the per-cause hit rates, each corrected for chance, averaged over the causes with at least 10 answered records. The number of such causes is in brackets. It is conditional on answering.",
+  "ECE": "Expected calibration error: the gap between the probability the model states for its top cause and how often that cause is right. Lower is better. The 0.4 cutoff only means something if this is small.",
+};
+const PICK_TIPS = {
+  "Fit": "Which model the row describes: the model for one outer fold, or the model refitted on all non-holdout records to predict the holdout.",
+  "Chosen": "The candidate the random search picked for this fit.",
+  "Settings": "The chosen candidate's settings.",
+  "Agreement": "Its agreement on this fit's selection folds — the inner folds used for choosing, never the records it is scored on. It cannot be compared with the numbers in the results table.",
+  "Failed candidates": "How many candidates raised an error while fitting in this fit and were dropped from the choice.",
+  "Warnings": "Candidates that warned while fitting, with the number of warnings. A warning does not drop a candidate.",
+};
+
 const $ = (id) => document.getElementById(id);
 let DATA = null;
 
@@ -148,6 +211,48 @@ function el(tag, attributes = {}, ...children) {
   return node;
 }
 
+function tipBox() {
+  let box = $("tip");
+  if (!box) {
+    box = el("div", { id: "tip", role: "tooltip" });
+    box.hidden = true;
+    document.body.append(box);
+  }
+  return box;
+}
+
+function showTip(mark, text) {
+  // The box lives on <body>, not inside the table, so a scrolling table cannot clip it.
+  const box = tipBox();
+  box.textContent = text;
+  box.hidden = false;
+  const at = mark.getBoundingClientRect();
+  const size = box.getBoundingClientRect();
+  const below = at.bottom + 8;
+  box.style.left = Math.max(8, Math.min(at.left, window.innerWidth - size.width - 8)) + "px";
+  box.style.top = (below + size.height > window.innerHeight - 8
+    ? Math.max(8, at.top - size.height - 8) : below) + "px";
+}
+
+function hideTip() {
+  const box = $("tip");
+  if (box) box.hidden = true;
+}
+
+function info(text) {
+  const mark = el("span", { class: "info", tabindex: "0", role: "button", "aria-label": "What this means: " + text }, "i");
+  mark.addEventListener("mouseenter", () => showTip(mark, text));
+  mark.addEventListener("focus", () => showTip(mark, text));
+  mark.addEventListener("mouseleave", hideTip);
+  mark.addEventListener("blur", hideTip);
+  mark.addEventListener("click", (event) => { event.preventDefault(); showTip(mark, text); });
+  return mark;
+}
+
+window.addEventListener("scroll", hideTip, true);
+window.addEventListener("resize", hideTip);
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideTip(); });
+
 const fmt = (value, digits = 3) => (value === null || value === undefined ? "—" : Number(value).toFixed(digits));
 const mean = (values) => {
   const present = values.filter((v) => v !== null && v !== undefined);
@@ -158,8 +263,11 @@ const settingsText = ({ name, family, ...settings }) => Object.entries(settings)
   .join(", ");
 const familyOf = (name) => name.replace(/-\d+$/, "");
 
-function table(headers, rows, numeric = new Set()) {
-  const head = el("tr", {}, headers.map((h, i) => el("th", numeric.has(i) ? { class: "num" } : {}, h)));
+function table(headers, rows, numeric = new Set(), tips = {}) {
+  const head = el("tr", {}, headers.map((h, i) => {
+    const tip = tips[typeof h === "string" ? h : ""];
+    return el("th", numeric.has(i) ? { class: "num" } : {}, h, tip ? info(tip) : null);
+  }));
   const body = rows.map((row) => el("tr", {}, row.map((cell, i) =>
     cell instanceof Node && cell.tagName === "TD" ? cell : el("td", numeric.has(i) ? { class: "num" } : {}, cell))));
   return el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), el("tbody", {}, body)));
@@ -195,7 +303,7 @@ function fillRuns() {
 
 function render() {
   const run = runsOf($("pipeline").value)[Number($("run").value)];
-  const parts = [];
+  const parts = [pipelineHeader(run)];
   if (run.stand_in) {
     parts.push(el("div", { class: "banner", role: "note" },
       "Stand-in data (format twin): a plumbing check. These numbers are not results and must never be reported."));
@@ -206,14 +314,28 @@ function render() {
   $("content").replaceChildren(...parts);
 }
 
+function pipelineHeader(run) {
+  const about = PIPELINES[run.model_id] || {};
+  const parts = [el("p", { class: "pipeline-name" }, about.title ? `${run.model_id}: ${about.title}` : run.model_id)];
+  if (about.text) parts.push(el("p", { class: "muted" }, about.text));
+  if (about.list) parts.push(el("ul", { class: "muted" }, about.list.map((item) => el("li", {}, item))));
+  if (about.after) parts.push(el("p", { class: "muted" }, about.after));
+  return el("div", { class: "card pipeline" }, parts);
+}
+
+function dataFile(run) {
+  if (!run.data.url) return run.data.file;
+  return el("a", { href: run.data.url, target: "_blank", rel: "noopener noreferrer" }, run.data.file);
+}
+
 function metadata(run) {
   const config = run.config || {};
   const rows = [
     ["Pipeline", `${run.model_id} (version ${run.model_version})`],
     ["Config hash", run.config_hash],
-    ["Fold scheme", `${run.fold_scheme_hash}: ${run.data.outer_folds} outer × ${run.data.inner_folds} inner folds`],
+    ["Fold scheme", `${run.fold_scheme_hash}: ${run.data.outer_folds} outer × ${run.data.inner_folds} inner folds`, FOLD_TIP],
     ["Label space", `${run.label_space.id}: ${run.label_space.causes} causes, ${run.label_space.verified ? "verified" : "unverified"}`],
-    ["Data file", run.data.file],
+    ["Data file", dataFile(run)],
     ["Labelled records", `${run.data.labelled}, of which ${run.data.holdout} in the holdout`],
     ["Created", run.created_at],
   ];
@@ -224,8 +346,13 @@ function metadata(run) {
   if (config.candidates) {
     rows.push(["Search", `${config.candidates.length} candidates in ${(config.families || []).length} families, search seed ${config.search_seed}`]);
   }
-  if (config.no_narrative) rows.push(["No narrative", config.no_narrative]);
-  return section("Metadata", el("dl", {}, rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+  if (config.no_narrative) {
+    rows.push(["No narrative", config.no_narrative, NO_NARRATIVE_TIP, NO_NARRATIVE_RULES[config.no_narrative]]);
+  }
+  return section("Metadata", el("dl", {}, rows.flatMap(([k, v, tip, valueTip]) => [
+    el("dt", {}, k, tip ? info(tip) : null),
+    el("dd", {}, v, valueTip ? info(valueTip) : null),
+  ])));
 }
 
 function results(run) {
@@ -240,8 +367,8 @@ function results(run) {
     }
   }
   return section("Results against the physician cause",
-    table(headers, rows, new Set([2, 3, 4, 5, 6, 7, 8, 9])),
-    el("p", { class: "muted" }, "Both rows score the same predictions. answer-always makes the model name a cause every time, and the hypotheses are decided on it; anchor-0.4 lets it abstain below the anchor study's 0.4 cutoff."));
+    el("div", { class: "note" }, RUN_NOTE.map((line) => el("p", {}, line))),
+    table(headers, rows, new Set([2, 3, 4, 5, 6, 7, 8, 9]), RESULT_TIPS));
 }
 
 function families(run) {
@@ -302,7 +429,7 @@ function picks(run) {
     Object.keys(fit.failures || {}).length,
     Object.entries(fit.warnings || {}).map(([name, n]) => `${name} (${n})`).join(", ") || "—",
   ]);
-  return section("Selection in each fit", table(headers, rows, new Set([3, 4])));
+  return section("Selection in each fit", table(headers, rows, new Set([3, 4]), PICK_TIPS));
 }
 
 function candidates(run) {

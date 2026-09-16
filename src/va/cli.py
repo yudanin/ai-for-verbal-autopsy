@@ -176,6 +176,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     site_build.add_argument("--out", required=True, help="the site folder, outside the repository")
     site_build.add_argument("--codebook", help="the data file's codebook, to check its columns")
     site_build.add_argument(
+        "--data-url",
+        help="a link to the data file, shown on the page. Give one only for a file everyone "
+        "with the access code may open",
+    )
+    site_build.add_argument(
         "--overwrite", action="store_true", help="replace a site already in the folder"
     )
 
@@ -246,6 +251,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.results,
             args.out,
             args.codebook,
+            args.data_url,
             args.overwrite,
         )
 
@@ -590,6 +596,7 @@ def _site_build(
     results: str,
     out: str,
     codebook: str | None,
+    data_url: str | None,
     overwrite: bool,
 ) -> int:
     """Summarize every stored run under the fold file and write the viewer, locked with the code."""
@@ -605,7 +612,7 @@ def _site_build(
     try:
         dataset = load_dataset(data, space, codebook=codebook)
         assignment = read_folds(folds_path)
-        summary = summarize_store(results, dataset, assignment, data_path=data)
+        summary = summarize_store(results, dataset, assignment, data_path=data, data_url=data_url)
         if not summary["runs"]:
             print(
                 f"no stored run under fold scheme {assignment.hash} in {results}", file=sys.stderr

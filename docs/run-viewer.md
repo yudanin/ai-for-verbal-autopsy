@@ -19,6 +19,10 @@ For each run:
 | Selection in each fit | The chosen candidate, its agreement, and any failures or warnings. |
 | Candidates | Every candidate with its agreement in each fit and the mean. |
 
+Each pipeline is named and described from the table in [pipelines.md](pipelines.md). The `i`
+marks explain a field or a column: hover over one, or move to it with the keyboard. Escape
+closes the box.
+
 The family and candidate scores are **selection scores**: the agreement on the selection folds
 inside each fit. Only the chosen candidate goes on to the outer folds and the holdout, so only
 it has scores in the results table.
@@ -49,6 +53,10 @@ same WebCrypto calls the page uses, so no Python package is added.
 uv run va site build --data <data file> --label-space rakai_study34 --folds <fold file> \
     --results <result store> --out ~/work/va-site
 ```
+
+`--data-url <link>` makes the data file's name on the page a link. Give one only for a file
+that everyone with the access code may open, such as a Drive file that Drive itself protects.
+Never link record-level study data.
 
 The command asks for the code twice. It does not print the code or write it anywhere. In a
 script, pass the code in the `VA_SITE_CODE` environment variable instead. Do not put the code

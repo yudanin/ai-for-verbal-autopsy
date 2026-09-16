@@ -66,13 +66,23 @@ def summarize_store(
     assignment: FoldAssignment,
     *,
     data_path: str | Path,
+    data_url: str | None = None,
 ) -> dict[str, Any]:
-    """Summaries of every run stored under ``results`` for the fold file's scheme."""
+    """Summaries of every run stored under ``results`` for the fold file's scheme.
+
+    ``data_url`` is shown on the page as a link on the data file's name. Give one only for a
+    file the viewers may open: the page is read by everyone who has the access code.
+    """
     check_fold_file(assignment, dataset)
     stand_in = is_stand_in(data_path)
     runs = [
         summarize_run(
-            directory, dataset, assignment, stand_in=stand_in, data_name=Path(data_path).name
+            directory,
+            dataset,
+            assignment,
+            stand_in=stand_in,
+            data_name=Path(data_path).name,
+            data_url=data_url,
         )
         for _, directory in sorted(find_arm_runs(results, assignment.hash).items())
     ]
@@ -87,6 +97,7 @@ def summarize_run(
     *,
     stand_in: bool,
     data_name: str,
+    data_url: str | None = None,
 ) -> dict[str, Any]:
     """The summary of one stored run."""
     label_space = dataset.label_space
@@ -109,6 +120,7 @@ def summarize_run(
         "stand_in": stand_in,
         "data": {
             "file": data_name,
+            "url": data_url,
             "labelled": len(dataset.labelled_ids),
             "holdout": len(assignment.holdout_ids),
             "outer_folds": assignment.config.n_outer,
