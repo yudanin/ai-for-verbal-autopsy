@@ -12,6 +12,9 @@ build`` writes the run viewer from it (docs/run-viewer.md).
     va folds build --data <data file> --label-space rakai_study34 --out <folder>/folds_v1.csv
     va folds show <path>/folds_v1.csv
     va convert who2016 --data <data file> --label-space rakai_study34
+    va openva build
+    va openva smoke --out <folder outside the repository>
+    va openva run --model interva5 --indicators <who2016_indicators.csv> --out <folder>
     va embed download
     va embed narratives --data <data file> --label-space rakai_study34
     va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
@@ -136,6 +139,43 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="use only the cached pinned inputs; fail if they are not cached",
     )
 
+    openva = sub.add_parser(
+        "openva", help="the openVA engine behind P1 (InterVA-5) and P2 (InSilicoVA)"
+    )
+    openva_sub = openva.add_subparsers(dest="openva_command", required=True)
+    openva_build = openva_sub.add_parser("build", help="build the engine's Docker image")
+    openva_build.add_argument("--image", default=None, help="image tag (default va-openva:local)")
+    openva_smoke = openva_sub.add_parser(
+        "smoke",
+        help="check the image: both models on InterVA-5's RandomVA5 sample, seed and repeat checks",
+    )
+    openva_smoke.add_argument("--out", required=True, help="work folder outside the repository")
+    openva_smoke.add_argument("--image", default=None, help="image tag (default va-openva:local)")
+    openva_run = openva_sub.add_parser(
+        "run", help="run one model over a WHO 2016 indicator file (va convert who2016)"
+    )
+    openva_run.add_argument("--model", required=True, choices=("interva5", "insilicova"))
+    openva_run.add_argument("--indicators", required=True, help="who2016_indicators.csv")
+    openva_run.add_argument("--out", required=True, help="work folder outside the repository")
+    openva_run.add_argument("--image", default=None, help="image tag (default va-openva:local)")
+    openva_run.add_argument("--hiv", default="h", choices=("h", "l", "v"), help="InterVA-5")
+    openva_run.add_argument("--malaria", default="h", choices=("h", "l", "v"), help="InterVA-5")
+    openva_run.add_argument("--nsim", type=int, default=10000, help="InSilicoVA (default 10000)")
+    openva_run.add_argument("--burnin", type=int, help="InSilicoVA (default nsim / 2)")
+    openva_run.add_argument("--thin", type=int, help="InSilicoVA (default 20 at nsim >= 10000)")
+    openva_run.add_argument("--seed", type=int, default=1, help="InSilicoVA (default 1)")
+    openva_run.add_argument(
+        "--conv-csmf", type=float, default=0.02, help="InSilicoVA convergence threshold"
+    )
+    openva_run.add_argument(
+        "--overwrite", action="store_true", help="replace an earlier run in the work folder"
+    )
+    openva_run.add_argument(
+        "--allow-unconverged",
+        action="store_true",
+        help="keep an InSilicoVA run that fails the convergence check (never for a result)",
+    )
+
     score = sub.add_parser("score", help="score stored arm runs against the physician cause")
     score.add_argument("--data", required=True, help="the data file")
     score.add_argument("--label-space", required=True, help="label space id")
@@ -249,6 +289,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.overwrite,
             not args.no_download,
         )
+
+    if args.command == "openva":
+        return _openva(args)
 
     if args.command == "score":
         return _score(
@@ -483,6 +526,119 @@ def _convert_who2016(
     print(f"wrote {csv_path} and {meta_path.name}")
     print("UNVERIFIED: the anchor study's conversion has not been confirmed to be this mapping.")
     return 0
+
+
+def _openva(args: argparse.Namespace) -> int:
+    """Build, smoke-test or run the openVA engine (docs/openva-engine.md)."""
+    from va.engines import openva
+
+    image = args.image or openva.DEFAULT_IMAGE
+    try:
+        if args.openva_command == "build":
+            openva.build_image(image)
+            print(f"built {image}, scripts {openva.scripts_sha256()[:16]}")
+            return 0
+        if args.openva_command == "smoke":
+            return _openva_smoke(Path(args.out), image)
+        if args.model == "interva5":
+            config = openva.EngineConfig.for_interva5(hiv=args.hiv, malaria=args.malaria)
+        else:
+            config = openva.EngineConfig.for_insilicova(
+                nsim=args.nsim,
+                burnin=args.burnin,
+                thin=args.thin,
+                seed=args.seed,
+                conv_csmf=args.conv_csmf,
+            )
+        output = openva.run_engine(
+            args.indicators,
+            config,
+            args.out,
+            image=image,
+            overwrite=args.overwrite,
+            require_convergence=not args.allow_unconverged,
+        )
+    except (openva.EngineError, ValueError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    _print_engine_run(output)
+    return 0
+
+
+def _print_engine_run(output) -> None:
+    meta = output.meta
+    counts = meta["output"]
+    session = meta["r_session"]
+    print(
+        f"{meta['config']['model']}: {counts['records']} of {meta['input']['records']} records "
+        f"returned, {counts['dropped_records']} dropped, {counts['causes']} causes, "
+        f"{session.get('seconds')} s"
+    )
+    print(
+        f"rows: {counts['zero_sum_rows']} sum to zero, {counts['rows_not_summing_to_one']} do "
+        f"not sum to 1, {counts['non_finite_rows']} not finite"
+    )
+    if output.converged is not None:
+        convergence = session["convergence"]
+        state = "converged" if output.converged else "NOT CONVERGED"
+        print(
+            f"convergence: {state} ({len(convergence['causes_failed'])} of "
+            f"{convergence['causes_tested']} causes failed)"
+        )
+    versions = ", ".join(f"{k} {v}" for k, v in session["versions"].items())
+    print(f"versions: {versions}")
+    print(f"config {meta['config_hash']}; wrote {output.work_dir}")
+
+
+def _openva_smoke(out: Path, image: str) -> int:
+    """Both models on RandomVA5: the image works, InterVA-5 repeats exactly, the seed matters."""
+    import numpy as np
+
+    from va.engines import openva
+
+    sample = openva.export_sample(out / "sample", image=image)
+    print(f"exported {sample}")
+    checks: list[tuple[str, bool]] = []
+
+    def run(name: str, config) -> openva.EngineOutput:
+        output = openva.run_engine(
+            sample, config, out / name, image=image, overwrite=True, require_convergence=False
+        )
+        _print_engine_run(output)
+        return output
+
+    interva_a = run("interva5-a", openva.EngineConfig.for_interva5())
+    interva_b = run("interva5-b", openva.EngineConfig.for_interva5())
+    checks.append(("InterVA-5 returns probabilities", interva_a.probs.size > 0))
+    checks.append(
+        (
+            "InterVA-5 gives identical output on a repeat run",
+            interva_a.record_ids == interva_b.record_ids
+            and np.array_equal(interva_a.probs, interva_b.probs, equal_nan=True),
+        )
+    )
+    short = {"nsim": 4000, "burnin": 2000, "thin": 10}
+    seed_1a = run("insilicova-seed1-a", openva.EngineConfig.for_insilicova(seed=1, **short))
+    seed_1b = run("insilicova-seed1-b", openva.EngineConfig.for_insilicova(seed=1, **short))
+    seed_2 = run("insilicova-seed2", openva.EngineConfig.for_insilicova(seed=2, **short))
+    checks.append(
+        (
+            "InSilicoVA gives identical output with the same seed",
+            np.array_equal(seed_1a.probs, seed_1b.probs, equal_nan=True),
+        )
+    )
+    checks.append(
+        (
+            "InSilicoVA gives different output with a different seed",
+            seed_1a.probs.shape != seed_2.probs.shape
+            or not np.array_equal(seed_1a.probs, seed_2.probs, equal_nan=True),
+        )
+    )
+    checks.append(("InSilicoVA reports a convergence result", seed_1a.converged in (True, False)))
+    for name, passed in checks:
+        print(f"  {'ok  ' if passed else 'FAIL'} {name}")
+    print("The smoke test's chains are short; its convergence result is not meaningful.")
+    return 0 if all(passed for _, passed in checks) else 1
 
 
 def _show_folds(path: str) -> int:

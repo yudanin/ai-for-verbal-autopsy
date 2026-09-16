@@ -336,11 +336,12 @@ always hold every cause, and the output contract needs a vector over all 34.
   353 indicators have no WHO 2012 source and are always missing. The anchor study ran
   InterVA-5 on this data, so it had a conversion; confirm with RHSP that it is this one.
 - InSilicoVA's sampler runs in Java, so R's `set.seed()` does not reach it. `insilico()`
-  takes its own `seed` (default 1) and its own `auto.length`/convergence behaviour. Pass
-  `seed` explicitly, and check convergence rather than accepting whatever the chain produced
-  — an unconverged run writes the same shape of output as a converged one.
+  takes its own `seed` (default 1) and its own `auto.length`/convergence behaviour. The engine
+  passes `seed` to `codeVA()` and fails a run whose chain has not converged — an unconverged
+  run writes the same shape of output as a converged one (docs/openva-engine.md).
 - Java/rJava is the most common openVA install failure; the JDK architecture must match the
-  R build. Pin the JDK in the container image alongside R and the packages.
+  R build. The engine image installs R, the JDK and rJava together. Package and JDK versions
+  are not pinned (accepted, 2026-09-16); every run records them in `engine.json`.
 - The Tariff package is not IHME-affiliated and does not fully replicate SmartVA-Analyze.
   Name the implementation wherever it is reported.
 

@@ -1,0 +1,6 @@
+# Scripts run inside the Linux engine container. A Windows checkout with CRLF line endings
+# would break them, so they are always checked out with LF.
+*.R text eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf
+.githooks/* text eol=lf
