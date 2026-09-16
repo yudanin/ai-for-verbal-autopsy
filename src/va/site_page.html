@@ -229,7 +229,7 @@ function metadata(run) {
 }
 
 function results(run) {
-  const headers = ["Run", "Records", "n", "Agreement", "Coverage", "Agreement when answering",
+  const headers = ["Scoring", "Records", "n", "Agreement", "Coverage", "Agreement when answering",
     "CSMF accuracy", "CCCSMF", "CCC (causes)", "ECE"];
   const rows = [];
   for (const result of run.results) {
@@ -241,7 +241,7 @@ function results(run) {
   }
   return section("Results against the physician cause",
     table(headers, rows, new Set([2, 3, 4, 5, 6, 7, 8, 9])),
-    el("p", { class: "muted" }, "answer-always is the run the hypotheses are decided on; anchor-0.4 applies the anchor study's cutoff."));
+    el("p", { class: "muted" }, "Both rows score the same predictions. answer-always makes the model name a cause every time, and the hypotheses are decided on it; anchor-0.4 lets it abstain below the anchor study's 0.4 cutoff."));
 }
 
 function families(run) {
