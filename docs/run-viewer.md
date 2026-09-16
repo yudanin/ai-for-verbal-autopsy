@@ -78,7 +78,9 @@ It never goes on `main`.
 
 1. In the repository settings, open **Pages**. Set the source to **Deploy from a branch**,
    branch `gh-pages`, folder `/ (root)`. A private repository needs a paid GitHub plan for
-   Pages.
+   Pages. On the free plan GitHub refused this repository with "Your current plan does not
+   support GitHub Pages for this repository"; with GitHub Pro (taken on 2026-09-16) it works.
+   The site is at https://yudanin.github.io/ai-for-verbal-autopsy/.
 2. Put the built files on the branch and push:
 
    ```bash
@@ -92,11 +94,25 @@ It never goes on `main`.
    For a later update, build again with `--overwrite`, copy the files, commit and push.
 3. Give the site address and the code to the team, outside the repository.
 
+## Without Pages
+
+The site also lives on the `gh-pages` branch, so anyone with rights to the repository can open
+it without the Pages site — before a build finishes, or if Pages is turned off:
+
+```bash
+git clone --branch gh-pages --single-branch https://github.com/yudanin/ai-for-verbal-autopsy.git va-viewer
+python -m http.server --directory va-viewer
+```
+
+Then open http://localhost:8000 and enter the code. The page cannot load `data.enc` when the
+file is opened directly, so the small server is needed.
+
 ## Limits
 
 - **The page address is public.** GitHub Pages does not limit a site to the people with rights
   to the repository on this plan. Anyone can download `data.enc`. The code is the only
-  protection.
+  protection. A site visible only to people with repository access needs GitHub Enterprise
+  Cloud and an organization account, at a much higher price.
 - **A weak code can be guessed.** Someone with `data.enc` can try codes on their own computer.
   The 600,000 PBKDF2 iterations slow each try, but a short code or a word with digits can
   still be found. A random code of 16 or more characters cannot be found in practice.
