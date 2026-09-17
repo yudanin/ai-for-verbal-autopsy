@@ -28,12 +28,15 @@ What exists:
 - `va/classifiers.py` — the four-family classifier selector P3 and P4.1 share: random search,
   selected inside each fold
 - `va/embeddings.py` — frozen e5-large-v2 narrative embeddings, cached outside the repository
+- `va/pipelines/p1_openva.py` — P1, InterVA-5 through the engine, mapped to the study's causes
 - `va/pipelines/p4_1_embedding.py` — P4.1, frozen embeddings plus the selected classifier
 - `va/report.py` and `va/site.py` — run summaries (aggregates only) and the run viewer, a web
   page locked with a code ([docs/run-viewer.md](docs/run-viewer.md))
 - `va/convert/who2016.py` — the WHO 2012 answers converted to the WHO 2016 indicators P1 and P2
   read, with pyCrossVA's pinned mapping ([docs/who2016-conversion.md](docs/who2016-conversion.md))
 - `label_spaces/rakai_study34.yaml` — the study's 34 causes (Table 3), unverified
+- `cause_maps/interva5_to_rakai_study34.yaml` — InterVA-5's 61 causes to the study's 34,
+  from the anchor study's S1 and S3 tables ([docs/cause-maps.md](docs/cause-maps.md))
 - `engines/openva/` and `va/engines/openva.py` — the openVA engine behind P1/P2: a Docker image
   and a config-driven R script, with the seed passed to InSilicoVA and a convergence check
   ([docs/openva-engine.md](docs/openva-engine.md)). Tested with a stand-in for `docker`; the
@@ -49,7 +52,8 @@ causes to `rakai_study34`, and `va run p1` / `va run p2`.
 data/            fold files and small synthetic fixtures; everything else excluded
 docs/
 engines/openva/  the openVA engine image and R scripts behind P1/P2 (docs/openva-engine.md)
-label_spaces/    cause lists and, later, the anchor study's cause mappings — hash-pinned
+cause_maps/      one engine's causes to a label space's — hash-pinned
+label_spaces/    cause lists — hash-pinned
 results/         run outputs. Gitignored: a prediction set is record-level data
 scripts/
 src/va/          the package. `src/` is a build-layout directory and is never imported
@@ -72,7 +76,7 @@ src/va/          the package. `src/` is a build-layout directory and is never im
   cli.py
   metrics/       csmf, agreement, calibration, inference
   synth/         stand-in generators: the format twin (docs/stand-ins/format-twin.md)
-  pipelines/     base.py, null.py, p4_1_embedding.py, then the other arms, one file each
+  pipelines/     base.py, null.py, p1_openva.py, p4_1_embedding.py, one file per arm
 tests/
 ```
 
@@ -121,6 +125,7 @@ The project needs Python 3.12 or newer.
 | [DATA_POLICY.md](DATA_POLICY.md) | What may be committed, and what enforces it |
 | [docs/data.md](docs/data.md) | The study population (adults 15+), the stand-in datasets, and how each was built |
 | [docs/run-viewer.md](docs/run-viewer.md) | The run viewer: what it shows, how to build and publish it, and its limits |
+| [docs/cause-maps.md](docs/cause-maps.md) | How an engine's causes become the study's, and the one map P1 uses |
 | [docs/who2016-conversion.md](docs/who2016-conversion.md) | The WHO 2012 → WHO 2016 conversion for P1 and P2: rules, pinned inputs, what it loses, verification status |
 | [docs/openva-engine.md](docs/openva-engine.md) | The openVA engine for P1 and P2: build, smoke test, run, output, seed, convergence, versions, licence, Windows and macOS |
 

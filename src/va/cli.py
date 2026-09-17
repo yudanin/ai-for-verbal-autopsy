@@ -17,6 +17,8 @@ build`` writes the run viewer from it (docs/run-viewer.md).
     va openva run --model interva5 --indicators <who2016_indicators.csv> --out <folder>
     va embed download
     va embed narratives --data <data file> --label-space rakai_study34
+    va run p1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
+        --work <folder outside the repository>
     va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
     va score --data <data file> --label-space rakai_study34 --folds <fold file> --results <folder>
     va site build --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
@@ -214,6 +216,30 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     run = sub.add_parser("run", help="run an arm through every fold and store its predictions")
     run_sub = run.add_subparsers(dest="arm", required=True)
+    p1 = run_sub.add_parser("p1", help="P1: InterVA-5 through the openVA engine")
+    p1.add_argument("--data", required=True, help="the data file")
+    p1.add_argument("--label-space", required=True, help="label space id")
+    p1.add_argument("--folds", required=True, help="the fold file")
+    p1.add_argument("--results", required=True, help="the result store's root folder")
+    p1.add_argument(
+        "--work",
+        required=True,
+        help="the engine's work folder, outside the repository: it holds record-level files",
+    )
+    p1.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    p1.add_argument(
+        "--indicators",
+        help="an existing WHO 2016 indicator file; one is written into --work when left out",
+    )
+    p1.add_argument("--image", default=None, help="image tag (default va-openva:local)")
+    p1.add_argument("--hiv", default="h", choices=("h", "l", "v"), help="InterVA-5 HIV level")
+    p1.add_argument(
+        "--malaria", default="h", choices=("h", "l", "v"), help="InterVA-5 malaria level"
+    )
+    p1.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run and the work folder"
+    )
+
     p4_1 = run_sub.add_parser(
         "p4.1", help="P4.1: frozen e5-large-v2 embeddings plus the selected classifier"
     )
@@ -309,6 +335,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "embed" and args.embed_command == "narratives":
         return _embed_narratives(args.data, args.label_space, args.codebook, args.cache)
+
+    if args.command == "run" and args.arm == "p1":
+        return _run_p1(args)
 
     if args.command == "run" and args.arm == "p4.1":
         return _run_p4_1(
@@ -892,6 +921,97 @@ def _site_code() -> str | None:
         print("the two codes differ", file=sys.stderr)
         return None
     return code
+
+
+def _run_p1(args: argparse.Namespace) -> int:
+    """Run InterVA-5 once over every record, then slice that run into the fold structure."""
+    space = _load_label_space(args.label_space)
+    if space is None:
+        return 2
+    from va.convert import who2016
+    from va.cv import run_arm
+    from va.engines import openva
+    from va.pipelines.p1_openva import CauseMap, InterVA5Pipeline
+    from va.store import save_arm_run
+
+    try:
+        refuse_inside_repository(args.work, "The engine's work folder")
+    except InsideRepositoryError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        cause_map = CauseMap.load()
+        cause_map.check_against(space)
+        work = Path(args.work)
+        work.mkdir(parents=True, exist_ok=True)
+        indicators = Path(args.indicators) if args.indicators else None
+        if indicators is None:
+            mapping = who2016.load_mapping()
+            table = who2016.convert_dataset(dataset, mapping)
+            indicators, _ = who2016.write_who2016(
+                table,
+                work / who2016.DEFAULT_FILENAME,
+                mapping=mapping,
+                source=args.data,
+                out_of_scope=dataset.out_of_scope,
+                overwrite=True,
+            )
+            print(f"{len(table.rows)} records converted to WHO 2016 indicators: {indicators}")
+        start = time.perf_counter()
+        # One engine run over every record: InterVA-5 does not train, so a fold cannot leak.
+        output = openva.run_engine(
+            indicators,
+            openva.EngineConfig.for_interva5(hiv=args.hiv, malaria=args.malaria),
+            work / "interva5",
+            image=args.image or openva.DEFAULT_IMAGE,
+            overwrite=args.overwrite,
+        )
+        _print_engine_run(output)
+        arm = InterVA5Pipeline.from_engine(output, cause_map, space)
+        missing = arm.records_without_a_row(dataset.labelled_ids)
+        arm_run = run_arm(
+            lambda: InterVA5Pipeline.from_engine(output, cause_map, space), dataset, assignment
+        )
+        directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
+        log = {
+            "config": {
+                "engine": output.meta["config"],
+                "engine_config_hash": output.meta["config_hash"],
+                "image": output.meta["image"],
+                "cause_map": {
+                    "id": cause_map.id,
+                    "version": cause_map.version,
+                    "hash": cause_map.hash,
+                    "verified": cause_map.verified,
+                    "source": cause_map.source,
+                },
+                "versions": output.meta["r_session"]["versions"],
+            },
+            "mapping": arm.report.as_dict(),
+            "labelled_records_without_a_row_of_their_own": len(missing),
+        }
+        (directory / "p1.json").write_text(json.dumps(log, indent=2) + "\n", encoding="utf-8")
+    except (ValueError, RunError, RuntimeError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    report = arm.report
+    print(
+        f"mapped to {len(space)} causes: {report.dropped_by_engine} records dropped by the "
+        f"engine, {report.without_probability} left with no probability; {len(missing)} "
+        "labelled records got the run's cause fractions instead"
+    )
+    print(
+        "probability dropped as outside the study population (neonatal and stillbirth "
+        f"causes): mean {report.out_of_population_mass_mean:.4f}, "
+        f"most {report.out_of_population_mass_max:.4f}"
+    )
+    if not cause_map.verified:
+        print(f"UNVERIFIED cause map {cause_map.id} {cause_map.hash}: check it before reporting.")
+    print(f"stored {arm_run.model_id} in {time.perf_counter() - start:.0f}s under {directory}")
+    return 0
 
 
 def _describe(result: object) -> str:
