@@ -1,33 +1,44 @@
 # Cause maps
 
-A cause map turns one engine's cause list into a label space's. It is a hash-pinned artifact,
-like a label space: the map's hash is part of an arm's configuration hash, so a run always says
-which map produced it, and changing the map means the arm must run again.
+A cause map turns an engine's cause list into a label space's. It is a hash-pinned artifact,
+like a label space: the map's hash is part of an arm's configuration hash, so a stored run
+always says which map produced it, and changing the map means the arm must run again.
 
 Maps live in `cause_maps/`, not in `label_spaces/`: they are not cause lists, and
 `va labels list` reads every file in that directory.
 
-## interva5_to_rakai_study34
+## who2016_to_rakai_study34
 
 | Field | Value |
 |---|---|
-| File | `cause_maps/interva5_to_rakai_study34.yaml` |
-| From | InterVA-5's 61 causes (`causetextV5` in InterVA5 1.1.3) |
+| File | `cause_maps/who2016_to_rakai_study34.yaml` |
+| From | the 61 WHO 2016 causes (`causetextV5` in InterVA5 1.1.3) |
+| Used by | **P1 (InterVA-5) and P2 (InSilicoVA)** — both engines emit the same 61 causes |
 | To | `rakai_study34`, the study's 34 causes |
 | Version | 0.1.0, `verified: true` |
 | Source | Nabukalu D, et al. (2026). PLOS Global Public Health. doi:10.1371/journal.pgph.0006223 |
 | Tables | S1 (harmonisation of physician, InterVA-5 and InSilicoVA causes) and S3 (ICD-10 to the WHO and broad lists) |
 | Checked by | Michael Yudanin, 2026-09-16 |
 
-Used by P1 (`va run p1`). P2 will need its own map: S1's InSilicoVA column is not identical to
-its InterVA-5 column.
+### One map for both arms
+
+S1 harmonises three cause lists side by side: the physicians', InterVA-5's and InSilicoVA's.
+**Its InterVA and InSilicoVA columns never disagree** — where a name appears in both, both
+send it to the same harmonised cause. They differ only in which names they list, because each
+column shows the causes that algorithm actually assigned in their data:
+
+- in the InterVA column only: `Asthma`, `Congenital malformation`, `Obstructed labour`, `Oral neoplasms`, `Other and unspecified maternal CoD`, `Sepsis (non-obstetric)`
+- in the InSilicoVA column only: `Abortion-related death`, `Anaemia of pregnancy`
+
+So P1 and P2 share this map. A name listed in one column only is still mapped for both arms:
+the target is the study cause S1 gives it, whichever algorithm produced it.
 
 ### Three things a reader should know
 
-1. **Six entries come from S3, not S1.** S1 gives no InterVA name for Measles, Tetanus,
-   Pertussis, Dengue fever, Ectopic pregnancy and Anaemia of pregnancy — most likely none
-   occurred in the study's data. Each is filled from the category S3 gives it. They are marked
-   *from S3* in the table below.
+1. **Six entries come from S3, not S1.** S1 gives no name in either column for Measles,
+   Tetanus, Pertussis, Dengue fever, Ectopic pregnancy and Anaemia of pregnancy — most likely
+   none occurred in the study's data. Each is filled from the category S3 gives it, and is
+   marked *from S3* below.
 2. **Stroke and chronic obstructive pulmonary disease sit under Cardiac disease.** That is the
    anchor study's own harmonisation, carried over unchanged so our numbers can be compared
    with theirs.
@@ -36,9 +47,9 @@ its InterVA-5 column.
 
 ### The map
 
-One row per study cause, with the InterVA-5 causes that map to it.
+One row per study cause, with the WHO 2016 causes that map to it.
 
-| Study cause | InterVA-5 causes |
+| Study cause | WHO 2016 causes |
 |---|---|
 | Acute respiratory infection including pneumonia | `Acute resp infect incl pneumonia` |
 | Sepsis (non-obstetric) | `Sepsis (non-obstetric)` |
@@ -77,9 +88,9 @@ One row per study cause, with the InterVA-5 causes that map to it.
 
 ### Dropped: outside the study population
 
-The study population is adults 15+, so these InterVA-5 causes cannot belong to a record here.
-Their probability is removed and the row renormalised. Each run reports the mass dropped, and
-on the format twin it was 0.0000 for every record.
+The study population is adults 15+, so these causes cannot belong to a record here. Their
+probability is removed and the row renormalised. Each run reports the mass dropped; on the
+format twin it was 0.0000 for every record.
 
 - `Prematurity`
 - `Birth asphyxia`
@@ -91,9 +102,9 @@ on the format twin it was 0.0000 for every record.
 
 ### Changing the map
 
-Edit the YAML, then run the arm again. The map's hash is part of the arm's configuration hash,
-so a stored run keeps the map it used and a new map produces a new configuration. Never edit a
-stored run.
+Edit the YAML, then run the arms again. The map's hash is part of each arm's configuration
+hash, so a stored run keeps the map it used and a new map produces a new configuration. Never
+edit a stored run.
 
 A per-line review sheet against S1 is in Drive:
 `Capstone/Context/2026-09-16/cause-map-review-sheet.md`.

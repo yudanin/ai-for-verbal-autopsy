@@ -1,4 +1,4 @@
-id: interva5_to_rakai_study34
+id: who2016_to_rakai_study34
 version: 0.1.0
 verified: true
 source:
@@ -15,10 +15,16 @@ source:
   checked_against_the_tables_by_a_person: true
   checked_by: Michael Yudanin
   checked_on: '2026-09-16'
+  s1_columns_used:
+  - InterVA-4 (the paper's heading; the names are InterVA-5's)
+  - InSilicoVA
 from_causes:
-  list: InterVA-5 causetextV5 (b_ rows)
+  list: the 61 WHO 2016 causes (InterVA-5 causetextV5, b_ rows)
   n: 61
   package: InterVA5 1.1.3
+  emitted_by:
+  - InterVA-5
+  - InSilicoVA
 to_label_space:
   id: rakai_study34
   n: 34
@@ -96,3 +102,16 @@ notes:
   a record with one of these is an error to report, not a cause to map.
 - Michael accepted the mappings on 2026-09-16, including the six entries filled from S3 and the study's
   placing of Stroke and COPD under Cardiac disease.
+- 'S1''s InterVA and InSilicoVA columns never disagree: where a name appears in both, both send it to
+  the same harmonised cause. So P1 and P2 share this map. The columns differ only in which names they
+  list, recorded above.'
+from_interva_column_only:
+- Asthma
+- Congenital malformation
+- Obstructed labour
+- Oral neoplasms
+- Other and unspecified maternal CoD
+- Sepsis (non-obstetric)
+from_insilicova_column_only:
+- Abortion-related death
+- Anaemia of pregnancy

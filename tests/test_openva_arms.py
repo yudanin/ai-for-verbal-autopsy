@@ -1,4 +1,4 @@
-"""P1: one InterVA-5 run, mapped to the study's causes and sliced into the folds."""
+"""P1 and P2: one engine run, mapped to the study's causes and sliced into the folds."""
 
 from __future__ import annotations
 
@@ -18,14 +18,15 @@ from va.folds import FoldConfig, build_folds, write_folds
 from va.ingest import load_dataset
 from va.labels import get_label_space
 from va.pipelines.base import PipelineError
-from va.pipelines.p1_openva import (
+from va.pipelines.openva_base import (
     CAUSE_MAP_DIR,
     CAUSE_MAP_FILE,
     CauseMap,
-    InterVA5Pipeline,
     config_hash_for,
     map_probabilities,
 )
+from va.pipelines.p1_openva import InterVA5Pipeline
+from va.pipelines.p2_insilicova import InSilicoVAPipeline
 
 SPACE = get_label_space("rakai_study34")
 SHIPPED = CauseMap.load()
@@ -139,9 +140,15 @@ def test_the_config_hash_follows_the_engine_and_the_map(tmp_path):
     second = small_map(other_dir, {TB: "Other and unspecified infectious diseases"})
     output = engine_output(["r1"], [TB], [[1.0]])
     other_engine = engine_output(["r1"], [TB], [[1.0]], meta={"config_hash": "engine99"})
-    assert config_hash_for(output, first, "0.1.0") != config_hash_for(output, second, "0.1.0")
-    assert config_hash_for(output, first, "0.1.0") != config_hash_for(other_engine, first, "0.1.0")
-    assert config_hash_for(output, first, "0.1.0") == config_hash_for(output, first, "0.1.0")
+    assert config_hash_for(output, first, "P1", "0.1.0") != config_hash_for(
+        output, second, "P1", "0.1.0"
+    )
+    assert config_hash_for(output, first, "P1", "0.1.0") != config_hash_for(
+        other_engine, first, "P1", "0.1.0"
+    )
+    assert config_hash_for(output, first, "P1", "0.1.0") == config_hash_for(
+        output, first, "P1", "0.1.0"
+    )
 
 
 def test_the_shipped_map_covers_interva5_and_stays_inside_the_study_causes():
@@ -251,10 +258,10 @@ def test_va_run_p1_stores_the_run_and_logs_the_mapping(tmp_path, monkeypatch, ca
     assert log["labelled_records_without_a_row_of_their_own"] == 0
 
     # The same run over a map no one has checked must say so.
-    import va.pipelines.p1_openva as p1
+    import va.pipelines.openva_base as base
 
     unchecked = dataclasses.replace(SHIPPED, verified=False)
-    monkeypatch.setattr(p1.CauseMap, "load", classmethod(lambda cls, *a, **k: unchecked))
+    monkeypatch.setattr(base.CauseMap, "load", classmethod(lambda cls, *a, **k: unchecked))
     assert main([*arguments, "--overwrite"]) == 0
     assert "UNVERIFIED cause map" in capsys.readouterr().out
 
@@ -275,3 +282,172 @@ def test_the_documented_table_lists_exactly_what_the_map_does():
     for dropped in SHIPPED.out_of_study_population:
         assert f"- `{dropped}`" in text, dropped
     assert "verified: true" in text
+
+
+def test_p1_and_p2_share_the_map_but_never_the_configuration(tmp_path):
+    cause_map = small_map(tmp_path, {TB: "HIV/AIDS/TB"})
+    interva = engine_output(["r1"], [TB], [[1.0]])
+    insilico = engine_output(["r1"], [TB], [[1.0]], meta={"config_hash": "insilico1"})
+    p1 = InterVA5Pipeline.from_engine(interva, cause_map, SPACE)
+    p2 = InSilicoVAPipeline.from_engine(insilico, cause_map, SPACE)
+    assert (p1.id, p2.id) == ("P1", "P2")
+    assert p1.config_hash != p2.config_hash
+    assert (p2.capabilities.trains, p2.capabilities.is_conventional) == (False, True)
+    # The same engine output under two arms still differs, because the arm is in the hash.
+    same = InSilicoVAPipeline.from_engine(interva, cause_map, SPACE)
+    assert same.config_hash != p1.config_hash
+
+
+def test_p2_carries_the_engines_convergence_result(tmp_path):
+    cause_map = small_map(tmp_path, {TB: "HIV/AIDS/TB"})
+    converged = engine_output(["r1"], [TB], [[1.0]], meta={"converged": True})
+    failed = engine_output(["r1"], [TB], [[1.0]], meta={"converged": False})
+    assert InSilicoVAPipeline.from_engine(converged, cause_map, SPACE).converged is True
+    assert InSilicoVAPipeline.from_engine(failed, cause_map, SPACE).converged is False
+    # InterVA-5 draws no samples, so it reports nothing either way.
+    assert (
+        InterVA5Pipeline.from_engine(
+            engine_output(["r1"], [TB], [[1.0]]), cause_map, SPACE
+        ).converged
+        is None
+    )
+
+
+def test_va_run_p2_stores_the_sampler_settings_and_the_convergence_result(
+    tmp_path, monkeypatch, capsys
+):
+    import va.engines.openva as openva
+    from va.cli import main
+
+    data = write_data_file(tmp_path / "data.csv")
+    dataset = load_dataset(data, SPACE)
+    ids = dataset.labelled_ids
+    assignment = build_folds(
+        ids,
+        [dataset.truth[r] for r in ids],
+        config=FoldConfig(n_outer=3, n_inner=2, holdout_fraction=0.2, label_space=SPACE.id),
+    )
+    folds, _ = write_folds(assignment, tmp_path / "folds_v1.csv")
+    indicators = tmp_path / "who2016_indicators.csv"
+    indicators.write_text("ID\n", encoding="utf-8")
+    causes = sorted(SHIPPED.map) + list(SHIPPED.out_of_study_population)
+    probs = np.full((len(dataset.record_ids), len(causes)), 1.0 / len(causes))
+    seen = {}
+
+    def fake_run_engine(indicator_file, config, work_dir, **kwargs):
+        Path(work_dir).mkdir(parents=True, exist_ok=True)
+        seen["settings"] = config.as_dict()
+        seen["require_convergence"] = kwargs.get("require_convergence")
+        return engine_output(
+            dataset.record_ids,
+            causes,
+            probs,
+            meta={
+                "converged": False,
+                "config": config.as_dict(),
+                "config_hash": "insilico1",
+                "image": {"name": "va-openva:local"},
+                "input": {"records": len(dataset.record_ids)},
+                "output": {
+                    "records": len(dataset.record_ids),
+                    "dropped_records": 0,
+                    "causes": len(causes),
+                    "zero_sum_rows": 0,
+                    "rows_not_summing_to_one": 0,
+                    "non_finite_rows": 0,
+                },
+                "r_session": {
+                    "versions": {"R": "4.5.1"},
+                    "seconds": 2.0,
+                    "convergence": {
+                        "test": "heidel",
+                        "conv_csmf": 0.02,
+                        "causes_tested": 11,
+                        "causes_failed": ["Malaria"],
+                    },
+                },
+            },
+        )
+
+    monkeypatch.setattr(openva, "run_engine", fake_run_engine)
+    arguments = [
+        "run",
+        "p2",
+        "--data",
+        str(data),
+        "--label-space",
+        SPACE.id,
+        "--folds",
+        str(folds),
+        "--results",
+        str(tmp_path / "results"),
+        "--work",
+        str(tmp_path / "work"),
+        "--indicators",
+        str(indicators),
+        "--nsim",
+        "4000",
+        "--seed",
+        "7",
+        "--allow-unconverged",
+    ]
+    assert main(arguments) == 0
+    printed = capsys.readouterr().out
+    assert "stored P2" in printed
+    assert "STORED WITHOUT CONVERGENCE" in printed
+    assert seen["require_convergence"] is False  # --allow-unconverged was given
+    assert seen["settings"]["insilicova"]["nsim"] == 4000
+    assert seen["settings"]["insilicova"]["seed"] == 7
+    [log_path] = (tmp_path / "results").glob("P2/*/*/p2.json")
+    log = json.loads(log_path.read_text(encoding="utf-8"))
+    assert log["convergence"]["converged"] is False
+    assert log["convergence"]["causes_failed"] == ["Malaria"]
+    assert log["config"]["cause_map"]["hash"] == SHIPPED.hash
+
+
+def test_va_run_p2_asks_the_engine_for_convergence_unless_told_otherwise(
+    tmp_path, monkeypatch, capsys
+):
+    import va.engines.openva as openva
+    from va.cli import main
+
+    seen = {}
+
+    def fake_run_engine(indicator_file, config, work_dir, **kwargs):
+        seen["require_convergence"] = kwargs.get("require_convergence")
+        raise openva.EngineNotConverged("the draws did not converge")
+
+    monkeypatch.setattr(openva, "run_engine", fake_run_engine)
+    data = write_data_file(tmp_path / "data.csv")
+    dataset = load_dataset(data, SPACE)
+    ids = dataset.labelled_ids
+    assignment = build_folds(
+        ids,
+        [dataset.truth[r] for r in ids],
+        config=FoldConfig(n_outer=3, n_inner=2, holdout_fraction=0.2, label_space=SPACE.id),
+    )
+    folds, _ = write_folds(assignment, tmp_path / "folds_v1.csv")
+    indicators = tmp_path / "who2016_indicators.csv"
+    indicators.write_text("ID\n", encoding="utf-8")
+    code = main(
+        [
+            "run",
+            "p2",
+            "--data",
+            str(data),
+            "--label-space",
+            SPACE.id,
+            "--folds",
+            str(folds),
+            "--results",
+            str(tmp_path / "results"),
+            "--work",
+            str(tmp_path / "work"),
+            "--indicators",
+            str(indicators),
+        ]
+    )
+    assert code == 1
+    assert "did not converge" in capsys.readouterr().err
+    assert seen["require_convergence"] is True
+    assert not (tmp_path / "results").exists()
