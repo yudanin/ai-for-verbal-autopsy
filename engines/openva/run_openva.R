@@ -128,9 +128,16 @@ convergence <- NULL
 if (config$model == "InSilicoVA") {
   # Heidelberger-Welch on each cause whose mean CSMF is above conv_csmf. A cause passes when both
   # the stationarity test (column 1) and the half-width test (column 4) pass. NA is a failure.
+  # verbose = TRUE is what returns the per-cause table: csmf.diag ends with
+  # `if (!verbose && test == "heidel") return(conv) else return(testout)`, so verbose = FALSE
+  # returns one number and the columns below do not exist.
   diag <- as.matrix(InSilicoVA::csmf.diag(
-    fit, conv.csmf = as.numeric(settings$conv_csmf), test = "heidel", verbose = FALSE
+    fit, conv.csmf = as.numeric(settings$conv_csmf), test = "heidel", verbose = TRUE
   ))
+  if (ncol(diag) < 4) {
+    message("ERROR: csmf.diag returned ", paste(dim(diag), collapse = "x"), ", not a cause table")
+    quit(save = "no", status = 1)
+  }
   passed <- diag[, 1] %in% 1 & diag[, 4] %in% 1
   convergence <- list(
     test = "heidel",

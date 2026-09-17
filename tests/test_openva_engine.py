@@ -347,6 +347,10 @@ def test_the_r_runner_passes_the_seed_to_codeva_and_checks_convergence():
     assert "do.call(codeVA, arguments)" in code
     assert "auto.length = FALSE" in code
     assert 'test = "heidel"' in code
+    # csmf.diag returns the per-cause table only when verbose is TRUE; with FALSE it returns
+    # one number, and reading its columns fails.
+    assert "verbose = TRUE" in code
+    assert "verbose = FALSE" not in code
 
 
 def test_the_image_copies_every_script_the_hash_covers():

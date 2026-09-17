@@ -159,6 +159,12 @@ How to handle it is not decided yet. The options:
 
 ## Tests
 
+Under Colima, run the Docker tests with a temp folder inside the home directory
+(`TMPDIR="$HOME/va-work/pytest-tmp"`), or start Colima with an extra mount: Colima shares the
+home directory with its virtual machine, but not macOS's `/private/var/folders`, where pytest
+puts its temporary folders. Docker Desktop shares `/private` already.
+
+
 - **CI:** `tests/test_openva_engine.py` runs with a stand-in for `docker`. It checks settings,
   config hashes, the docker command on each platform, output checks, dropped records, convergence
   handling, the work folder rules, the R script's seed and convergence calls, and the CLI.
