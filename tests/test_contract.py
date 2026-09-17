@@ -49,6 +49,17 @@ def uniform(n_records: int = 3) -> np.ndarray:
 # -- shape and label space -------------------------------------------------------
 
 
+def test_the_sum_tolerance_is_the_documented_one():
+    """HARNESS.md §1: rows sum to 1 within ±1e-6. A looser tolerance must fail a test."""
+    from va.contract import SUM_TOL
+
+    assert SUM_TOL == 1e-6
+    probs = uniform(1)
+    probs[0, 0] += 2e-6
+    with pytest.raises(ContractError, match="sum to 1"):
+        validate(prediction_set(probs), SPACE)
+
+
 def test_valid_set_passes():
     predictions = prediction_set(uniform())
     assert validate(predictions, SPACE) is predictions
@@ -220,6 +231,80 @@ def test_stack_oof_rejects_mixed_models():
         stack_oof([fold_part(["a", "b"], "f1"), other], SPACE)
 
 
+def test_stack_oof_refuses_parts_from_different_fold_schemes():
+    """Parts held out under two fold schemes are not one out-of-fold matrix, and the stacked set
+    would record the first part's hash for every row."""
+
+    def part(ids, fold_id, scheme):
+        return PredictionSet(
+            record_ids=ids,
+            probs=np.full((len(ids), len(SPACE)), 1.0 / len(SPACE)),
+            provenance=provenance(Stage.OOF, fold_id=fold_id, fold_scheme_hash=scheme),
+        )
+
+    with pytest.raises(ContractError, match="fold scheme"):
+        stack_oof([part(["a", "b"], "f1", "scheme-A"), part(["c", "d"], "f2", "scheme-B")], SPACE)
+    same = [part(["a", "b"], "f1", "scheme-A"), part(["c", "d"], "f2", "scheme-A")]
+    assert stack_oof(same, SPACE).provenance.fold_scheme_hash == "scheme-A"
+
+
+@pytest.mark.parametrize("field", ["prompt_hash", "fold_scheme_hash", "abstention_policy"])
+def test_stack_oof_does_not_mistake_a_missing_value_for_the_text_none(field):
+    """A part with no value and a part whose value is the text "None" have different
+    provenances, so they are not stitched into one out-of-fold matrix."""
+
+    def part(ids, fold_id, value):
+        return PredictionSet(
+            record_ids=ids,
+            probs=np.full((len(ids), len(SPACE)), 1.0 / len(SPACE)),
+            provenance=provenance(Stage.OOF, fold_id=fold_id, **{field: value}),
+        )
+
+    with pytest.raises(ContractError, match="2 distinct provenances"):
+        stack_oof([part(["a", "b"], "f1", None), part(["c", "d"], "f2", "None")], SPACE)
+
+
 def test_stack_oof_rejects_incomplete_coverage():
     with pytest.raises(ContractError, match="coverage mismatch"):
         stack_oof([fold_part(["a", "b"], "f1")], SPACE, expected_records=["a", "b", "c"])
+
+
+def test_stack_oof_refuses_parts_thresholded_under_different_policies():
+    """The OOF matrix is a meta-learner's training input. Stitching a thresholded part to
+    an unthresholded one would train P6.1 or P7 on rows scored under two rules."""
+    import numpy as np
+    import pytest
+
+    from va.contract import PredictionSet, Provenance, Stage, stack_oof
+    from va.labels import LabelSpace
+    from va.policy import ANSWER_ALWAYS, ThresholdPolicy
+
+    space = LabelSpace(
+        id="t2", version="1", causes=("a", "b"), verified=True, source="synthetic fixture"
+    )
+
+    def part(ids, fold):
+        return PredictionSet(
+            record_ids=ids,
+            probs=np.tile([0.3, 0.7], (len(ids), 1)),
+            provenance=Provenance(
+                model_id="m",
+                model_version="1",
+                label_space_id=space.id,
+                label_space_hash=space.hash,
+                stage=Stage.OOF,
+                fold_id=fold,
+            ),
+        )
+
+    thresholded = ThresholdPolicy().apply(part(("r0", "r1"), "f0"))
+    answered = ANSWER_ALWAYS.apply(part(("r2", "r3"), "f1"))
+    with pytest.raises(Exception, match="abstention policies"):
+        stack_oof([thresholded, answered], space)
+
+    # The same two parts under one policy stitch fine.
+    both = [
+        ThresholdPolicy().apply(part(("r0", "r1"), "f0")),
+        ThresholdPolicy().apply(part(("r2", "r3"), "f1")),
+    ]
+    assert len(stack_oof(both, space)) == 4

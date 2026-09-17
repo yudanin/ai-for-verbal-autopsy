@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -36,7 +37,7 @@ class LabelSpace:
     def __post_init__(self) -> None:
         if not self.causes:
             raise ValueError(f"label space {self.id!r} is empty")
-        dupes = sorted({c for c in self.causes if self.causes.count(c) > 1})
+        dupes = sorted(c for c, k in Counter(self.causes).items() if k > 1)
         if dupes:
             raise ValueError(f"label space {self.id!r} has duplicate causes: {dupes}")
         blank = [c for c in self.causes if not c.strip()]
@@ -62,11 +63,18 @@ class LabelSpace:
 def load_label_space(path: str | Path) -> LabelSpace:
     """Load a label space from a YAML file."""
     path = Path(path)
-    with path.open(encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh)
+    try:
+        with path.open(encoding="utf-8") as fh:
+            raw = yaml.safe_load(fh)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ValueError(f"{path}: cannot read the label space: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path}: a label space must be a YAML mapping")
     missing = {"id", "version", "causes"} - set(raw)
     if missing:
         raise ValueError(f"{path}: missing required keys {sorted(missing)}")
+    if not isinstance(raw["causes"], list) or not all(isinstance(c, str) for c in raw["causes"]):
+        raise ValueError(f"{path}: causes must be a list of names")
     return LabelSpace(
         id=raw["id"],
         version=str(raw["version"]),

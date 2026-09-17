@@ -5,10 +5,15 @@ Two of them, both emitting valid contract output and neither looking at the inpu
 * :class:`NullUniform` — flat probability over every cause.
 * :class:`NullRandom` — a seeded random point on the simplex per record.
 
-They exist to make the harness falsifiable. A metric layer that reports a flattering
-number for these is broken, and the M1 acceptance test says so in numbers: chance-corrected
-CSMF accuracy of random assignment must sit at ~0, while raw CSMF accuracy sits near 0.632
-— the constant that shows why CSMF accuracy alone cannot be the headline metric.
+They exist to make the harness falsifiable. A metric layer that reports a flattering number
+for these is broken, and the acceptance test says so in numbers: averaged over many simulated
+true CSMFs, an uninformative arm must sit at ~0 chance-corrected CSMF accuracy and ~1/C
+individual agreement.
+
+Note what that acceptance test is *not*. Raw CSMF accuracy of an uninformative arm is not
+0.632 on any particular dataset — it is 1.00 against a uniform truth and ~0.03 against a truth
+concentrated on one cause. 0.632 is the expectation over random true CSMFs in the limit of
+many causes. See :mod:`va.metrics.csmf`.
 """
 
 from __future__ import annotations

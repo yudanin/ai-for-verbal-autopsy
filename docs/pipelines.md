@@ -16,10 +16,10 @@ Engines:
 | P2: InSilicoVA | A2 | Structured | InSilicoVA-v1.4, same settings; full probability vectors | InSilicoVA re-run through harness |
 | P3: Structured supervised | A3 | Structured | Penalised multinomial / RF / XGBoost / small NN on coded responses; choose best | Supervised learned baseline |
 | P4.1: Frozen embedding + classifier | A4 (primary) | Narrative | Embeddings unchanged during training + classifier head | Embedding classifier |
-| P4.2: LoRA-tuned LLM classifier | A4 (secondary, own holdout) | Narrative | QLoRA fine-tune of the pinned local model; output constrained to the cause list | Fine-tuned narrative classifier |
+| P4.2: LoRA-tuned LLM classifier | A4 (secondary, capped search) | Narrative | QLoRA fine-tune of the pinned local model; output constrained to the cause list | Fine-tuned narrative classifier |
 | P5: Prompted LLM | A5 | Narrative | Locked prompt, pinned version, fixed decoding. Two backends behind one interface: hosted and local | Prompted LLM, locked and pinned |
-| P6.1: Learned fusion | A6 | Both | Prediction-level (OOF probs → meta-learner) or feature-level (embedding + structured → one classifier) | Fusion model |
-| P6.2: Data-level LLM fusion | A6 | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LA-VA / Chu style) | Fusion model (data-level) |
+| P6.1: Learned fusion | A6 (primary, Holm–Bonferroni family) | Both | Prediction-level (OOF probs → meta-learner) or feature-level (embedding + structured → one classifier) | Fusion model |
+| P6.2: Data-level LLM fusion | A6 (primary, Holm–Bonferroni family) | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LA-VA / Chu style) | Fusion model (data-level) |
 | P7: Conventional + narrative ensemble | A7 (secondary) | Both | Both P1 and P2 probability vectors + best narrative model → meta-learner | Ensemble with conventional algorithm |
 | Ref. | — | — | Physician-assigned cause, eligible Rakai subset; inter-rater agreement = ceiling | Reference |
 
@@ -41,34 +41,254 @@ Engines:
   opposite directions; a penalised meta-learner does the per-cause weighting and shrinks
   useless inputs toward zero. "Use both" contains "choose one" as a special case.
 - **P4.2 is A4, not A5.** A5 is defined by no training. Fine-tuning is a labelled secondary
-  analysis with its own holdout.
+  analysis. It uses the shared fold file and holdout, like every arm (HARNESS.md §2–§3), which
+  is also what lets it feed P6.1 and P7.
 - **P6.2 is A6, not A7.** No conventional algorithm is involved; it is data-level fusion,
   and may be the strongest A6 variant.
 - **Greedy pairing is not assumed.** Individually-best models are not necessarily the best
-  fusion partners; try 2–3 pairings on dev folds.
-- **Cause-list asymmetry is real.** P1/P2 emit ~60/64 WHO causes mapped down via the anchor
-  study's S1/S3 tables; learned arms predict the target list directly. The baselines carry a
-  mapping loss the learned arms do not. Say so in the analysis plan rather than letting a
-  reader discover it.
+  fusion partners; try 2–3 pairings for P6.1 on dev folds (for example P3 + P4.2). The pairing
+  is part of the configuration the A6 selection rule chooses (decision 3).
+- **Cause-list asymmetry is real.** P1/P2 emit ~61 of InterVA-5's 64 WHO causes, mapped down
+  via the anchor study's S1/S3 tables; learned arms predict the target list directly. The
+  baselines carry a mapping loss the learned arms do not. Say so in the analysis plan rather
+  than letting a reader discover it.
 
-## Open decisions — must be closed before any confirmatory run
+## Decisions taken — 2026-09-05
 
-These are in the repository so they cannot quietly disappear.
+These five were open and blocking. They are now closed. Each records the choice, the
+number, and the reason, because a pre-registered choice without its reasoning is just an
+assertion. Nothing here may be revisited after the first confirmatory run.
 
-1. **Which A6 variant is the pre-registered primary: P6.1 or P6.2?** Both are currently
-   marked primary. Only one can carry H1.
-2. **What is the H1 margin?** Best available prior is Chu 2025: 0.665 → 0.695, i.e. ~3
-   points, not the ~18 the headline framing suggests.
-3. **What metric selects the A6 winner — individual-level agreement or CSMF?** Chu shows
-   different winners: soft voting maxed accuracy, stacking maxed CSMF/CCCSMF. Since H5 is a
-   CSMF constraint, the selection rule has to name its metric.
-4. **P1/P2: built-in knowledge base or re-estimated from training data?** openVA's `codeVA`
-   re-estimates conditional probabilities when handed training data — "InterVA-5 as deployed"
-   is not "InterVA trained on our labels". The anchor study used the built-in KB. If we pass
-   `data.train`, `convert.type` (`quantile` | `fixed` | `empirical`) must be pinned too.
-5. **The P4.2 search cap.** 33 of 41 GPU-hours go to a secondary arm, already assuming a
-   capped search; full nested CV would exceed 100. The cap is a decision to record, not a
-   silent default.
+### 1. Both A6 variants are primary; the H1 family is corrected for two tests
+
+P6.1 and P6.2 both carry H1. The family is two comparisons:
+
+* P6.1 versus the best of A1–A3
+* P6.2 versus the best of A1–A3
+
+**Holm–Bonferroni** (step-down Bonferroni) across the family, at a family-wise error rate of
+**0.05, two-sided**. The p-values against the margin are one-sided, so the smaller is tested
+at 0.0125 and the larger at 0.025 only if the first passes; equality is not a rejection. It
+dominates single-step Bonferroni at no cost, so there is no case for the single-step version.
+
+Description and decision are kept apart: both differences are always reported with **97.5%
+confidence intervals** at a fixed level, while the superiority decision runs Holm–Bonferroni
+on bootstrap p-values against the margin. That way no reported interval's level depends on
+the other test's outcome. The p-value and the interval come from the same replicates, so they
+almost always agree, but the decision is the p-value rule: the two can disagree when a
+replicate count sits exactly on a bar. The other arm, once the first has won, is tested at
+0.025, so it can be superior while its 97.5% interval includes 3 points.
+
+**The comparator selection is pinned, not chosen later.** "Best of A1–A3" means the arm with
+the highest individual-level agreement on the inner folds of each outer fold, chosen before
+that fold's test records are scored. H1 is decided on the pooled outer-fold predictions
+(HARNESS.md §2), so choosing on all development folds at once would choose on the deciding
+records and bias the comparator upward. The pooled comparator is each fold's pick; reports
+name them. The holdout is scored by one final pick, made the same way once more on all
+non-holdout records, with their outer folds as the selection folds (HARNESS.md §2). If the
+ranking changes on the holdout, we do not re-pick.
+Selecting the comparator after seeing the result is the same error as selecting an A6
+variant's configuration after seeing the result.
+
+The cost of this choice is real and is stated here so it is not discovered later: testing
+twice moves the first-step bar from one-sided 0.025 to 0.0125 — roughly, from a 95% to a 97.5%
+interval. Holm–Bonferroni gives the second arm 0.025 back, but only when the first arm has
+already won — which, at our power, is rare. A fixed-sequence test would have cost no power
+at all, but it requires a defensible ordering of the two variants in advance, and we do not
+have one strong enough to commit to.
+
+### 2. The H1 margin is 3 percentage points of individual-level agreement
+
+Chu 2025 is the only published comparison of multimodal VA fusion against a properly tuned
+structured learner, on VA narratives, with matched folds: tuned LightGBM 0.665, best fusion
+0.695. The gain is **3.0 points**.
+
+Why this is the right prior and not merely the only one:
+
+1. **It uses the correct baseline.** The widely quoted 0.646 vs 0.470 compares a narrative
+   model against an untuned conventional algorithm. A3 exists so that we do not make that
+   comparison. Against her A3-equivalent, fusion gained 3 points.
+2. **It is generous to us.** Chu had 4,999 labelled narratives; we have at most 876. Her
+   training-size curves plateau near 1,500 deaths, and at ~500 training samples her
+   fine-tuned model sat near the InSilicoVA baseline. We are on the steep, data-starved part
+   of that curve and should expect less than 3 points, not more.
+3. **Her narratives were richer** — SANCOD, English, full prose, typo-corrected. Our
+   narrative quality is still unknown.
+
+Setting the margin at what a better-resourced study achieved protects against claiming a win
+on noise.
+
+#### We are underpowered for this margin, and say so
+
+Treated as a paired comparison over records, detectable difference depends on the
+discordance rate between the two arms. For models near 45% agreement, 25–45% discordance is
+the plausible range.
+
+| Labelled n | Records deciding H1 (after the 20% holdout) | Smallest difference distinguishable from **zero** at 80% power | Smallest difference at which the **superiority verdict** fires at 80% power |
+|---|---|---|---|
+| 876 | about 700 | 6.9 points | **9.9 points** |
+| 640 | 512 | 8.1 points | **11.1 points** |
+
+The last column is the one the decision rule uses, and it is the one that matters.
+Superiority requires the difference to clear the *margin*, not zero, so the bar sits one
+margin higher. Both columns are computed at Holm's first-step bar, one-sided 0.0125. H1 is
+decided on pooled outer-fold predictions for the non-holdout records (HARNESS.md §2), so the
+holdout's labels add no power. At n ≈ 700, when the other variant has no effect, the
+superiority verdict fires about **1%** of the time at Chu's 3-point prior, 18% at 6 points and
+67% at 9 points. When both variants carry the same effect, Holm's second step lifts these to
+about 2%, 20% and 75% (simulated through the H1 decision path; HARNESS.md §6). Under a true
+effect of zero, "ruled out" fires 19% of the time. So "inconclusive" is the expected outcome
+whichever way the truth falls.
+
+The response is not to inflate the margin to something we can detect — that would be a
+number chosen for our convenience. The response is to pre-register a three-way outcome, so
+the study is informative whichever way it lands:
+
+| Result for (A6 − best of A1–A3), on pooled outer-fold predictions | Conclusion |
+|---|---|
+| Holm–Bonferroni rejects "difference ≤ 3 points": one-sided p below 0.0125 for the arm with the smaller p-value, below 0.025 for the other once the first is rejected | **Superiority.** H1 supported. |
+| Otherwise, and the 97.5% upper bound is below 3 points | **Ruled out.** A relevant gain does not exist here — a real negative finding. |
+| Otherwise | **Inconclusive.** Underpowered. Report the estimate and its 97.5% interval; do not call it a null. |
+
+Every row is read on the no-cutoff run: top-1 agreement, as Chu measured the margin
+(HARNESS.md §6), and so is the holdout confirmation. The 0.4-cutoff run is reported beside it
+and is not tested.
+
+The power calculation and its discordance assumption go into the pre-registration. Measure
+the actual discordance rate early on PHMRC, on the no-cutoff run: it is the only unknown in
+the table, it is cheap, and it turns these ranges into numbers.
+
+### 3. Agreement selects each A6 variant's configuration, subject to a 5-point CSMF constraint
+
+One metric selects; the other constrains. The rule:
+
+> Each A6 variant's configuration is selected on development folds by individual-level
+> agreement, among its configurations whose CSMF accuracy is no more than **5 percentage
+> points** below the comparator's.
+
+Selection runs separately inside P6.1 (its pairing and fusion method) and inside P6.2, so both
+variants stay in the H1 family (decision 1). Chu 2025 shows why the rule must name its metric:
+soft voting maximised accuracy (0.695) while stacking maximised CSMF and CCCSMF (0.950 /
+0.863). "Pick the best configuration" has two different answers.
+
+**Why 5 points.** A non-inferiority margin should be set by what the field already tolerates,
+not by what we hope to achieve. On our own data, the anchor study reports CSMF accuracy of
+88% for InterVA-5 and 83% for InSilicoVA — a 5-point gap between two methods openVA ships
+side by side and that practitioners treat as interchangeable. That is the field's revealed
+tolerance, measured on the Rakai and Kyamulibwa populations.
+
+We expect to clear it comfortably: Chu saw no CSMF loss from fusion at all (LightGBM 0.899,
+fusion 0.902–0.950). That is the right shape for a constraint. It exists to catch a fusion
+arm that wins on individuals by wrecking the population estimate, which is a real failure
+mode and the reason H5 exists.
+
+Application differs between selection and test:
+
+* **Selection** (the inner folds of each outer fold, like the comparator) uses point estimates,
+  to filter eligible configurations. A configuration exactly 5 points below is eligible. In a
+  fold where none is eligible, the variant uses its configuration with the highest CSMF
+  accuracy, and the report names the fold. The holdout model's configuration is selected the
+  same way once more, on all non-holdout records (HARNESS.md §2).
+* **H5** uses the interval, on the same pooled outer-fold predictions as H1: the lower bound of
+  the two-sided 97.5% CI on the CSMF difference must sit strictly above −5 points. The holdout
+  reports the difference and its interval as a confirmation, without a second test. Each
+  primary variant is tested on its own, with no multiplicity correction, because H5 is a
+  constraint every variant must meet rather than a claim made across them.
+
+CSMF accuracy is one number per population, so 5 outer folds give 5 numbers — too thin for
+an interval. Compute it by bootstrapping records within the pooled outer-fold predictions,
+resampling the same records for both arms so the comparison stays paired. Report **CCCSMF
+alongside**: an uninformative arm's CSMF accuracy averages about 0.632 over random true CSMFs
+(HARNESS.md §5), so 5 points near the top of the scale is a larger real difference than it
+looks.
+
+### 4. P1/P2 use the built-in knowledge base
+
+`codeVA()` re-estimates P(symptom | cause) from training data when it is given any. That
+produces a different model with the same name. We use the **built-in** knowledge base.
+
+1. **It is the only version that answers our question.** We ask whether the narrative carries
+   information beyond what conventional VA algorithms already extract. The conventional
+   algorithm as used in the field uses its built-in table. A trained InterVA is deployed
+   nowhere and is not what RHSP would run.
+2. **Comparability with the anchor study.** Our reproduction tolerance is defined against
+   40.5% and 38.2%, produced with the built-in KB, InterVA-5 and InSilicoVA-v1.4, the same
+   SCI matrix and a 0.4 cutoff. A reproduction against a different configuration is not one.
+3. **It costs no labels.** A trained KB consumes our scarcest resource. The built-in KB spends
+   none — which is also what lets P1/P2 run over all 1,564 records including Kyamulibwa,
+   where we have no physician codes. A trained KB would confine them to the labelled Rakai
+   subset and make the cross-site CSMF comparison impossible.
+4. **It keeps the leakage claim true.** `trains=False` is what lets P1/P2 skip out-of-fold
+   treatment and feed P7 directly. Under a trained KB that declaration in
+   `pipelines/base.py` would be false, and the guard would be enforcing an untruth.
+5. **No baseline strength is lost.** The objection is that a trained InterVA is a stronger
+   baseline. It is already answered: **A3 is that arm**, and a penalised multinomial or
+   gradient-boosted model on the coded symptoms is better specified than InterVA's machinery
+   bent into a supervised learner. We keep the honest as-deployed conventional arms *and* a
+   strong learned structured baseline.
+
+**Scope caveat — the PHMRC path is not A1/A2.** This ruling covers the confirmatory
+WHO-format runs. `codeVA` gives no choice for PHMRC: `data.type="PHMRC"` forces the trained
+path through `ConvertData.phmrc()` and, for InterVA, `interVA_train()`. The openVA acceptance
+test therefore necessarily uses a trained KB. It is plumbing validation, never an A1 or A2
+result, and reports must say so or a reader will take the PHMRC number for a baseline. That
+path still requires `convert.type` to be pinned — it defaults silently to `quantile`.
+
+**Recorded secondary sensitivity analysis**, if compute allows: one trained-KB run, so that
+"what if you had trained it?" has an answer rather than a shrug.
+
+### 5. The P4.2 search is capped at 4 configurations and 55 fits (2 and 43 if the gate fires)
+
+| Item | Decision |
+|---|---|
+| Searched | LoRA rank `r ∈ {8, 16}` × learning rate `∈ {1e-4, 2e-4}` = 4 configurations |
+| Inner selection | one inner split per outer fold — inner fold 0 of the pre-registered 5 — not all 5 inner folds |
+| Out-of-fold predictions | the chosen configuration is refit on inner fold 0 and fit on inner folds 1–4 of each outer fold, all with the epoch count from the search, so P4.2 has a full out-of-fold matrix and can feed P6.1 and P7 (`require_oof()`, HARNESS.md §2). No out-of-fold fit stops early on the rows it predicts. Inner fold 0's rows still carry selection optimism, because the configuration and its epoch count were chosen on them (1 of 5 folds) |
+| Holdout model | the same search once more, for the holdout (HARNESS.md §2): the 4 configurations on outer fold 0's split, with epochs by early stopping there, then the chosen one fit on all non-holdout records with that epoch count. It predicts only holdout records, which none of its fits saw |
+| Fits | 5 outer × 4 configs = 20 on inner fold 0, plus 5 refits of the chosen configuration on inner fold 0, plus 5 × 4 = 20 on inner folds 1–4, plus 5 refits on the full training partition = 50 for cross-validation, plus 4 on outer fold 0 and 1 fit on all non-holdout records for the holdout model = **55** |
+| Fixed, not searched | 4-bit NF4, double quantisation, adapters on all linear layers, bf16 compute, epochs by early stopping on inner fold 0 during the search, and that epoch count reused for every later fit of the chosen configuration (inner folds 0–4 and the full refits), so no out-of-fold fit stops early on the rows it predicts, max sequence length from the narrative length distribution, one seed |
+| Estimated cost | ~27.5 GPU-h: ~25 for cross-validation, down from 52.5 for a full search over the 5 inner folds, which gives out-of-fold predictions for every configuration (5 × 4 × 5 + 5 = 105 fits), and ~2.5 for the holdout model |
+
+Why this cap and not a larger one:
+
+1. **P4.2 carries no hypothesis of its own.** Spending more than half of the full search's
+   52.5 GPU-h on tuning precision for a secondary arm is a poor trade. The cost is stated, not
+   hidden: when P6.1's pairing includes P4.2, P6.1's H1 result inherits this capped search, and
+   P6.1's card says so (below).
+2. **The arm is data-limited, not tuning-limited.** Chu's curves plateau near 1,500 deaths,
+   and at ~500 training samples a fine-tuned model performs at roughly the InSilicoVA
+   baseline. With about 560 records in each outer training partition (about 450 once the inner
+   split is held out) we are on the steep part. Search does not rescue that.
+3. **QLoRA is not very sensitive to rank in this range.** Which modules carry adapters
+   matters more than whether `r` is 8, 16 or 32, so a 2×2 over rank and learning rate is the
+   honest sweep rather than a token one.
+4. **Calendar is the constraint, not dollars.** At the Mac's 8× multiplier, the full 52.5
+   GPU-hours is about 17.5 days continuous; 25 is about 8.3, and 27.5 with the holdout model
+   about 9.2. The project costs less than a laptop either way. What cannot be bought back is
+   weeks in a 15-week term.
+
+Two conditions attached:
+
+* **Gate the cap on a real measurement.** The 0.5 GPU-h per fit figure is untested. Time one
+  real fit on the actual data before committing. If it exceeds 1.0 GPU-h, drop to 2
+  configurations: 40 fits in cross-validation, because the 25 out-of-fold fits and 5 full refits
+  stay, and 3 for the holdout model, 43 in total — about 43 GPU-h, or about 14.3 days at 8×.
+  This is the cheapest high-value measurement in the compute plan.
+* **Checkpoint every fit.** It makes spot and preemptible instances usable (roughly −75% on
+  the cloud GPU line) and means a long run that dies near its end is not lost.
+
+**Required sentence in the P4.2 card's results section**, to stop the predictable misreading:
+
+> The hyperparameter search for this arm was capped in advance at 4 configurations (2 if the
+> timing gate fired) with a single selection split. A weak result for P4.2 reflects a capped search
+> on a data-limited arm and is not evidence that fine-tuning does not work for this task.
+
+**Required sentence in the P6.1 card's results section**, when P6.1's pairing includes P4.2 in
+any outer fold:
+
+> P6.1's base models include P4.2, whose hyperparameter search was capped in advance at 4
+> configurations (2 if the timing gate fired) with a single selection split (docs/pipelines.md §5).
+> P6.1's result carries that cap.
 
 ## Risks to carry into the cards
 
@@ -76,6 +296,15 @@ These are in the repository so they cannot quietly disappear.
   out-of-sample test for P1.
 - Three-generation instrument gap: our data is WHO 2012, InterVA-5 targets WHO 2016,
   deployment would use WHO 2022.
+- **`codeVA` refuses WHO 2012 input to InterVA-5 outright** (`data.type="WHO2012"` with
+  `version="5"` is a hard `stop()`). Since decision 4 puts P1 on the built-in-KB WHO-format
+  path, a WHO 2012 -> WHO 2016 conversion (CrossVA / pyCrossVA) is a required, unowned piece
+  of P1. The anchor study ran InterVA-5 on this data, so a conversion exists; find theirs
+  before building one.
+- InSilicoVA's sampler runs in Java, so R's `set.seed()` does not reach it. `insilico()`
+  takes its own `seed` (default 1) and its own `auto.length`/convergence behaviour. Pass
+  `seed` explicitly, and check convergence rather than accepting whatever the chain produced
+  — an unconverged run writes the same shape of output as a converged one.
 - Java/rJava is the most common openVA install failure; the JDK architecture must match the
   R build. Pin the JDK in the container image alongside R and the packages.
 - The Tariff package is not IHME-affiliated and does not fully replicate SmartVA-Analyze.
@@ -88,7 +317,8 @@ These are in the repository so they cannot quietly disappear.
   Tariff 0.68. We have this dataset; reproducing it is the M2/M3 gate.
 - **`RandomVA5`**, the synthetic WHO-2016 dataset shipped with openVA — exercises P1/P2 plus
   the contract and metric layers before any real data.
-- **Null pipelines** (M0, done) — the arms that must lose. CCCSMF ≈ 0 for random assignment.
+- **Null pipelines** (M0, done) — the arms that must lose. Mean CCCSMF ≈ 0 over many simulated
+  true CSMFs.
 
 ## Candidate arms not yet in the table
 

@@ -7,7 +7,7 @@ Purdue MSAI capstone with the Rakai Health Sciences Program; openVA team (OSU) a
 All language is *agreement*, never *accuracy* — the reference standard is physician coding,
 itself ~45% chance-corrected concordant with clinical gold standards.
 
-## Status: M0 — harness scaffold
+## Status: M2 — folds
 
 What exists:
 
@@ -15,13 +15,53 @@ What exists:
 - `va/labels.py` — hash-pinned label spaces
 - `va/pipelines/base.py` — the plugin interface, `Capabilities`, and the A6/A7 guard
 - `va/pipelines/null.py` — the two null pipelines (the arms that must lose)
+- `va/metrics/` — agreement, CSMF accuracy, CCCSMF, calibration, and the comparison layer
+  (paired bootstrap, Holm–Bonferroni, the three-way H1 rule)
+- `va/policy.py` — the single abstention policy; the 0.4 cutoff lives here, not in an engine
+- `va/folds.py` — cause-stratified, group-aware, nested fold construction, hashed
 - data policy enforced by a pre-commit hook and a CI job
 
-Empty until their milestone: `ingest/` `folds/` `store/` `policy/` `metrics/` `report/`.
+Stubs until their milestone: `ingest.py` `store.py` `report.py`.
 
-Next: **M1** — the metric layer (agreement, CSMF accuracy, CCCSMF, ECE) with the null
-pipelines as its acceptance test: random assignment must give CCCSMF ≈ 0 and CSMF
-accuracy ≈ 0.632.
+Next: **M3** — the openVA runner behind P1/P2: a pinned container, a config-driven R
+script, and the WHO 2012 → WHO 2016 conversion that InterVA-5 requires.
+
+## Layout
+
+```
+data/            fold files and small synthetic fixtures; everything else excluded
+docs/
+label_spaces/    cause lists and, later, the anchor study's cause mappings — hash-pinned
+results/         run outputs. Gitignored: a prediction set is record-level data
+scripts/
+src/va/          the package. `src/` is a build-layout directory and is never imported
+  contract.py    the output contract and its validator
+  labels.py      hash-pinned label spaces
+  folds.py       cause-stratified, group-aware, nested fold construction
+  ingest.py      readers for PHMRC/IMMCMC now, RHSP later (M3)
+  store.py       prediction sets on disk (M3)
+  policy.py      the single abstention policy
+  report.py      tables and card renders (M4)
+  cli.py
+  metrics/       csmf, agreement, calibration, inference
+  pipelines/     base.py, null.py, then p1_interva.py … p7_ensemble.py
+tests/
+```
+
+Two directories will appear when they have something in them, rather than as empty
+placeholders:
+
+- `engines/openva/` — the Dockerfile, pinned R and JDK, and the runner script behind P1/P2.
+  It is separate because it is not Python and is built and hashed on its own; the pipeline
+  files are thin wrappers over it.
+- `prompts/` — P5 and P6.2 prompt files. `prompt_hash` is a provenance field, so a prompt
+  must be hashable independently of the code that sends it.
+
+**One file per arm, not one directory.** Seven arms are not seven codebases (see below). An
+arm is a class declaring `Capabilities` and implementing `predict`, on the order of 100-250
+lines. A directory per arm invites each one to grow its own thresholding, its own metric
+call and its own idea of what a probability vector is — which is the drift the harness
+exists to prevent.
 
 ## Setup
 
@@ -30,6 +70,7 @@ uv sync --extra dev
 ./scripts/install-hooks.sh    # once per clone; git does not transfer hooks
 uv run pytest
 uv run va selfcheck
+uv run va folds show <path>/folds_v1.csv       # once a fold file exists
 ```
 
 `install-hooks.sh` is not optional. It installs the data guard described in
@@ -39,8 +80,8 @@ uv run va selfcheck
 
 | Document | What it settles |
 |---|---|
-| [HARNESS.md](HARNESS.md) | The output contract, evaluation tiers, folds, abstention policy, metrics, reproducibility |
-| [docs/pipelines.md](docs/pipelines.md) | The P1–P7 table, the A6/A7 boundary, and the open decisions blocking pre-registration |
+| [HARNESS.md](HARNESS.md) | The output contract, evaluation tiers, folds, abstention policy, metrics, hypotheses and decision rules, reproducibility |
+| [docs/pipelines.md](docs/pipelines.md) | The P1–P7 table, the A6/A7 boundary, and the five pre-registration decisions with their reasoning |
 | [DATA_POLICY.md](DATA_POLICY.md) | What may be committed, and what enforces it |
 
 ## The one design idea
@@ -55,11 +96,26 @@ Capabilities(trains=False, is_conventional=True, consumes=frozenset({"structured
 treatment: an untrained model cannot leak. `is_conventional=True` is what makes the A6/A7
 boundary mechanical instead of a convention someone remembers.
 
-## Open, and blocking
+## Closed, and now binding
 
-Tracked in [docs/pipelines.md](docs/pipelines.md#open-decisions--must-be-closed-before-any-confirmatory-run):
-which A6 variant is primary, the H1 margin, the A6 selection metric, the P1/P2
-built-in-vs-trained knowledge base, and the P4.2 search cap.
+The five decisions that blocked pre-registration were taken on 2026-09-05. The operative
+rules are in [HARNESS.md §6](HARNESS.md#6-hypotheses-and-decision-rules); the reasoning is in
+[docs/pipelines.md](docs/pipelines.md#decisions-taken--2026-09-05).
+
+| Decision | Choice |
+|---|---|
+| Which A6 variant is primary | Both. H1 family corrected with Holm–Bonferroni at a family-wise 0.05, two-sided; 97.5% intervals |
+| H1 margin | 3 percentage points of individual-level agreement (Chu 2025) |
+| A6 selection metric | Individual-level agreement picks each variant's configuration inside each outer fold, subject to a 5-point CSMF constraint (H5: 97.5% interval) |
+| P1/P2 knowledge base | Built-in, following the anchor study |
+| P4.2 search cap | 4 configurations compared on one inner split per outer fold; the chosen one fit on all 5 inner folds, with a fixed epoch count, for out-of-fold predictions; the same search once more on all non-holdout records for the holdout model; 55 fits (2 configurations and 43 fits if the timing gate fires) |
+
+None of these may be revisited after the first confirmatory run. The diff that closed them
+is the audit trail.
+
+Still open, and not ours to close: the 876/236 labelled-*n* arithmetic (RHSP), and the
+processing-environment ruling that decides whether a hosted LLM backend is in the design
+space at all.
 
 The shipped 34-cause label space is marked `verified: false`. It was transcribed from the
 literature, not read off the data. Before it is used for anything reportable:
@@ -67,3 +123,6 @@ literature, not read off the data. Before it is used for anything reportable:
 ```bash
 uv run va labels verify phmrc_adult_gs34 --data <path-to-IHME-csv> --column gs_reporting
 ```
+
+The file is read as `latin-1`, which the IMMCMC codebook needs; pass `--encoding` for
+anything else. A UTF-8 byte-order mark on the header is handled.

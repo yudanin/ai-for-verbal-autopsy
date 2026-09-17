@@ -14,6 +14,7 @@ The rules enforced here are the ones that make cross-arm comparison meaningful:
   they were held out from — a prediction that cannot say this cannot be used to train
   a meta-learner without leaking;
 * a set is homogeneous in provenance: one model, one config hash, one label space.
+  HARNESS.md §2 states the one exception, the pooled outer-fold set, which arrives with M3.
 
 Abstention is recorded here but not decided here: the threshold policy is a single
 cross-cutting layer (see HARNESS.md), so the 0.4 cutoff lives in ``va.policy``, never
@@ -23,6 +24,7 @@ inside an engine.
 from __future__ import annotations
 
 import datetime as dt
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -43,7 +45,8 @@ class Stage(StrEnum):
     ``DEV``      inner-loop predictions used for tuning and model selection.
     ``OOF``      out-of-fold predictions stitched across inner folds; the only input a
                  meta-learner (P6.1, P7) may train on. Requires ``fold_id``.
-    ``OUTER``    outer-fold predictions; the honest dev-time estimate. Requires ``fold_id``.
+    ``OUTER``    outer-fold predictions. Pooled across the outer folds, they are the set H1
+                 and H5 are decided on (HARNESS.md §2). Requires ``fold_id``.
     ``HOLDOUT``  the sequestered holdout. Touched once, after the plan locks.
     ``PREDICT``  deployment-time inference. No fold structure exists.
     """
@@ -69,7 +72,7 @@ class Provenance:
 
     ``config_hash`` and ``prompt_hash`` are the hashes recorded in the pipeline card's
     machine-readable header. The harness refuses confirmatory runs whose card is still
-    ``proposed`` (M6); at M0 the fields are carried, not yet checked.
+    ``proposed`` (M6); until then the fields are carried, not yet checked.
     """
 
     model_id: str
@@ -81,6 +84,11 @@ class Provenance:
     prompt_hash: str | None = None
     fold_scheme_hash: str | None = None
     fold_id: str | None = None
+    #: Name of the threshold policy that set ``abstain``. ``None`` means no policy has run,
+    #: which is what every engine emits; ``va.policy`` fills it in. Without this a report
+    #: cannot say which rule produced its abstentions, and a set cannot be thresholded twice
+    #: safely when the first policy happened not to abstain on anything.
+    abstention_policy: str | None = None
     created_at: dt.datetime = field(
         default_factory=lambda: dt.datetime.now(dt.UTC).replace(microsecond=0)
     )
@@ -103,8 +111,15 @@ class Provenance:
             )
 
     @property
-    def identity(self) -> tuple[str, ...]:
-        """The fields a single prediction set must agree on."""
+    def identity(self) -> tuple[str | None, ...]:
+        """The fields a single prediction set must agree on.
+
+        ``abstention_policy`` and ``fold_scheme_hash`` are in here because the out-of-fold
+        matrix is a meta-learner's training input: stitching a thresholded part together with an
+        unthresholded one, or parts held out under two fold schemes, would train P6.1 or P7 on
+        rows that are not one out-of-fold matrix. A missing value stays ``None``, so it never
+        equals the text ``"None"``.
+        """
         return (
             self.model_id,
             self.model_version,
@@ -112,7 +127,9 @@ class Provenance:
             self.label_space_hash,
             self.stage.value,
             self.config_hash,
-            str(self.prompt_hash),
+            self.prompt_hash,
+            self.fold_scheme_hash,
+            self.abstention_policy,
         )
 
 
@@ -198,7 +215,7 @@ def validate(
     if n == 0:
         raise ContractError("prediction set is empty")
 
-    dupes = sorted({r for r in predictions.record_ids if predictions.record_ids.count(r) > 1})
+    dupes = sorted(r for r, k in Counter(predictions.record_ids).items() if k > 1)
     if dupes:
         raise ContractError(f"duplicate record ids: {dupes[:5]}{' ...' if len(dupes) > 5 else ''}")
 
@@ -249,8 +266,8 @@ def stack_oof(
 
     This is the object a meta-learner (P6.1, P7) trains on: row *i* is the probability
     vector for record *i* from a model that did not see record *i*. Every part must be
-    stage OOF, from the same model and config, and no record may appear twice — a record
-    predicted by two folds means the fold file is broken.
+    stage OOF, from the same model, config and fold scheme, and no record may appear twice —
+    a record predicted by two folds means the fold file is broken.
     """
     if not parts:
         raise ContractError("stack_oof needs at least one part")
@@ -265,15 +282,21 @@ def stack_oof(
 
     identities = {part.provenance.identity for part in parts}
     if len(identities) != 1:
+        policies = {part.provenance.abstention_policy for part in parts}
+        detail = (
+            f" (abstention policies: {sorted(str(p) for p in policies)})"
+            if len(policies) > 1
+            else ""
+        )
         raise ContractError(
-            "stack_oof parts disagree on model/config/label space: "
-            f"{len(identities)} distinct provenances"
+            "stack_oof parts disagree on model/config/label space/fold scheme/abstention policy: "
+            f"{len(identities)} distinct provenances{detail}"
         )
 
     ids: list[str] = []
     for part in parts:
         ids.extend(part.record_ids)
-    seen = sorted({r for r in ids if ids.count(r) > 1})
+    seen = sorted(r for r, k in Counter(ids).items() if k > 1)
     if seen:
         raise ContractError(
             f"record(s) {seen[:5]} appear in more than one out-of-fold part — "
