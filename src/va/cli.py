@@ -21,6 +21,7 @@ build`` writes the run viewer from it (docs/run-viewer.md).
         --work <folder outside the repository>
     va run p2 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
         --work <folder outside the repository> [--nsim 10000 --seed 1]
+    va run p3 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
     va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
     va score --data <data file> --label-space rakai_study34 --folds <fold file> --results <folder>
     va site build --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
@@ -274,6 +275,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--overwrite", action="store_true", help="replace a stored run and the work folder"
     )
 
+    p3 = run_sub.add_parser("p3", help="P3: the supervised baseline on the coded responses")
+    p3.add_argument("--data", required=True, help="the data file")
+    p3.add_argument("--label-space", required=True, help="label space id")
+    p3.add_argument("--folds", required=True, help="the fold file")
+    p3.add_argument("--results", required=True, help="the result store's root folder")
+    p3.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    p3.add_argument("--jobs", type=int, default=1, help="fits run in parallel (default 1)")
+    p3.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run of the same configuration"
+    )
+
     p4_1 = run_sub.add_parser(
         "p4.1", help="P4.1: frozen e5-large-v2 embeddings plus the selected classifier"
     )
@@ -375,6 +387,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "run" and args.arm == "p2":
         return _run_p2(args)
+
+    if args.command == "run" and args.arm == "p3":
+        return _run_p3(args)
 
     if args.command == "run" and args.arm == "p4.1":
         return _run_p4_1(
@@ -825,6 +840,55 @@ def _embed_narratives(
         f"embedded {len(new)} new narratives ({len(set(narratives))} distinct in all) in "
         f"{time.perf_counter() - start:.0f}s: {cache.path(embedder.spec)}"
     )
+    return 0
+
+
+def _run_p3(args: argparse.Namespace) -> int:
+    """Run P3 through every fold, store the run, and log the selection and the explanations."""
+    space = _load_label_space(args.label_space)
+    if space is None:
+        return 2
+    from va.cv import run_arm
+    from va.pipelines.p3_structured import StructuredSupervised
+    from va.store import save_arm_run
+
+    made: list[StructuredSupervised] = []
+
+    def make() -> StructuredSupervised:
+        arm = StructuredSupervised(space, n_jobs=args.jobs)
+        made.append(arm)
+        return arm
+
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        start = time.perf_counter()
+        arm_run = run_arm(make, dataset, assignment)
+        directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
+        log = {"config": made[0].config(), "fits": [arm.selection_summary() for arm in made]}
+        (directory / "selection.json").write_text(
+            json.dumps(log, indent=2) + "\n", encoding="utf-8"
+        )
+        # Aggregates only: group names and score drops, never a record.
+        (directory / "importance.json").write_text(
+            json.dumps({"folds": list(arm_run.explanations)}, indent=2) + "\n", encoding="utf-8"
+        )
+    except (ValueError, RunError, RuntimeError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    for fit in log["fits"]:
+        print(
+            f"{fit['fold_id']}: chose {fit['chosen']['name']} on {fit['features']} columns, "
+            f"agreement {fit['chosen_agreement']:.3f} on its selection folds"
+        )
+    for fold in arm_run.explanations:
+        top = ", ".join(f"{g['group']} {g['mean']:+.3f}" for g in fold.get("groups", [])[:3])
+        print(
+            f"{fold['fold_id']}: pseudo-R2 {fold['pseudo_r2']:.3f}"
+            + (f"; most used: {top}" if top else "")
+        )
+    print(f"stored {arm_run.model_id} in {time.perf_counter() - start:.0f}s under {directory}")
     return 0
 
 

@@ -137,6 +137,17 @@ class Pipeline(ABC):
     def predict(self, data: Any, *, stage: Stage, fold_id: str | None = None) -> PredictionSet:
         """Emit a validated :class:`~va.contract.PredictionSet` for ``data``."""
 
+    def feature_view(self, data: Any) -> Any | None:
+        """A :class:`va.explain.FeatureView` over ``data``, or ``None`` for an arm that has none.
+
+        The runner asks for this after it has scored an outer fold, and uses it to measure what
+        the fit leaned on, on records the fit never saw. The arm receives no labels: it returns
+        its features, the groups that must be permuted together, and a way to predict from a
+        matrix. An arm whose features have no meaningful names — an embedding, say — returns
+        ``None``, and the runner reports the model-free numbers only.
+        """
+        return None
+
     # -- helpers for subclasses --------------------------------------------------
 
     def _require_fitted(self) -> None:

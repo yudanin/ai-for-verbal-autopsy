@@ -323,6 +323,54 @@ labels.
 **A cause missing from a fit's records gets probability 0.** A fold's training records do not
 always hold every cause, and the output contract needs a vector over all 34.
 
+## P3: the supervised baseline on the coded responses (built 2026-09-17)
+
+`va run p3`. P3 is P4.1 with different features: the same four families, the same 20 candidates
+per family and the same seed, selected inside each fold by the shared selector. The two arms
+therefore differ in what they read and in nothing else, which is what makes the comparison
+between structured and narrative worth making.
+
+**What it reads** (`va/features.py`): every question as three indicator columns — `yes`, `no`,
+and asked-but-unknown (`dk` or `ref`) — with an empty answer as all three zero, plus sex and the
+study's three age bands. Site and year are excluded: they are not clinical, and an arm should
+not learn which site a death came from.
+
+Three reasons for that encoding: no imputation is needed, so all four families read one matrix;
+an empty answer usually means "not asked because an earlier answer ruled it out", which is
+different from "asked, unknown"; and a question's columns can then be permuted as a block.
+
+**Per-fit decisions stay per fit.** Columns that do not vary are dropped for that fit alone. A
+decision taken over the whole dataset would have looked at the holdout.
+
+**A record that answered nothing** gets its fit's training cause frequencies, exactly as P4.1
+treats a record with no narrative (decision 3A). It takes no part in fitting.
+
+**Out-of-fold predictions come from selection itself**, so P6.1 gets the matrix it needs with no
+extra pass over the data.
+
+## What a fit leaned on (built 2026-09-17)
+
+Every run now reports two things per outer fold, measured on the records that fold was scored
+against, and written to `importance.json` beside the stored run:
+
+* **Grouped permutation importance.** One question's columns are shuffled together, and the drop
+  in agreement is the question's importance. It is the only measure the four families share:
+  coefficients, impurity importance and gain are three different quantities, and the chosen
+  family changes from fold to fold. The top 20 questions are reported with their spread over
+  five repeats — with ~700 records over 34 causes, a question that leads one fold and disappears
+  in another is noise, and the spread is what shows it.
+* **McFadden's pseudo-R².** "Explained variance" has no exact form for a categorical outcome.
+  This is the standard analogue: how much of the log-likelihood the fit explains against a null
+  model that predicts the training cause frequencies. 0 means no better than that prior, and a
+  negative value means worse. It needs only probabilities, so every arm reports it, P1 and P2
+  included.
+
+**Coefficients** are reported as well when the chosen family is penalised regression: the five
+largest per cause, signed.
+
+These are associations inside one model, not causes, and not clinical validation. On the format
+twin they are circular, because the answers were drawn from InterVA-4's table given the cause.
+
 ## P1 and P2 over the engine (built 2026-09-16)
 
 `va run p1` and `va run p2`. The engine runs once over every record; the arm maps, slices and

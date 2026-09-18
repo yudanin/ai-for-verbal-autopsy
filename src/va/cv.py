@@ -23,13 +23,16 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 
 from va.contract import PredictionSet, Stage, stack_oof, validate
+from va.explain import mcfadden_r2, permutation_importance, top_groups
 from va.folds import FoldAssignment
 from va.ingest import Dataset
 from va.labels import LabelSpace
+from va.metrics.agreement import individual_agreement
 from va.pipelines.base import SELECTION_FOLDS, FitContext, Pipeline
 
 #: ``fold_id`` of a set pooled across the outer folds.
@@ -37,6 +40,9 @@ POOLED_FOLD_ID = "pooled"
 
 #: ``FitContext.fold_id`` of the final model's fit, whose predictions are the holdout set.
 HOLDOUT_MODEL_FIT = "holdout-model"
+
+#: The seed every explanation permutes with, so a rerun repeats it.
+EXPLAIN_SEED = 0
 
 
 class RunError(RuntimeError):
@@ -59,6 +65,8 @@ class ArmRun:
         oof: one ``Stage.OOF`` set per outer fold, over that fold's training records.
         holdout: the ``Stage.HOLDOUT`` set from the final pick and fit, or ``None`` when the
             fold file has no holdout.
+        explanations: one entry per outer fold: what that fit leaned on, measured on the
+            records it was scored against (:mod:`va.explain`). Aggregates only.
     """
 
     model_id: str
@@ -66,6 +74,7 @@ class ArmRun:
     outer: tuple[PredictionSet, ...]
     oof: tuple[PredictionSet, ...]
     holdout: PredictionSet | None = None
+    explanations: tuple[dict[str, Any], ...] = ()
 
     def sets(self) -> tuple[PredictionSet, ...]:
         """All of the run's sets: outer folds, out-of-fold sets, then the holdout set."""
@@ -91,6 +100,7 @@ def run_arm(
     n_outer, n_inner = assignment.config.n_outer, assignment.config.n_inner
     outer_sets: list[PredictionSet] = []
     oof_sets: list[PredictionSet] = []
+    explanations: list[dict[str, Any]] = []
     for k in range(n_outer):
         fold_id = outer_fold_id(k)
         train = assignment.outer_train(k)
@@ -103,6 +113,10 @@ def run_arm(
         )
         oof_sets.append(
             _out_of_fold(pipeline, make_pipeline, dataset, train, selection, fold_id, scheme, seed)
+        )
+        # After scoring, never before: the explanation is measured on the fold's test records.
+        explanations.append(
+            _explain(pipeline, dataset, assignment.outer_test(k), outer_sets[-1], train, fold_id)
         )
 
     holdout_set = None
@@ -124,6 +138,7 @@ def run_arm(
         outer=tuple(outer_sets),
         oof=tuple(oof_sets),
         holdout=holdout_set,
+        explanations=tuple(explanations),
     )
     model_ids = sorted({s.provenance.model_id for s in run.sets()})
     if len(model_ids) != 1:
@@ -241,6 +256,52 @@ def _stamp(
         )
     stamped = replace(predictions, provenance=replace(provenance, fold_scheme_hash=scheme))
     return validate(stamped, label_space, expected_records=ids)
+
+
+def _explain(
+    pipeline: Pipeline,
+    dataset: Dataset,
+    ids: Sequence[str],
+    predictions: PredictionSet,
+    train_ids: Sequence[str],
+    fold_id: str,
+) -> dict[str, Any]:
+    """What this fit leaned on, measured on the records it was just scored against.
+
+    The arm offers a :class:`va.explain.FeatureView`; the permuting and the scoring happen here,
+    because the labels live here. An arm that offers no view still gets the pseudo-R², which
+    needs only its probabilities.
+    """
+    causes = dataset.label_space.causes
+    index = {cause: i for i, cause in enumerate(causes)}
+    truth_index = [index[dataset.truth[record]] for record in ids]
+    prior = np.bincount(
+        [index[dataset.truth[record]] for record in train_ids], minlength=len(causes)
+    ) / max(len(train_ids), 1)
+    report: dict[str, Any] = {
+        "fold_id": fold_id,
+        "n": len(ids),
+        "pseudo_r2": mcfadden_r2(predictions.probs, truth_index, prior),
+    }
+    view = pipeline.feature_view(dataset.subset(ids))
+    if view is None:
+        return report
+
+    reference = [causes[i] for i in truth_index]
+
+    def score(probabilities: np.ndarray) -> float:
+        top = [causes[i] for i in np.argmax(probabilities, axis=1)]
+        return individual_agreement(top, reference).agreement
+
+    baseline, importances = permutation_importance(
+        view.values, view.groups, view.predict, score, seed=EXPLAIN_SEED
+    )
+    report["metric"] = "agreement"
+    report["baseline"] = baseline
+    report["groups"] = [item.as_dict() for item in top_groups(importances)]
+    report["groups_measured"] = len(importances)
+    report.update(dict(view.extras))
+    return report
 
 
 def _out_of_fold(
