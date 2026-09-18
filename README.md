@@ -37,6 +37,7 @@ scripts/
 src/va/          the package. `src/` is a build-layout directory and is never imported
   contract.py    the output contract and its validator
   labels.py      hash-pinned label spaces
+  population.py  the study population: adults 15+, and the anchor study's age bands
   folds.py       cause-stratified, group-aware, nested fold construction
   ingest.py      readers for PHMRC/IMMCMC now, RHSP later (M3)
   store.py       prediction sets on disk (M3)
@@ -44,6 +45,7 @@ src/va/          the package. `src/` is a build-layout directory and is never im
   report.py      tables and card renders (M4)
   cli.py
   metrics/       csmf, agreement, calibration, inference
+  synth/         stand-in generators: the format twin (docs/stand-ins/format-twin.md)
   pipelines/     base.py, null.py, then p1_interva.py … p7_ensemble.py
 tests/
 ```
@@ -83,6 +85,7 @@ uv run va folds show <path>/folds_v1.csv       # once a fold file exists
 | [HARNESS.md](HARNESS.md) | The output contract, evaluation tiers, folds, abstention policy, metrics, hypotheses and decision rules, reproducibility |
 | [docs/pipelines.md](docs/pipelines.md) | The P1–P7 table, the A6/A7 boundary, and the five pre-registration decisions with their reasoning |
 | [DATA_POLICY.md](DATA_POLICY.md) | What may be committed, and what enforces it |
+| [docs/data.md](docs/data.md) | The study population (adults 15+), the stand-in datasets, and how each was built |
 
 ## The one design idea
 
