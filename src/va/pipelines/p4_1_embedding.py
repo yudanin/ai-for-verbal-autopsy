@@ -171,10 +171,18 @@ class FrozenEmbeddingClassifier(Pipeline):
         if self.selection is None:
             raise PipelineError(f"{self.id} has not been fitted")
         ranked = sorted(self.selection.scores.items(), key=lambda item: -item[1])
+        best_by_family: dict[str, dict[str, Any]] = {}
+        for candidate in self.candidates:  # in tie-break order, so a tie keeps the earlier one
+            score = self.selection.scores.get(candidate.name)
+            best = best_by_family.get(candidate.family)
+            if score is not None and (best is None or score > best["agreement"]):
+                best_by_family[candidate.family] = {"name": candidate.name, "agreement": score}
         return {
             "fold_id": self.fold_id,
             "chosen": self.selection.chosen.as_dict(),
             "chosen_agreement": self.selection.scores[self.selection.chosen.name],
+            "best_by_family": best_by_family,
+            "scores": dict(self.selection.scores),
             "best_five": ranked[:5],
             "failures": self.selection.failures,
             "warnings": self.selection.warning_counts,

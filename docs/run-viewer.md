@@ -1,0 +1,132 @@
+# Run viewer
+
+The run viewer is a web page for the team. It shows the stored runs: select a pipeline, then a
+run, and the page shows the run's metadata and results.
+
+It is a static site on GitHub Pages. The run summaries in it are encrypted with an access code.
+The page asks for the code and decrypts the summaries in the browser.
+
+## What the page shows
+
+For each run:
+
+| Section | Content |
+|---|---|
+| Stand-in banner | Only for a run on stand-in data, such as the format twin. Its numbers are not results and must never be reported. |
+| Metadata | Model, version, config hash, fold scheme, label space, data file, labelled and holdout counts, folds, and the arm's configuration (for P4.1: the embedder, the search, and what a record with no narrative gets). |
+| Results against the physician cause | Agreement, coverage, agreement on answered records, CSMF accuracy, CCCSMF, CCC and ECE. One row per policy (answer always, anchor cutoff 0.4), for the pooled outer folds and the holdout. |
+| Classifier families | For an arm that selects a classifier (P4.1): the best agreement of each family in each fit, with a mark on the family that was chosen, and a chart of the mean. |
+| Selection in each fit | The chosen candidate, its agreement, and any failures or warnings. |
+| Candidates | Every candidate with its agreement in each fit and the mean. |
+
+Each pipeline is named and described from the table in [pipelines.md](pipelines.md). The `i`
+marks explain a field or a column: hover over one, or move to it with the keyboard. Escape
+closes the box.
+
+The family and candidate scores are **selection scores**: the agreement on the selection folds
+inside each fit. Only the chosen candidate goes on to the outer folds and the holdout, so only
+it has scores in the results table.
+
+A P4.1 run stored before 2026-09-15 kept only its best five candidates, not the score of each
+family. For such a run the page says that its selection log predates per-family scores, and
+shows no family or candidate table.
+
+## What the site holds
+
+Aggregates only, as [DATA_POLICY.md](../DATA_POLICY.md) requires for anything that leaves the
+machine. `va/report.py` writes the summary:
+
+- provenance: model, version, config hash, fold scheme hash, label space;
+- the data file's name and record counts;
+- scores for both policies, pooled over the outer folds and on the holdout;
+- the arm's configuration and selection log, without per-record values.
+
+A summary holds no record id, no narrative and no per-record prediction. A test checks that no
+record id appears in it.
+
+## Build the site
+
+The site is built outside the repository. Node.js 18 or newer is needed; it encrypts with the
+same WebCrypto calls the page uses, so no Python package is added.
+
+```bash
+uv run va site build --data <data file> --label-space rakai_study34 --folds <fold file> \
+    --results <result store> --out ~/work/va-site
+```
+
+`--data-url <link>` makes the data file's name on the page a link. Give one only for a file
+that everyone with the access code may open, such as a Drive file that Drive itself protects.
+Never link record-level study data.
+
+The command asks for the code twice. It does not print the code or write it anywhere. In a
+script, pass the code in the `VA_SITE_CODE` environment variable instead. Do not put the code
+in a command line, a file, a commit, an issue or a pull request.
+
+The command:
+
+1. reads the data file and the fold file, and checks that they match;
+2. summarizes every run stored under that fold scheme;
+3. encrypts the summary (PBKDF2-SHA256 with 600,000 iterations, then AES-256-GCM, with a new
+   salt and IV each build);
+4. decrypts it again and checks that it matches;
+5. writes `index.html`, `data.enc` and `.nojekyll`.
+
+To look at the site before it is published:
+
+```bash
+python -m http.server --directory ~/work/va-site
+```
+
+Then open http://localhost:8000. The page cannot load `data.enc` when it is opened as a file.
+
+## Publish the site
+
+The site is published from its own `gh-pages` branch, which holds only the three site files.
+It never goes on `main`.
+
+1. In the repository settings, open **Pages**. Set the source to **Deploy from a branch**,
+   branch `gh-pages`, folder `/ (root)`. A private repository needs a paid GitHub plan for
+   Pages. On the free plan GitHub refused this repository with "Your current plan does not
+   support GitHub Pages for this repository"; with GitHub Pro (taken on 2026-09-16) it works.
+   The site is at https://yudanin.github.io/ai-for-verbal-autopsy/.
+2. Put the built files on the branch and push:
+
+   ```bash
+   git worktree add --orphan -b gh-pages ~/work/va-pages
+   cp ~/work/va-site/index.html ~/work/va-site/data.enc ~/work/va-site/.nojekyll ~/work/va-pages/
+   git -C ~/work/va-pages add index.html data.enc .nojekyll
+   git -C ~/work/va-pages commit -m "Run viewer: <date>"
+   git -C ~/work/va-pages push -u origin gh-pages
+   ```
+
+   For a later update, build again with `--overwrite`, copy the files, commit and push.
+3. Give the site address and the code to the team, outside the repository.
+
+## Without Pages
+
+The site also lives on the `gh-pages` branch, so anyone with rights to the repository can open
+it without the Pages site — before a build finishes, or if Pages is turned off:
+
+```bash
+git clone --branch gh-pages --single-branch https://github.com/yudanin/ai-for-verbal-autopsy.git va-viewer
+python -m http.server --directory va-viewer
+```
+
+Then open http://localhost:8000 and enter the code. The page cannot load `data.enc` when the
+file is opened directly, so the small server is needed.
+
+## Limits
+
+- **The page address is public.** GitHub Pages does not limit a site to the people with rights
+  to the repository on this plan. Anyone can download `data.enc`. The code is the only
+  protection. A site visible only to people with repository access needs GitHub Enterprise
+  Cloud and an organization account, at a much higher price.
+- **A weak code can be guessed.** Someone with `data.enc` can try codes on their own computer.
+  The 600,000 PBKDF2 iterations slow each try, but a short code or a word with digits can
+  still be found. A random code of 16 or more characters cannot be found in practice.
+- **Anyone with the code sees every run in the site.** There is one code, not one per person.
+- **Removing access means a new code.** Build with the new code and publish. Old versions of
+  `data.enc` stay in the `gh-pages` history under the old code, so also replace that history
+  with a single new commit (a force-push to `gh-pages`).
+- **The stand-in banner is the only guard on twin numbers.** Do not copy numbers from a
+  stand-in run into a report, a slide or a message.

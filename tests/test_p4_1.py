@@ -236,6 +236,13 @@ def test_va_run_p4_1_stores_the_run_and_each_fits_pick(tmp_path, monkeypatch, ca
         "holdout-model"
     ]
     assert log["config"]["no_narrative"] == "training-cause-frequencies"
+    first = log["fits"][0]
+    assert set(first["scores"]) == {"logistic-00", "random_forest-00"}
+    assert {f: b["name"] for f, b in first["best_by_family"].items()} == {
+        "logistic": "logistic-00",
+        "random_forest": "random_forest-00",
+    }
+    assert first["best_by_family"]["random_forest"]["agreement"] == first["chosen_agreement"]
     assert main(["score", *common, *results]) == 0
     assert "P4.1 [outer] policy=answer-always" in capsys.readouterr().out
 

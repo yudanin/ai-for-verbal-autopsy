@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>VA run viewer</title>
+<style>
+:root {
+  --bg: #f7f7f4; --fg: #1c1c1a; --muted: #5e5e58; --card: #ffffff; --line: #e2e2dc;
+  --accent: #2d5b8a; --accent-fg: #ffffff; --warn-bg: #fff3d1; --warn-fg: #634600;
+  --good: #22764a; --bar: #2d5b8a; --error: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151514; --fg: #ebebe6; --muted: #a2a29b; --card: #1f1f1d; --line: #33332f;
+    --accent: #8cb5e2; --accent-fg: #10243a; --warn-bg: #3b2f0e; --warn-fg: #f2d589;
+    --good: #7fcf9f; --bar: #8cb5e2; --error: #f2958d;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main { max-width: 1120px; margin: 0 auto; }
+h1 { font-size: 1.45rem; margin: 0 0 4px; }
+h2 { font-size: 1.1rem; margin: 28px 0 8px; }
+p { margin: 6px 0; }
+.muted { color: var(--muted); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-top: 10px; }
+.banner { background: var(--warn-bg); color: var(--warn-fg); border-radius: 10px; padding: 12px 16px; margin-top: 16px; font-weight: 600; }
+form, .pickers { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); max-width: 100%; }
+input, select, button {
+  font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--card); color: var(--fg); max-width: 100%;
+}
+select { min-width: 12rem; }
+button { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); cursor: pointer; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
+th { font-size: .8rem; color: var(--muted); font-weight: 600; }
+.num { text-align: right; }
+.chosen { color: var(--good); font-weight: 600; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+details summary { cursor: pointer; font-weight: 600; }
+svg { max-width: 100%; height: auto; }
+.error { color: var(--error); }
+a { color: var(--accent); }
+.pipeline-name { font-weight: 700; font-size: 1.05rem; margin: 0; }
+.pipeline ul { margin: 6px 0 0; padding-left: 20px; }
+.note { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin: 0 0 12px; }
+.note p { margin: 4px 0; font-size: .88rem; }
+.info {
+  display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px;
+  margin-left: 5px; border: 1px solid var(--line); border-radius: 50%; color: var(--muted);
+  font-size: 10px; font-weight: 700; font-style: normal; line-height: 1; cursor: help;
+  vertical-align: middle; user-select: none;
+}
+.info:hover, .info:focus { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); outline: none; }
+#tip {
+  position: fixed; z-index: 50; max-width: 320px; background: var(--card); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; font: 400 .82rem/1.45 inherit;
+  white-space: normal; box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+}
+[hidden] { display: none !important; }
+@media (max-width: 560px) { dl { grid-template-columns: 1fr; } dt { margin-top: 6px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>VA run viewer</h1>
+  <p class="muted">Pipeline runs scored against the physician cause. Aggregates only: this site holds no record-level data.</p>
+
+  <section id="login" class="card">
+    <form id="login-form">
+      <label>Access code <input id="code" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Open</button>
+    </form>
+    <p id="login-status" class="muted" role="status"></p>
+  </section>
+
+  <section id="viewer" hidden>
+    <div class="card pickers">
+      <label>Pipeline <select id="pipeline"></select></label>
+      <label>Run <select id="run"></select></label>
+    </div>
+    <div id="content"></div>
+    <p class="muted" id="generated"></p>
+  </section>
+</main>
+<script>
+"use strict";
+// Envelope format, key derivation and cipher must match scripts/site_crypto.mjs:
+// format va-site-1, PBKDF2 with SHA-256, AES-GCM with a 256-bit key.
+const FORMAT = "va-site-1";
+const SUMMARY_FORMAT = "va-runs-1";
+const FAMILY_NAMES = {
+  logistic: "Penalised multinomial regression",
+  random_forest: "Random Forest",
+  xgboost: "XGBoost",
+  mlp: "Small neural net (MLP)",
+};
+// What each pipeline is, from docs/pipelines.md.
+const PIPELINES = {
+  "P1": { title: "InterVA", text: "InterVA-5 through openVA with the anchor study's settings. It emits full probability vectors and does not train on our labels." },
+  "P2": { title: "InSilicoVA", text: "InSilicoVA-v1.4 through openVA with the same settings, also emitting full probability vectors." },
+  "P3": { title: "Structured supervised", text: "A classifier on the coded responses. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
+  "P4.1": { title: "Frozen embedding + classifier", text: "Embeddings of the narrative unchanged during training + classifier. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
+  "P4.2": { title: "LoRA-tuned LLM classifier", text: "A QLoRA fine-tune of the pinned local model, with the output held to the cause list." },
+  "P5": { title: "Prompted LLM", text: "A locked prompt on a pinned model with fixed decoding, reading the narrative. It does not train." },
+  "P6.1": { title: "Learned fusion", text: "Out-of-fold probabilities into a meta-learner, or the embedding and the structured responses into one classifier." },
+  "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
+  "P7": { title: "Conventional + narrative ensemble", text: "The P1 and P2 probability vectors with the best narrative model, into a meta-learner." },
+  "P0_null_uniform": { title: "Null: uniform", text: "The same probability for every cause. One of the two arms that must lose." },
+  "P0_null_random": { title: "Null: random", text: "A random probability vector for each record, from a fixed seed. One of the two arms that must lose." },
+};
+
+const FOLD_TIP = "The labelled records are cut into folds once, and every arm uses the same cut. Each outer fold is scored by a model that was fitted without it, so no record is scored by a model that saw it. Inside each outer fold, the inner folds choose the classifier. The holdout is a separate fifth of the records, scored once at the end. The hash names this exact cut, so runs can be compared.";
+const NO_NARRATIVE_TIP = "The rule for a labelled record whose narrative text is empty.";
+const NO_NARRATIVE_RULES = {
+  "training-cause-frequencies": "The record gets the cause frequencies of the training records as its probability vector — the prior, with nothing read from that death. This arm reads only the narrative, so an empty narrative carries no information about the death.",
+};
+// The anchor study: Nabukalu et al. 2026, PLOS Global Public Health (open access).
+const ANCHOR_STUDY_URL = "https://doi.org/10.1371/journal.pgph.0006223";
+const ANCHOR_STUDY_CITATION = "Nabukalu D, et al. (2026). A comparison of verbal autopsy assignment methods to obtain adult cause-specific mortality in two longitudinal studies in Rakai and Kalungu districts of South Central, Uganda. PLOS Global Public Health. doi:10.1371/journal.pgph.0006223";
+const RESULT_TIPS = {
+  "Scoring": "Which of the two scoring rules this row uses. Both rows score the same predictions.",
+  "Records": "Which records the row covers: the pooled outer folds, each scored by a model fitted without it, or the holdout, scored once at the end.",
+  "n": "How many records the row covers.",
+  "Agreement": "The share of records whose top cause is the physician's cause. An abstention counts as a disagreement. It is never called accuracy: physician coding is the reference, not a gold standard.",
+  "Coverage": "The share of records the model answered. It is 1.000 when nothing abstains.",
+  "Agreement when answering": "Agreement among the answered records only. Coverage beside it says how many records that is.",
+  "CSMF accuracy": "How close the predicted cause-specific mortality fractions are to the physician's, for the group as a whole. It is built from the full probability vectors, so abstention does not change it.",
+  "CCCSMF": "CSMF accuracy after chance correction, with a chance constant of 0.632. A model that knows nothing averages about 0.",
+  "CCC (causes)": "Chance-corrected concordance: the per-cause hit rates, each corrected for chance, averaged over the causes with at least 10 answered records. The number of such causes is in brackets. It is conditional on answering.",
+  "ECE": "Expected calibration error: the gap between the probability the model states for its top cause and how often that cause is right. Lower is better. The 0.4 cutoff only means something if this is small.",
+};
+const PICK_TIPS = {
+  "Fit": "Which model the row describes: the model for one outer fold, or the model refitted on all non-holdout records to predict the holdout.",
+  "Chosen": "The candidate the random search picked for this fit.",
+  "Settings": "The chosen candidate's settings.",
+  "Agreement": "Its agreement on this fit's selection folds — the inner folds used for choosing, never the records it is scored on. It cannot be compared with the numbers in the results table.",
+  "Failed candidates": "How many candidates raised an error while fitting in this fit and were dropped from the choice.",
+  "Warnings": "Candidates that warned while fitting, with the number of warnings. A warning does not drop a candidate.",
+};
+
+const $ = (id) => document.getElementById(id);
+let DATA = null;
+
+function fromBase64(text) {
+  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
+async function decryptEnvelope(envelope, code) {
+  if (envelope.format !== FORMAT) throw new Error("This site's data has an unknown format.");
+  const material = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(code), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt: fromBase64(envelope.salt), iterations: envelope.iterations },
+    material, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: fromBase64(envelope.iv) }, key, fromBase64(envelope.ciphertext));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const status = $("login-status");
+  status.className = "muted";
+  status.textContent = "Opening…";
+  try {
+    const response = await fetch("data.enc", { cache: "no-store" });
+    if (!response.ok) throw new Error("The site data could not be loaded (" + response.status + ").");
+    const envelope = await response.json();
+    let data;
+    try {
+      data = await decryptEnvelope(envelope, $("code").value);
+    } catch (error) {
+      throw new Error("That code does not open this site.");
+    }
+    if (data.format !== SUMMARY_FORMAT) throw new Error("The summaries have an unknown format.");
+    DATA = data;
+    $("code").value = "";
+    $("login").hidden = true;
+    $("viewer").hidden = false;
+    $("generated").textContent = "Summaries generated " + DATA.generated_at + ".";
+    fillPipelines();
+  } catch (error) {
+    status.className = "error";
+    status.textContent = error.message;
+  }
+});
+
+function el(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name === "class") node.className = value;
+    else node.setAttribute(name, value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined) continue;
+    node.append(child instanceof Node ? child : String(child));
+  }
+  return node;
+}
+
+function tipBox() {
+  let box = $("tip");
+  if (!box) {
+    box = el("div", { id: "tip", role: "tooltip" });
+    box.hidden = true;
+    document.body.append(box);
+  }
+  return box;
+}
+
+function showTip(mark, text) {
+  // The box lives on <body>, not inside the table, so a scrolling table cannot clip it.
+  const box = tipBox();
+  box.textContent = text;
+  box.hidden = false;
+  const at = mark.getBoundingClientRect();
+  const size = box.getBoundingClientRect();
+  const below = at.bottom + 8;
+  box.style.left = Math.max(8, Math.min(at.left, window.innerWidth - size.width - 8)) + "px";
+  box.style.top = (below + size.height > window.innerHeight - 8
+    ? Math.max(8, at.top - size.height - 8) : below) + "px";
+}
+
+function hideTip() {
+  const box = $("tip");
+  if (box) box.hidden = true;
+}
+
+function info(text) {
+  const mark = el("span", { class: "info", tabindex: "0", role: "button", "aria-label": "What this means: " + text }, "i");
+  mark.addEventListener("mouseenter", () => showTip(mark, text));
+  mark.addEventListener("focus", () => showTip(mark, text));
+  mark.addEventListener("mouseleave", hideTip);
+  mark.addEventListener("blur", hideTip);
+  mark.addEventListener("click", (event) => { event.preventDefault(); showTip(mark, text); });
+  return mark;
+}
+
+window.addEventListener("scroll", hideTip, true);
+window.addEventListener("resize", hideTip);
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideTip(); });
+
+const fmt = (value, digits = 3) => (value === null || value === undefined ? "—" : Number(value).toFixed(digits));
+const mean = (values) => {
+  const present = values.filter((v) => v !== null && v !== undefined);
+  return present.length ? present.reduce((a, b) => a + b, 0) / present.length : null;
+};
+const settingsText = ({ name, family, ...settings }) => Object.entries(settings)
+  .map(([k, v]) => `${k}=${typeof v === "number" ? Number(v.toPrecision(4)) : JSON.stringify(v)}`)
+  .join(", ");
+const familyOf = (name) => name.replace(/-\d+$/, "");
+
+function table(headers, rows, numeric = new Set(), tips = {}) {
+  const head = el("tr", {}, headers.map((h, i) => {
+    const tip = tips[typeof h === "string" ? h : ""];
+    return el("th", numeric.has(i) ? { class: "num" } : {}, h, tip ? info(tip) : null);
+  }));
+  const body = rows.map((row) => el("tr", {}, row.map((cell, i) =>
+    cell instanceof Node && cell.tagName === "TD" ? cell : el("td", numeric.has(i) ? { class: "num" } : {}, cell))));
+  return el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), el("tbody", {}, body)));
+}
+
+function section(title, ...children) {
+  return el("section", {}, el("h2", {}, title), el("div", { class: "card" }, children));
+}
+
+function fillPipelines() {
+  const ids = [...new Set(DATA.runs.map((run) => run.model_id))].sort();
+  $("pipeline").replaceChildren(...ids.map((id) => el("option", { value: id }, id)));
+  $("pipeline").onchange = fillRuns;
+  if (!ids.length) {
+    $("content").replaceChildren(section("No runs", el("p", { class: "muted" }, "This site holds no stored runs.")));
+    return;
+  }
+  fillRuns();
+}
+
+function runsOf(modelId) {
+  return DATA.runs.filter((run) => run.model_id === modelId)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+function fillRuns() {
+  const runs = runsOf($("pipeline").value);
+  $("run").replaceChildren(...runs.map((run, i) => el("option", { value: String(i) },
+    `${run.created_at.slice(0, 16).replace("T", " ")} · config ${run.config_hash} · folds ${run.fold_scheme_hash}${run.stand_in ? " · stand-in" : ""}`)));
+  $("run").onchange = render;
+  render();
+}
+
+function render() {
+  const run = runsOf($("pipeline").value)[Number($("run").value)];
+  const parts = [pipelineHeader(run)];
+  if (run.stand_in) {
+    parts.push(el("div", { class: "banner", role: "note" },
+      "Stand-in data (format twin): a plumbing check. These numbers are not results and must never be reported."));
+  }
+  parts.push(metadata(run), results(run));
+  if (run.fits.length) parts.push(families(run), picks(run), candidates(run));
+  else parts.push(section("Selection", el("p", { class: "muted" }, "This run has no selection log.")));
+  $("content").replaceChildren(...parts);
+}
+
+function pipelineHeader(run) {
+  const about = PIPELINES[run.model_id] || {};
+  const parts = [el("p", { class: "pipeline-name" }, about.title ? `${run.model_id}: ${about.title}` : run.model_id)];
+  if (about.text) parts.push(el("p", { class: "muted" }, about.text));
+  if (about.list) parts.push(el("ul", { class: "muted" }, about.list.map((item) => el("li", {}, item))));
+  if (about.after) parts.push(el("p", { class: "muted" }, about.after));
+  return el("div", { class: "card pipeline" }, parts);
+}
+
+function dataFile(run) {
+  if (!run.data.url) return run.data.file;
+  return el("a", { href: run.data.url, target: "_blank", rel: "noopener noreferrer" }, run.data.file);
+}
+
+function metadata(run) {
+  const config = run.config || {};
+  const rows = [
+    ["Pipeline", `${run.model_id} (version ${run.model_version})`],
+    ["Config hash", run.config_hash],
+    ["Fold scheme", `${run.fold_scheme_hash}: ${run.data.outer_folds} outer × ${run.data.inner_folds} inner folds`, FOLD_TIP],
+    ["Label space", `${run.label_space.id}: ${run.label_space.causes} causes, ${run.label_space.verified ? "verified" : "unverified"}`],
+    ["Data file", dataFile(run)],
+    ["Labelled records", `${run.data.labelled}, of which ${run.data.holdout} in the holdout`],
+    ["Created", run.created_at],
+  ];
+  if (config.embedder) {
+    const e = config.embedder;
+    rows.push(["Embedder", `${e.model_id} at ${String(e.revision).slice(0, 8)}; prefix "${e.prefix}", ${e.pooling} pooling, ${e.normalize ? "normalised" : "not normalised"}, ${e.device} ${e.dtype}`]);
+  }
+  if (config.candidates) {
+    rows.push(["Search", `${config.candidates.length} candidates in ${(config.families || []).length} families, search seed ${config.search_seed}`]);
+  }
+  if (config.no_narrative) {
+    rows.push(["No narrative", config.no_narrative, NO_NARRATIVE_TIP, NO_NARRATIVE_RULES[config.no_narrative]]);
+  }
+  return section("Metadata", el("dl", {}, rows.flatMap(([k, v, tip, valueTip]) => [
+    el("dt", {}, k, tip ? info(tip) : null),
+    el("dd", {}, v, valueTip ? info(valueTip) : null),
+  ])));
+}
+
+function anchorStudy() {
+  return el("a", {
+    href: ANCHOR_STUDY_URL, target: "_blank", rel: "noopener noreferrer",
+    title: ANCHOR_STUDY_CITATION,
+  }, "anchor study");
+}
+
+function runNote() {
+  return el("div", { class: "note" },
+    el("p", {}, "Each record is scored twice against the physician's cause. The predictions are the same in both rows; only the rule for reporting them differs."),
+    el("p", {}, "answer-always: the model always names its top cause. The hypotheses are decided on this scoring."),
+    el("p", {}, "anchor-0.4: the model answers only when its top cause reaches a probability of 0.4, and abstains below it, as the ",
+      anchorStudy(),
+      " does. An abstention counts as a disagreement in Agreement, and Coverage says how often the model answered."));
+}
+
+function results(run) {
+  const headers = ["Scoring", "Records", "n", "Agreement", "Coverage", "Agreement when answering",
+    "CSMF accuracy", "CCCSMF", "CCC (causes)", "ECE"];
+  const rows = [];
+  for (const result of run.results) {
+    for (const [where, m] of [["pooled outer folds", result.outer], ["holdout", result.holdout]]) {
+      if (!m) continue;
+      rows.push([result.policy, where, m.n, fmt(m.agreement), fmt(m.coverage), fmt(m.answered_agreement),
+        fmt(m.csmf_accuracy), fmt(m.cccsmf), m.ccc === null ? "—" : `${fmt(m.ccc)} (${m.ccc_n_causes})`, fmt(m.ece)]);
+    }
+  }
+  return section("Results against the physician cause",
+    runNote(),
+    table(headers, rows, new Set([2, 3, 4, 5, 6, 7, 8, 9]), RESULT_TIPS));
+}
+
+function families(run) {
+  if (!run.fits.some((fit) => fit.best_by_family)) {
+    return section("Classifier families", el("p", { class: "muted" },
+      "This run's selection log predates per-family scores. Rerun the pipeline to see them."));
+  }
+  const names = (run.config && run.config.families)
+    || [...new Set(run.fits.flatMap((fit) => Object.keys(fit.best_by_family || {})))];
+  const headers = ["Fit", ...names.map((f) => FAMILY_NAMES[f] || f)];
+  const rows = run.fits.map((fit) => [fit.fold_id, ...names.map((family) => {
+    const best = (fit.best_by_family || {})[family];
+    if (!best) return el("td", {}, "no candidate fitted");
+    const chosen = familyOf(fit.chosen.name) === family;
+    return el("td", { class: chosen ? "num chosen" : "num" }, `${fmt(best.agreement)} (${best.name})${chosen ? " ✓" : ""}`);
+  })]);
+  const means = names.map((family) => mean(run.fits.map((fit) => fit.best_by_family?.[family]?.agreement)));
+  return section("Classifier families",
+    el("p", { class: "muted" }, "Each family's best candidate in each fit, by agreement on that fit's selection folds, with no cutoff. ✓ marks the family selection chose."),
+    table(headers, rows), bars(names, means));
+}
+
+function bars(names, values) {
+  const ns = "http://www.w3.org/2000/svg";
+  const width = 680, rowHeight = 30, left = 250;
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${names.length * rowHeight + 8}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Mean best agreement per family across the fits");
+  const text = (x, y, content) => {
+    const node = document.createElementNS(ns, "text");
+    node.setAttribute("x", x); node.setAttribute("y", y);
+    node.setAttribute("fill", "currentColor"); node.setAttribute("font-size", "13");
+    node.textContent = content;
+    return node;
+  };
+  names.forEach((family, i) => {
+    const y = 4 + i * rowHeight;
+    svg.append(text(0, y + 17, FAMILY_NAMES[family] || family));
+    if (values[i] === null) return;
+    const w = (width - left - 60) * values[i];
+    const rect = document.createElementNS(ns, "rect");
+    rect.setAttribute("x", left); rect.setAttribute("y", y + 4);
+    rect.setAttribute("width", Math.max(w, 1)); rect.setAttribute("height", 18); rect.setAttribute("rx", 3);
+    rect.setAttribute("fill", "var(--bar)");
+    svg.append(rect, text(left + w + 6, y + 17, fmt(values[i])));
+  });
+  return el("div", {}, el("p", { class: "muted" }, "Mean of each family's best agreement across the fits:"), svg);
+}
+
+function picks(run) {
+  const headers = ["Fit", "Chosen", "Settings", "Agreement", "Failed candidates", "Warnings"];
+  const rows = run.fits.map((fit) => [
+    fit.fold_id,
+    el("td", { class: "chosen" }, fit.chosen.name),
+    settingsText(fit.chosen),
+    fmt(fit.chosen_agreement),
+    Object.keys(fit.failures || {}).length,
+    Object.entries(fit.warnings || {}).map(([name, n]) => `${name} (${n})`).join(", ") || "—",
+  ]);
+  return section("Selection in each fit", table(headers, rows, new Set([3, 4]), PICK_TIPS));
+}
+
+function candidates(run) {
+  if (!run.config || !run.config.candidates || !run.fits.some((fit) => fit.scores)) return el("div");
+  const fits = run.fits.map((fit) => fit.fold_id);
+  const rows = run.config.candidates.map((candidate) => {
+    const values = run.fits.map((fit) => fit.scores?.[candidate.name]);
+    const average = mean(values);
+    return {
+      average,
+      cells: [candidate.name, FAMILY_NAMES[candidate.family] || candidate.family, settingsText(candidate),
+        ...values.map((v) => fmt(v)), fmt(average)],
+    };
+  }).sort((a, b) => (b.average ?? -1) - (a.average ?? -1));
+  const numeric = new Set([...fits.map((_, i) => i + 3), fits.length + 3]);
+  return section("Candidates", el("details", {},
+    el("summary", {}, `All ${rows.length} candidates, best mean agreement first`),
+    table(["Candidate", "Family", "Settings", ...fits, "Mean"], rows.map((row) => row.cells), numeric)));
+}
+</script>
+</body>
+</html>
