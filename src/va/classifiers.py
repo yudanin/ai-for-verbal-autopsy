@@ -243,6 +243,10 @@ class Selection:
     #: The chosen candidate's probabilities for every record, in ``record_ids`` order, each from
     #: the fold that scored it.
     oof: np.ndarray
+    #: With ``nested_oof``: every record's probabilities from the candidate chosen without that
+    #: record's own fold, and the name of the candidate chosen for each fold, in fold order.
+    oof_nested: np.ndarray | None = None
+    oof_nested_choices: tuple[str, ...] = ()
 
 
 def select(
@@ -255,12 +259,20 @@ def select(
     candidates: Sequence[Candidate] | None = None,
     search_seed: int = SEARCH_SEED,
     n_jobs: int = 1,
+    nested_oof: bool = False,
 ) -> Selection:
     """Fit every candidate on every selection fold and choose the best by pooled agreement.
 
     ``features`` and ``labels`` are row-aligned with ``record_ids``. ``folds`` are
     ``(fit ids, score ids)`` pairs whose score ids cover every record exactly once. The order of
     ``candidates`` is the tie-break order; by default it is :func:`draw_candidates`'s list.
+
+    ``oof`` is the winner's predictions, and the winner was chosen on those same records, so they
+    carry selection optimism. With ``nested_oof``, ``oof_nested`` is built with no further fit:
+    for each fold, the candidate is chosen on the *other* folds' scores and its predictions on
+    this fold are kept. That removes each record's own score from the choice. It is not a second
+    level of nesting: the models scored on the other folds were trained partly on this fold, so
+    some optimism is left.
     """
     features = np.asarray(features)
     labels = list(labels)
@@ -274,6 +286,8 @@ def select(
     candidates = draw_candidates(seed=search_seed) if candidates is None else tuple(candidates)
     if not candidates:
         raise SelectionError("there are no candidates to select from")
+    if nested_oof and len(folds) < 2:
+        raise SelectionError("a nested out-of-fold set needs at least two selection folds")
     _refuse_xgboost_beside_torch(candidates)
     row = {r: i for i, r in enumerate(record_ids)}
     tasks = [
@@ -316,6 +330,12 @@ def select(
         raise SelectionError(
             f"every candidate failed; first failures: {list(failures.items())[:3]}"
         )
+    oof_nested, oof_nested_choices = None, ()
+    if nested_oof:
+        score_rows = [task[3] for task in tasks[: len(folds)]]  # the first candidate's folds
+        oof_nested, oof_nested_choices = _nested_oof(
+            probs, truth, names, score_rows, candidates, failures
+        )
     return Selection(
         chosen=chosen,
         scores=scores,
@@ -323,7 +343,35 @@ def select(
         warning_counts={name: n for name, n in warning_counts.items() if n},
         record_ids=record_ids,
         oof=probs[chosen.name],
+        oof_nested=oof_nested,
+        oof_nested_choices=oof_nested_choices,
     )
+
+
+def _nested_oof(
+    probs: dict[str, np.ndarray],
+    truth: np.ndarray,
+    names: np.ndarray,
+    score_rows: Sequence[Sequence[int]],
+    candidates: Sequence[Candidate],
+    failures: dict[str, str],
+) -> tuple[np.ndarray, tuple[str, ...]]:
+    """Each fold's predictions from the candidate chosen on the other folds' scores."""
+    usable = [c for c in candidates if c.name not in failures]
+    hits = np.array(
+        [names[np.argmax(probs[c.name], axis=1)] == truth for c in usable], dtype=np.int64
+    )
+    total = hits.sum(axis=1)
+    out = np.zeros_like(probs[usable[0].name])
+    choices = []
+    for rows in score_rows:
+        rows = list(rows)
+        # The folds share one size of denominator across candidates, so counts rank them exactly,
+        # and argmax keeps the first of a tie: the candidate listed first, as in select().
+        pick = usable[int(np.argmax(total - hits[:, rows].sum(axis=1)))]
+        out[rows] = probs[pick.name][rows]
+        choices.append(pick.name)
+    return out, tuple(choices)
 
 
 def _check_folds(

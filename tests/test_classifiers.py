@@ -145,6 +145,61 @@ def test_out_of_fold_probabilities_cover_every_record_on_the_label_space():
     assert np.all(selection.oof[:, CAUSES.index("D")] == 0.0)  # absent from every fit
 
 
+class LuckyEstimator(FakeEstimator):
+    """ "lucky" reads the cause only for rows whose number is a multiple of 3, which are exactly
+    fold 0's score rows in ``_toy``; everywhere else it predicts the flat vector."""
+
+    def predict_proba(self, features):
+        out = np.full((len(features), len(self.classes_)), 1.0 / len(self.classes_))
+        if self.quality == "lucky":
+            for i, (f, row) in enumerate(features[:, :2].astype(int)):
+                if row % 3 == 0 and f in self.code_of:
+                    out[i] = 0.0
+                    out[i, list(self.classes_).index(self.code_of[f])] = 1.0
+        return out
+
+
+def test_the_nested_out_of_fold_set_leaves_a_records_own_fold_out_of_the_choice(monkeypatch):
+    monkeypatch.setattr(
+        classifiers, "build_estimator", lambda c, seed: LuckyEstimator(c.settings()["quality"])
+    )
+    features, labels, ids, folds = _toy()
+    flat, lucky = _candidate("logistic", "bad"), _candidate("random_forest", "lucky")
+    selection = select(
+        features, labels, ids, folds, CAUSES, candidates=[flat, lucky], nested_oof=True
+    )
+    fold_0 = [k for k in range(len(ids)) if k % 3 == 0]
+    # Pooled over all folds, the candidate that is right only on fold 0 wins, and its
+    # out-of-fold rows for fold 0 are perfect: the optimism.
+    assert selection.chosen == lucky
+    assert [CAUSES[i] for i in selection.oof[fold_0].argmax(axis=1)] == [labels[k] for k in fold_0]
+    # Chosen without fold 0, the two candidates tie on the other folds and the first listed wins,
+    # so fold 0 is scored by the flat candidate. Folds 1 and 2 still choose the lucky one.
+    assert selection.oof_nested_choices == (flat.name, lucky.name, lucky.name)
+    assert selection.oof_nested[fold_0][:, :3] == pytest.approx(1 / 3)
+    assert np.allclose(selection.oof_nested.sum(axis=1), 1.0)
+
+
+def test_the_nested_out_of_fold_set_costs_no_extra_fit():
+    features, labels, ids, folds = _toy()
+    candidates = [_candidate("logistic", "bad"), _candidate("random_forest", "good")]
+    select(features, labels, ids, folds, CAUSES, candidates=candidates)
+    plain = len(FakeEstimator.log)
+    FakeEstimator.log.clear()
+    select(features, labels, ids, folds, CAUSES, candidates=candidates, nested_oof=True)
+    assert len(FakeEstimator.log) == plain == 2 * len(candidates) * len(folds)
+
+
+def test_the_nested_out_of_fold_set_is_off_by_default_and_needs_two_folds():
+    features, labels, ids, folds = _toy()
+    candidate = _candidate("mlp", "good")
+    plain = select(features, labels, ids, folds, CAUSES, candidates=[candidate])
+    assert plain.oof_nested is None and plain.oof_nested_choices == ()
+    one_fold = ((), tuple(ids))  # one fold that scores every record
+    with pytest.raises(SelectionError, match="at least two selection folds"):
+        select(features, labels, ids, (one_fold,), CAUSES, candidates=[candidate], nested_oof=True)
+
+
 def test_a_failing_candidate_is_left_out_and_recorded():
     features, labels, ids, folds = _toy()
     broken, good = _candidate("logistic", "broken"), _candidate("mlp", "good")

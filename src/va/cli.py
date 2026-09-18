@@ -283,6 +283,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     p3.add_argument("--codebook", help="the data file's codebook, to check its columns")
     p3.add_argument("--jobs", type=int, default=1, help="fits run in parallel (default 1)")
     p3.add_argument(
+        "--nested-oof",
+        action="store_true",
+        help="out-of-fold set from the candidate chosen without each record's own fold, "
+        "so it carries less selection optimism (no extra fits)",
+    )
+    p3.add_argument(
         "--overwrite", action="store_true", help="replace a stored run of the same configuration"
     )
 
@@ -855,7 +861,7 @@ def _run_p3(args: argparse.Namespace) -> int:
     made: list[StructuredSupervised] = []
 
     def make() -> StructuredSupervised:
-        arm = StructuredSupervised(space, n_jobs=args.jobs)
+        arm = StructuredSupervised(space, n_jobs=args.jobs, nested_oof=args.nested_oof)
         made.append(arm)
         return arm
 

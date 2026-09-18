@@ -124,6 +124,37 @@ def test_the_out_of_fold_set_comes_from_selection_and_covers_every_training_reco
         assert oof.provenance.stage is Stage.OOF
 
 
+def test_the_nested_out_of_fold_option_is_part_of_the_config_only_when_it_is_on():
+    plain = StructuredSupervised(SPACE, candidates=CANDIDATES)
+    nested = StructuredSupervised(SPACE, candidates=CANDIDATES, nested_oof=True)
+    assert "oof" not in plain.config()
+    assert "oof" in nested.config()
+    assert plain.config_hash != nested.config_hash
+
+
+def test_the_nested_out_of_fold_set_is_a_valid_out_of_fold_set_and_logs_its_choices(
+    dataset, assignment
+):
+    made: list[StructuredSupervised] = []
+    run = run_arm(_maker(made, nested_oof=True), dataset, assignment)
+    for k, oof in enumerate(run.oof):
+        assert sorted(oof.record_ids) == sorted(assignment.outer_train(k))
+        assert oof.provenance.stage is Stage.OOF
+        validate(oof, SPACE)
+        assert oof.probs.sum(axis=1) == pytest.approx(np.ones(len(oof)))
+    names = {candidate.name for candidate in CANDIDATES}
+    for arm in made:
+        choices = arm.selection_summary()["oof_nested_choices"]
+        assert choices and set(choices) <= names
+    assert "oof_nested_choices" not in _first_summary(dataset, assignment)
+
+
+def _first_summary(dataset, assignment):
+    made: list[StructuredSupervised] = []
+    run_arm(_maker(made), dataset, assignment)
+    return made[0].selection_summary()
+
+
 def test_a_record_that_answered_nothing_gets_the_fits_cause_frequencies(tmp_path):
     records = rows()
     for question in QUESTIONS:  # one record answers no question at all
@@ -196,6 +227,31 @@ def test_va_run_p3_stores_the_run_its_picks_and_its_explanations(tmp_path, monke
     importance = json.loads(importance_path.read_text(encoding="utf-8"))
     assert len(importance["folds"]) == 5
     assert all("pseudo_r2" in fold and fold["groups"] for fold in importance["folds"])
+
+
+def test_va_run_p3_nested_oof_is_a_separate_configuration_and_logs_its_choices(
+    tmp_path, monkeypatch, capsys
+):
+    import va.cli
+    import va.pipelines.p3_structured as p3
+
+    monkeypatch.setattr(p3, "draw_candidates", lambda seed=0: CANDIDATES)
+    data = write_data_file(tmp_path / "data.csv")
+    folds = tmp_path / "folds" / "folds_v1.csv"
+    common = ["--data", str(data), "--label-space", SPACE.id]
+    assert va.cli.main(["folds", "build", *common, "--out", str(folds)]) == 0
+    results = tmp_path / "results"
+    run = ["run", "p3", *common, "--folds", str(folds), "--results", str(results)]
+    assert va.cli.main(run) == 0
+    assert va.cli.main([*run, "--nested-oof"]) == 0  # no --overwrite needed: another config
+    capsys.readouterr()
+
+    logs = sorted(results.glob("P3/*/*/selection.json"))
+    assert len(logs) == 2
+    parsed = [json.loads(path.read_text(encoding="utf-8")) for path in logs]
+    with_nested = [log for log in parsed if "oof" in log["config"]]
+    assert len(with_nested) == 1
+    assert all(fit["oof_nested_choices"] for fit in with_nested[0]["fits"])
 
 
 def test_coefficients_are_reported_only_when_the_chosen_family_is_regression(

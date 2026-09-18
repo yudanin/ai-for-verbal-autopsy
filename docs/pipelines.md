@@ -346,7 +346,17 @@ decision taken over the whole dataset would have looked at the holdout.
 treats a record with no narrative (decision 3A). It takes no part in fitting.
 
 **Out-of-fold predictions come from selection itself**, so P6.1 gets the matrix it needs with no
-extra pass over the data.
+extra pass over the data. Refitting the chosen candidate would add nothing: a fit's seed is fixed
+by the candidate and the fold, so the refit would reproduce the same numbers.
+
+Those predictions carry **selection optimism**: the candidate was the best of 80 on those very
+records. `va run p3 --nested-oof` removes the largest part of it with no extra fit. For each
+selection fold, the candidate is chosen on the *other* folds' scores, and its predictions on that
+fold are kept; each fit's `selection.json` lists the candidate chosen per fold
+(`oof_nested_choices`). It does not remove all of it, because the models scored on the other folds
+were trained partly on this fold. The option is part of the config hash, so a run with it and a
+run without it are stored side by side. It is off by default, so P3 and P4.1 stay comparable until
+both arms use it.
 
 ## What a fit leaned on (built 2026-09-17)
 

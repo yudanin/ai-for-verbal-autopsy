@@ -82,8 +82,10 @@ class StructuredSupervised(Pipeline):
         candidates: Sequence[Candidate] | None = None,
         search_seed: int = SEARCH_SEED,
         n_jobs: int = 1,
+        nested_oof: bool = False,
     ) -> None:
         self.search_seed = search_seed
+        self.nested_oof = nested_oof
         self.candidates = (
             draw_candidates(seed=search_seed) if candidates is None else tuple(candidates)
         )
@@ -100,7 +102,7 @@ class StructuredSupervised(Pipeline):
 
     def config(self) -> dict[str, Any]:
         """Everything pre-registered about this arm. Its hash is the provenance config hash."""
-        return {
+        config: dict[str, Any] = {
             "pipeline": self.id,
             "version": self.version,
             "features": {
@@ -114,6 +116,9 @@ class StructuredSupervised(Pipeline):
             "candidates": [candidate.as_dict() for candidate in self.candidates],
             "no_answers": NO_ANSWERS_RULE,
         }
+        if self.nested_oof:  # left out when off, so an existing run keeps its hash
+            config["oof"] = "candidate chosen without the record's own fold"
+        return config
 
     def _fit(self, data: Any, labels: Sequence[str], context: FitContext) -> None:
         folds = context.extras.get(SELECTION_FOLDS)
@@ -151,7 +156,9 @@ class StructuredSupervised(Pipeline):
             candidates=self.candidates,
             search_seed=self.search_seed,
             n_jobs=self.n_jobs,
+            nested_oof=self.nested_oof,
         )
+        chosen_oof = self.selection.oof_nested if self.nested_oof else self.selection.oof
 
         row = {r: i for i, r in enumerate(ids)}
         answered_row = {r: i for i, r in enumerate(answered_ids)}
@@ -159,9 +166,7 @@ class StructuredSupervised(Pipeline):
         for fit, score in folds:
             fold_prior = self._cause_frequencies([truth[r] for r in fit])
             for r in score:
-                oof[row[r]] = (
-                    self.selection.oof[answered_row[r]] if r in answered_row else fold_prior
-                )
+                oof[row[r]] = chosen_oof[answered_row[r]] if r in answered_row else fold_prior
 
         self.prior = self._cause_frequencies(labels)
         chosen = self.selection.chosen
@@ -209,7 +214,9 @@ class StructuredSupervised(Pipeline):
             best = best_by_family.get(candidate.family)
             if score is not None and (best is None or score > best["agreement"]):
                 best_by_family[candidate.family] = {"name": candidate.name, "agreement": score}
+        nested = {"oof_nested_choices": list(self.selection.oof_nested_choices)}
         return {
+            **(nested if self.nested_oof else {}),
             "fold_id": self.fold_id,
             "chosen": self.selection.chosen.as_dict(),
             "chosen_agreement": self.selection.scores[self.selection.chosen.name],
