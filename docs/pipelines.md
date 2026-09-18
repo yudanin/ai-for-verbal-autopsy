@@ -15,7 +15,7 @@ Engines:
 | P1: InterVA | A1 | Structured | InterVA-5 via openVA, anchor-study settings; emits full probability vectors | InterVA-5 re-run through harness |
 | P2: InSilicoVA | A2 | Structured | InSilicoVA-v1.4, same settings; full probability vectors | InSilicoVA re-run through harness |
 | P3: Structured supervised | A3 | Structured | Penalised multinomial / RF / XGBoost / small NN on coded responses; choose best | Supervised learned baseline |
-| P4.1: Frozen embedding + classifier | A4 (primary) | Narrative | Embeddings unchanged during training + classifier head | Embedding classifier |
+| P4.1: Frozen embedding + classifier | A4 (primary) | Narrative | Frozen e5-large-v2 embeddings + a classifier chosen by random search among four families (see P4.1 below) | Embedding classifier |
 | P4.2: LoRA-tuned LLM classifier | A4 (secondary, capped search) | Narrative | QLoRA fine-tune of the pinned local model; output constrained to the cause list | Fine-tuned narrative classifier |
 | P5: Prompted LLM | A5 | Narrative | Locked prompt, pinned version, fixed decoding. Two backends behind one interface: hosted and local | Prompted LLM, locked and pinned |
 | P6.1: Learned fusion | A6 (primary, Holm–Bonferroni family) | Both | Prediction-level (OOF probs → meta-learner) or feature-level (embedding + structured → one classifier) | Fusion model |
@@ -289,6 +289,39 @@ any outer fold:
 > P6.1's base models include P4.2, whose hyperparameter search was capped in advance at 4
 > configurations (2 if the timing gate fired) with a single selection split (docs/pipelines.md §5).
 > P6.1's result carries that cap.
+
+## P4.1: frozen embedding + classifier (decided 2026-09-14)
+
+| Item | Decision |
+|---|---|
+| Data | The data file, through `va/ingest.py`, like every arm. P4.1 reads the `narrative` column |
+| Embedder | `intfloat/e5-large-v2` (MIT), revision `f169b11e22de13617baa190a028a32f3493550b6`, frozen: 1,024 numbers per narrative, `query: ` prefix, mean pooling, normalised. It runs on the CPU at 32-bit precision, so every run gives the same vectors (`va/embeddings.py`) |
+| Embedding pass | Once, over every labelled narrative, holdout included, because the embedder never sees a label. The vectors are cached outside the repository, keyed by the embedder's settings and a hash of each text |
+| Two processes | The embedding pass runs in its own process: `va embed narratives`, which `va run p4.1` starts when vectors are missing. XGBoost crashes with a segmentation fault when torch is loaded in the same process (macOS, pinned wheels), so the selector refuses XGBoost in a process where torch is loaded |
+| Classifier families | Penalised multinomial regression, Random Forest, XGBoost and scikit-learn's `MLPClassifier`, with no class weighting (`va/classifiers.py`, shared with P3) |
+| Search | Random search: 20 candidates per family, drawn once from search seed 0. The list is part of the config hash. Each fit's seed comes from the search seed, the candidate and the fold |
+| Selection | Inside each outer fold, on its 5 inner folds; for the holdout model, on the 5 outer folds. The score is agreement with the physician cause, pooled over the scored records, on the top cause with no cutoff. A tie goes to the earlier family, then the lower candidate number. A candidate that fails on any fold is left out and logged |
+| Out-of-fold predictions | The chosen candidate's predictions from selection, so nothing is refit. They carry selection optimism, because the candidate was chosen on them |
+| No narrative | The fit's training cause frequencies. In the out-of-fold set, the frequencies of the selection fold that scored the record |
+| Fits | 20 candidates × 4 families × 30 selection fits (25 on inner folds, 5 on outer folds for the holdout model) = 2,400, plus 6 refits of the chosen candidates |
+| Timing gate | Measured 2026-09-14 on the format twin, on one inner split (293 narrated records, 1,024 numbers each, 34 causes), one CPU core per fit on this Mac. Penalised regression took 82–132 s per fit, XGBoost 26–35 s, Random Forest 1–7 s, the network 0.1 s or less. At 600 selection fits per family that is about 25 CPU-hours, three quarters of it regression; about 2.5 hours with `--jobs 10`. Real data with more labelled records will take longer |
+| Run | `va run p4.1 --data … --label-space rakai_study34 --folds … --results …`. Each fit's pick is written to `selection.json` beside the stored run |
+
+Search spaces. Ranges include both ends; "log" means drawn uniformly on a log scale.
+
+| Family | Searched | Fixed |
+|---|---|---|
+| Penalised multinomial | `C` 0.001–100, log; `l1_ratio` 0–1 | `saga` solver, `max_iter` 5,000, inputs scaled inside the fit |
+| Random Forest | `n_estimators` 200–1,000; `max_features` {sqrt, log2, 0.1, 0.3}; `min_samples_leaf` 1–10; `max_depth` {none, 10, 20} | Gini criterion |
+| XGBoost | `n_estimators` 100–800; `learning_rate` 0.01–0.3, log; `max_depth` 2–8; `min_child_weight` 0.5–10, log; `subsample` 0.5–1; `colsample_bytree` 0.3–1; `reg_lambda` 0.01–10, log | `hist` tree method |
+| `MLPClassifier` | `hidden_layer_sizes` {(64), (128), (256), (128, 64)}; `alpha` 0.00001–0.1, log; `learning_rate_init` 0.0001–0.01, log | `max_iter` 300, no early stopping, inputs scaled inside the fit |
+
+**Why the network has no early stopping:** early stopping sets aside a validation split balanced
+by cause. That split fails when a cause has one training record, and several causes have only 1–3
+labels.
+
+**A cause missing from a fit's records gets probability 0.** A fold's training records do not
+always hold every cause, and the output contract needs a vector over all 34.
 
 ## Risks to carry into the cards
 
