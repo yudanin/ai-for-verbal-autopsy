@@ -90,7 +90,9 @@ data is the one mistake left to the person building the folds.
 `results/` holds run outputs and is excluded in full. A prediction set is a per-record
 probability vector over causes, keyed by record id, so it is record-level data and this
 policy applies to it exactly as it applies to the RHSP extract. "Just numbers" is not an
-exemption: a row that can be joined back to a death is the thing being protected.
+exemption: a row that can be joined back to a death is the thing being protected. The result
+store (`va/store.py`) refuses any folder inside the repository, and `va folds build` refuses to
+write a fold file there unless its label space is public.
 
 Anything that leaves the machine — a report for the team, a table for RHSP or the OSU
 advisors — carries aggregates, never rows.

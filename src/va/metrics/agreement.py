@@ -12,7 +12,7 @@ nothing is hidden — but the main number is over all records. The hypotheses ar
 on the no-cutoff run, where nothing abstains (HARNESS.md §6), so this rule shapes the reported
 0.4-cutoff numbers.
 
-**Per-cause rates carry their denominator.** With the 35-cause study list and at most 876
+**Per-cause rates carry their denominator.** With the 34-cause study list and at most 876
 labels, some causes hold three or four records. A sensitivity of 0.33 on n=3 is noise
 printed as a number, so a rate on fewer than :data:`MIN_CAUSE_SUPPORT` answered records is
 withheld, and both denominators — reference records and answered records — are shown.

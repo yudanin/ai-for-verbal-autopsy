@@ -64,9 +64,19 @@ class Capabilities:
             raise ValueError("requires_oof_inputs only means something for a meta-learner")
 
 
+#: ``FitContext.extras`` key under which the runner passes an arm its selection folds: a tuple of
+#: ``(fit record ids, score record ids)`` pairs. They are the inner folds of an outer fold, or,
+#: for the final (holdout) model, the outer folds (HARNESS.md §2).
+SELECTION_FOLDS = "selection_folds"
+
+
 @dataclass
 class FitContext:
-    """Everything a fit is allowed to know about where it sits in the CV structure."""
+    """Everything a fit is allowed to know about where it sits in the CV structure.
+
+    An arm that selects a configuration does so on ``extras[SELECTION_FOLDS]`` and on nothing
+    else. Those folds cover only the records the arm was given to fit on.
+    """
 
     fold_id: str | None = None
     seed: int = 0
@@ -88,6 +98,17 @@ class Pipeline(ABC):
         self.label_space = label_space
         self.config_hash = config_hash
         self._fitted = not self.capabilities.trains
+
+    def out_of_fold(self) -> PredictionSet | None:
+        """Out-of-fold predictions over the records the last fit trained on, if the arm made them.
+
+        An arm that selects on its selection folds has already predicted every training record
+        from a model that did not train on it. Returning those as a ``Stage.OOF`` set, with the
+        fit's ``fold_id``, spares the runner from refitting. ``None``, the default, makes the
+        runner fit a fresh copy of the arm on each selection fold instead. Those refits are given
+        no selection folds, so an arm that needs them to fit must return its own set.
+        """
+        return None
 
     # -- lifecycle ---------------------------------------------------------------
 

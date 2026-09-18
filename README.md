@@ -19,9 +19,16 @@ What exists:
   (paired bootstrap, Holm–Bonferroni, the three-way H1 rule)
 - `va/policy.py` — the single abstention policy; the 0.4 cutoff lives here, not in an engine
 - `va/folds.py` — cause-stratified, group-aware, nested fold construction, hashed
+- `va/ingest.py` — the one loader every pipeline reads the data file through; labels are the
+  physician causes of reviewed deaths, never Undetermined ones (HARNESS.md §8)
+- `va/cv.py` — the cross-validation runner: outer-fold, out-of-fold and holdout sets, with the
+  fold boundaries checked
+- `va/store.py` — prediction sets on disk, outside the repository
+- `va/score.py` — scoring in both runs, the comparator pick, and the H1 and H5 decisions
+- `label_spaces/rakai_study34.yaml` — the study's 34 causes (Table 3), unverified
 - data policy enforced by a pre-commit hook and a CI job
 
-Stubs until their milestone: `ingest.py` `store.py` `report.py`.
+Stub until its milestone: `report.py`.
 
 Next: **M3** — the openVA runner behind P1/P2: a pinned container, a config-driven R
 script, and the WHO 2012 → WHO 2016 conversion that InterVA-5 requires.
@@ -39,8 +46,11 @@ src/va/          the package. `src/` is a build-layout directory and is never im
   labels.py      hash-pinned label spaces
   population.py  the study population: adults 15+, and the anchor study's age bands
   folds.py       cause-stratified, group-aware, nested fold construction
-  ingest.py      readers for PHMRC/IMMCMC now, RHSP later (M3)
-  store.py       prediction sets on disk (M3)
+  ingest.py      the one data-file loader, and what counts as a label
+  cv.py          the cross-validation runner
+  store.py       prediction sets on disk, outside the repository
+  score.py       scoring, the comparator pick, and the H1 and H5 decisions
+  paths.py       refuses record-level output inside the repository
   policy.py      the single abstention policy
   report.py      tables and card renders (M4)
   cli.py

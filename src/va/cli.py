@@ -1,12 +1,16 @@
 """Command-line entry point.
 
-Inspection and self-check commands. Nothing here runs an arm; the runner arrives in M3.
+Inspection, fold-building and scoring commands. Arms run through ``va.cv.run_arm``, which has no
+command yet; ``va score`` reads what it stored.
 
     va --version
     va labels list
     va labels show phmrc_adult_gs34
     va labels verify phmrc_adult_gs34 --data <csv> --column gs_reporting
+    va labels verify rakai_study34 --data <csv> --column physician_cause --ignore Undetermined
+    va folds build --data <data file> --label-space rakai_study34 --out <folder>/folds_v1.csv
     va folds show <path>/folds_v1.csv
+    va score --data <data file> --label-space rakai_study34 --folds <fold file> --results <folder>
     va synth format-twin --out <folder outside the repository>
     va selfcheck
 """
@@ -17,12 +21,27 @@ import argparse
 import csv
 import sys
 from collections.abc import Sequence
+from dataclasses import fields, is_dataclass
+from pathlib import Path
 
 from va import __version__
 from va.contract import Stage, validate
-from va.folds import FoldError, coverage_report, read_folds
+from va.cv import RunError, check_fold_file
+from va.folds import (
+    PUBLIC_LABEL_SPACES,
+    FoldConfig,
+    FoldError,
+    build_folds,
+    coverage_report,
+    read_folds,
+    write_folds,
+)
+from va.ingest import UNDETERMINED, load_dataset
 from va.labels import available_label_spaces, get_label_space
+from va.paths import InsideRepositoryError, refuse_inside_repository
 from va.pipelines.null import NullRandom, NullUniform
+from va.score import decide, score_arm
+from va.store import find_arm_runs, load_arm_run
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -53,13 +72,53 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="latin-1",
         help="file encoding (default latin-1, which the IMMCMC codebook needs)",
     )
+    verify.add_argument(
+        "--ignore",
+        action="append",
+        default=[],
+        metavar="VALUE",
+        help=f"a value in the column that is not a cause, such as {UNDETERMINED}; repeatable",
+    )
 
-    folds = sub.add_parser("folds", help="inspect a fold file")
+    folds = sub.add_parser("folds", help="build or inspect a fold file")
     folds_sub = folds.add_subparsers(dest="folds_command", required=True)
+    folds_build = folds_sub.add_parser(
+        "build", help="cut the fold file over a data file's labelled records"
+    )
+    folds_build.add_argument("--data", required=True, help="the data file")
+    folds_build.add_argument("--label-space", required=True, help="label space id")
+    folds_build.add_argument(
+        "--out",
+        required=True,
+        help="path of folds_vN.csv; outside the repository unless the label space is public",
+    )
+    folds_build.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    folds_build.add_argument("--seed", type=int, default=0, help="fold seed (default 0)")
     folds_show = folds_sub.add_parser(
         "show", help="print a fold file's hash, configuration and per-stratum coverage"
     )
     folds_show.add_argument("path", help="path to folds_vN.csv")
+
+    score = sub.add_parser("score", help="score stored arm runs against the physician cause")
+    score.add_argument("--data", required=True, help="the data file")
+    score.add_argument("--label-space", required=True, help="label space id")
+    score.add_argument("--folds", required=True, help="the fold file the runs were produced under")
+    score.add_argument("--results", required=True, help="the result store's root folder")
+    score.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    score.add_argument(
+        "--family",
+        action="append",
+        default=[],
+        metavar="NAME=MODEL",
+        help="an H1 family member and its stored model id, for example P6.1=<model id>",
+    )
+    score.add_argument(
+        "--comparator",
+        action="append",
+        default=[],
+        metavar="MODEL",
+        help="a stored A1-A3 model id; repeat in tie-break order",
+    )
 
     sub.add_parser("synth", help="build a stand-in dataset: va synth format-twin --out <folder>")
 
@@ -83,10 +142,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.labels_command == "show":
             return _show_labels(args.name)
         if args.labels_command == "verify":
-            return _verify_labels(args.name, args.data, args.column, args.encoding)
+            return _verify_labels(args.name, args.data, args.column, args.encoding, args.ignore)
+
+    if args.command == "folds" and args.folds_command == "build":
+        return _build_folds(args.data, args.label_space, args.out, args.codebook, args.seed)
 
     if args.command == "folds" and args.folds_command == "show":
         return _show_folds(args.path)
+
+    if args.command == "score":
+        return _score(
+            args.data,
+            args.label_space,
+            args.folds,
+            args.results,
+            args.codebook,
+            args.family,
+            args.comparator,
+        )
 
     if args.command == "synth":
         print("usage: va synth format-twin --out <folder outside the repository> [--help]")
@@ -132,7 +205,13 @@ def _show_labels(name: str) -> int:
     return 0
 
 
-def _verify_labels(name: str, data_path: str, column: str, encoding: str = "latin-1") -> int:
+def _verify_labels(
+    name: str,
+    data_path: str,
+    column: str,
+    encoding: str = "latin-1",
+    ignore: Sequence[str] = (),
+) -> int:
     space = _load_label_space(name)
     if space is None:
         return 2
@@ -163,12 +242,16 @@ def _verify_labels(name: str, data_path: str, column: str, encoding: str = "lati
         )
         return 2
 
+    ignored = sorted(observed & set(ignore))
+    observed -= set(ignore)
     declared = set(space.causes)
     missing = sorted(declared - observed)  # in the file, absent from the data
     extra = sorted(observed - declared)  # in the data, absent from the file
 
     print(f"label space {space.id} (n={len(space)}, hash={space.hash})")
     print(f"distinct values in {column}: {len(observed)}")
+    if ignored:
+        print(f"left out as not causes: {', '.join(ignored)}")
     if not missing and not extra:
         print("MATCH — set the label space's `verified: true` and record the data file's hash.")
         return 0
@@ -187,6 +270,40 @@ def _verify_labels(name: str, data_path: str, column: str, encoding: str = "lati
     return 1
 
 
+def _build_folds(
+    data: str, label_space_name: str, out: str, codebook: str | None, seed: int
+) -> int:
+    """Cut the fold file over the data file's labelled records, with the pre-registered folds."""
+    space = _load_label_space(label_space_name)
+    if space is None:
+        return 2
+    public = space.id in PUBLIC_LABEL_SPACES
+    if not public:
+        try:
+            refuse_inside_repository(out, "A fold file for a label space that is not public")
+        except InsideRepositoryError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+    try:
+        dataset = load_dataset(data, space, codebook=codebook)
+        ids = dataset.labelled_ids
+        config = FoldConfig(seed=seed, public_strata=public, label_space=space.id)
+        assignment = build_folds(ids, [dataset.truth[r] for r in ids], config=config)
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        csv_path, meta_path = write_folds(assignment, out)
+    except (ValueError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(
+        f"{len(dataset)} records: {len(ids)} labelled, {len(dataset.undetermined_ids)} "
+        f"{UNDETERMINED}, {len(dataset.unreviewed_ids)} not reviewed; "
+        f"{dataset.out_of_scope} outside the study population dropped"
+    )
+    print(f"wrote {csv_path} and {meta_path.name}, hash {assignment.hash}")
+    print(coverage_report(assignment))
+    return 0
+
+
 def _show_folds(path: str) -> int:
     """Print a fold file. Reading it also re-checks its hash against the meta file."""
     try:
@@ -200,6 +317,74 @@ def _show_folds(path: str) -> int:
     if not assignment.stratum_names:
         print("\nStrata are shown as codes: this file was written with public_strata=false.")
     return 0
+
+
+def _score(
+    data: str,
+    label_space_name: str,
+    folds_path: str,
+    results: str,
+    codebook: str | None,
+    family_args: Sequence[str],
+    comparators: Sequence[str],
+) -> int:
+    """Score every stored arm run under the fold file, and the decisions when asked."""
+    space = _load_label_space(label_space_name)
+    if space is None:
+        return 2
+    family: dict[str, str] = {}
+    for item in family_args:
+        name, sep, model = item.partition("=")
+        if not sep or not name or not model:
+            print(f"--family expects NAME=MODEL, got {item!r}", file=sys.stderr)
+            return 2
+        family[name] = model
+    try:
+        dataset = load_dataset(data, space, codebook=codebook)
+        assignment = read_folds(folds_path)
+        check_fold_file(assignment, dataset)
+        stored = find_arm_runs(results, assignment.hash)
+        runs = {model: load_arm_run(directory, space) for model, directory in stored.items()}
+        if not runs:
+            print(
+                f"no stored run under fold scheme {assignment.hash} in {results}", file=sys.stderr
+            )
+            return 1
+        missing = sorted({*family.values(), *comparators} - set(runs))
+        if missing:
+            print(f"not in the store under this fold scheme: {missing}", file=sys.stderr)
+            return 1
+        truth = dataset.truth
+        print(
+            f"fold scheme {assignment.hash}; reference: the physician cause of {len(truth)} "
+            "labelled records"
+        )
+        for model in sorted(runs):
+            for scores in score_arm(runs[model], truth, space):
+                for line in scores.lines():
+                    print(line)
+        if family or comparators:
+            decisions = decide(
+                {name: runs[model] for name, model in family.items()},
+                {model: runs[model] for model in comparators},
+                truth,
+                space,
+            )
+            print(f"comparator picks by outer fold: {', '.join(decisions.picks)}")
+            for name in sorted(decisions.h1):
+                print(f"H1 {name}: {_describe(decisions.h1[name])}")
+            for name in sorted(decisions.h5):
+                print(f"H5 {name}: {_describe(decisions.h5[name])}")
+    except (ValueError, RunError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+def _describe(result: object) -> str:
+    if is_dataclass(result) and not isinstance(result, type):
+        return ", ".join(f"{item.name}={getattr(result, item.name)}" for item in fields(result))
+    return str(result)
 
 
 def _selfcheck() -> int:
