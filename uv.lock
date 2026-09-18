@@ -1306,6 +1306,9 @@ embed = [
     { name = "sentence-transformers" },
     { name = "torch" },
 ]
+openva = [
+    { name = "rdata" },
+]
 synth = [
     { name = "rdata" },
 ]
@@ -1315,6 +1318,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "rdata", marker = "extra == 'openva'", specifier = ">=1.1,<2" },
     { name = "rdata", marker = "extra == 'synth'", specifier = ">=1.1,<2" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "scikit-learn", marker = "extra == 'classifiers'", specifier = ">=1.9" },
@@ -1322,7 +1326,7 @@ requires-dist = [
     { name = "torch", marker = "extra == 'embed'", specifier = ">=2.14" },
     { name = "xgboost", marker = "extra == 'classifiers'", specifier = ">=3.4" },
 ]
-provides-extras = ["dev", "synth", "classifiers", "embed"]
+provides-extras = ["dev", "synth", "openva", "classifiers", "embed"]
 
 [[package]]
 name = "xarray"

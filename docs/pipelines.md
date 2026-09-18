@@ -331,9 +331,10 @@ always hold every cause, and the output contract needs a vector over all 34.
   deployment would use WHO 2022.
 - **`codeVA` refuses WHO 2012 input to InterVA-5 outright** (`data.type="WHO2012"` with
   `version="5"` is a hard `stop()`). Since decision 4 puts P1 on the built-in-KB WHO-format
-  path, a WHO 2012 -> WHO 2016 conversion (CrossVA / pyCrossVA) is a required, unowned piece
-  of P1. The anchor study ran InterVA-5 on this data, so a conversion exists; find theirs
-  before building one.
+  path, P1 and P2 read WHO 2016 indicators converted from the WHO 2012 answers with pyCrossVA's
+  `2012WHO_to_InterVA5` mapping: `va convert who2016` (docs/who2016-conversion.md). 107 of the
+  353 indicators have no WHO 2012 source and are always missing. The anchor study ran
+  InterVA-5 on this data, so it had a conversion; confirm with RHSP that it is this one.
 - InSilicoVA's sampler runs in Java, so R's `set.seed()` does not reach it. `insilico()`
   takes its own `seed` (default 1) and its own `auto.length`/convergence behaviour. Pass
   `seed` explicitly, and check convergence rather than accepting whatever the chain produced

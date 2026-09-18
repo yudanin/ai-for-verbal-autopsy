@@ -31,11 +31,13 @@ What exists:
 - `va/pipelines/p4_1_embedding.py` — P4.1, frozen embeddings plus the selected classifier
 - `va/report.py` and `va/site.py` — run summaries (aggregates only) and the run viewer, a web
   page locked with a code ([docs/run-viewer.md](docs/run-viewer.md))
+- `va/convert/who2016.py` — the WHO 2012 answers converted to the WHO 2016 indicators P1 and P2
+  read, with pyCrossVA's pinned mapping ([docs/who2016-conversion.md](docs/who2016-conversion.md))
 - `label_spaces/rakai_study34.yaml` — the study's 34 causes (Table 3), unverified
 - data policy enforced by a pre-commit hook and a CI job
 
-Next: **M3** — the openVA runner behind P1/P2: a pinned container, a config-driven R
-script, and the WHO 2012 → WHO 2016 conversion that InterVA-5 requires.
+Next: **M3** — the openVA runner behind P1/P2: a pinned container and a config-driven R
+script that read the output of `va convert who2016`.
 
 ## Layout
 
@@ -56,6 +58,7 @@ src/va/          the package. `src/` is a build-layout directory and is never im
   score.py       scoring, the comparator pick, and the H1 and H5 decisions
   classifiers.py the classifier selector P3 and P4.1 share
   embeddings.py  frozen narrative embeddings and their cache
+  convert/       who2016.py: WHO 2012 answers to the WHO 2016 indicators P1 and P2 read
   paths.py       refuses record-level output inside the repository
   policy.py      the single abstention policy
   report.py      run summaries: aggregates only
@@ -85,7 +88,7 @@ exists to prevent.
 ## Setup
 
 ```bash
-uv sync --extra dev             # add --extra classifiers --extra embed to run P4.1
+uv sync --extra dev             # add --extra classifiers --extra embed to run P4.1; --extra openva for P1/P2
 ./scripts/install-hooks.sh    # once per clone; git does not transfer hooks
 uv run pytest
 uv run va selfcheck
@@ -111,6 +114,7 @@ The project needs Python 3.12 or newer.
 | [DATA_POLICY.md](DATA_POLICY.md) | What may be committed, and what enforces it |
 | [docs/data.md](docs/data.md) | The study population (adults 15+), the stand-in datasets, and how each was built |
 | [docs/run-viewer.md](docs/run-viewer.md) | The run viewer: what it shows, how to build and publish it, and its limits |
+| [docs/who2016-conversion.md](docs/who2016-conversion.md) | The WHO 2012 → WHO 2016 conversion for P1 and P2: rules, pinned inputs, what it loses, verification status |
 
 ## The one design idea
 

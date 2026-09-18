@@ -23,6 +23,11 @@ dev = [
 synth = [
     "rdata>=1.1,<2",
 ]
+# Converting WHO 2012 answers to the WHO 2016 indicators P1 and P2 read: InterVA-5's
+# indicator order comes from its RandomVA5.rda, read without R.
+openva = [
+    "rdata>=1.1,<2",
+]
 # The classifier selector P3 and P4.1 share: penalised regression, Random Forest, XGBoost, MLP.
 classifiers = [
     "scikit-learn>=1.9",

@@ -11,6 +11,7 @@ build`` writes the run viewer from it (docs/run-viewer.md).
     va labels verify rakai_study34 --data <csv> --column physician_cause --ignore Undetermined
     va folds build --data <data file> --label-space rakai_study34 --out <folder>/folds_v1.csv
     va folds show <path>/folds_v1.csv
+    va convert who2016 --data <data file> --label-space rakai_study34
     va embed download
     va embed narratives --data <data file> --label-space rakai_study34
     va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
@@ -109,6 +110,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         "show", help="print a fold file's hash, configuration and per-stratum coverage"
     )
     folds_show.add_argument("path", help="path to folds_vN.csv")
+
+    convert = sub.add_parser("convert", help="convert the data file's answers for another tool")
+    convert_sub = convert.add_subparsers(dest="convert_command", required=True)
+    convert_who2016 = convert_sub.add_parser(
+        "who2016",
+        help="WHO 2016 indicators for InterVA-5 (P1) and InSilicoVA (P2), from WHO 2012 answers",
+    )
+    convert_who2016.add_argument("--data", required=True, help="the data file")
+    convert_who2016.add_argument("--label-space", required=True, help="label space id")
+    convert_who2016.add_argument(
+        "--out",
+        help="path of the indicator file, outside the repository "
+        "(default: who2016_indicators.csv beside the data file)",
+    )
+    convert_who2016.add_argument(
+        "--codebook", help="the data file's codebook, to check its columns"
+    )
+    convert_who2016.add_argument(
+        "--overwrite", action="store_true", help="replace an existing indicator file"
+    )
+    convert_who2016.add_argument(
+        "--no-download",
+        action="store_true",
+        help="use only the cached pinned inputs; fail if they are not cached",
+    )
 
     score = sub.add_parser("score", help="score stored arm runs against the physician cause")
     score.add_argument("--data", required=True, help="the data file")
@@ -213,6 +239,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "folds" and args.folds_command == "show":
         return _show_folds(args.path)
+
+    if args.command == "convert" and args.convert_command == "who2016":
+        return _convert_who2016(
+            args.data,
+            args.label_space,
+            args.out,
+            args.codebook,
+            args.overwrite,
+            not args.no_download,
+        )
 
     if args.command == "score":
         return _score(
@@ -395,6 +431,57 @@ def _build_folds(
     )
     print(f"wrote {csv_path} and {meta_path.name}, hash {assignment.hash}")
     print(coverage_report(assignment))
+    return 0
+
+
+def _convert_who2016(
+    data: str,
+    label_space_name: str,
+    out: str | None,
+    codebook: str | None,
+    overwrite: bool,
+    download: bool,
+) -> int:
+    """Write the WHO 2016 indicators P1 and P2 read, beside the data file unless told otherwise."""
+    from va.convert import who2016
+
+    space = _load_label_space(label_space_name)
+    if space is None:
+        return 2
+    target = Path(out) if out else Path(data).resolve().parent / who2016.DEFAULT_FILENAME
+    try:
+        refuse_inside_repository(target, "A WHO 2016 indicator file")
+    except InsideRepositoryError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
+        mapping = who2016.load_mapping(download=download)
+        dataset = load_dataset(data, space, codebook=codebook)
+        table = who2016.convert_dataset(dataset, mapping)
+        csv_path, meta_path = who2016.write_who2016(
+            table,
+            target,
+            mapping=mapping,
+            source=data,
+            out_of_scope=dataset.out_of_scope,
+            overwrite=overwrite,
+        )
+    except (ValueError, OSError, RuntimeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    counts = table.value_counts()
+    cells = sum(counts.values())
+    print(
+        f"{len(table.rows)} records converted; {dataset.out_of_scope} outside the study "
+        "population dropped"
+    )
+    print(
+        f"{len(mapping.order)} indicators: {len(mapping.sourced)} from {len(mapping.questions)} "
+        f"WHO 2012 questions, {len(mapping.unsourced)} with no WHO 2012 source (always missing)"
+    )
+    print("cells: " + ", ".join(f"{code} {n} ({n / cells:.1%})" for code, n in counts.items()))
+    print(f"wrote {csv_path} and {meta_path.name}")
+    print("UNVERIFIED: the anchor study's conversion has not been confirmed to be this mapping.")
     return 0
 
 
