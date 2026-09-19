@@ -34,16 +34,21 @@ What exists:
 - `va/convert/who2016.py` — the WHO 2012 answers converted to the WHO 2016 indicators P1 and P2
   read, with pyCrossVA's pinned mapping ([docs/who2016-conversion.md](docs/who2016-conversion.md))
 - `label_spaces/rakai_study34.yaml` — the study's 34 causes (Table 3), unverified
+- `engines/openva/` and `va/engines/openva.py` — the openVA engine behind P1/P2: a Docker image
+  and a config-driven R script, with the seed passed to InSilicoVA and a convergence check
+  ([docs/openva-engine.md](docs/openva-engine.md)). Tested with a stand-in for `docker`; the
+  image itself is not yet smoke-tested
 - data policy enforced by a pre-commit hook and a CI job
 
-Next: **M3** — the openVA runner behind P1/P2: a pinned container and a config-driven R
-script that read the output of `va convert who2016`.
+Next: **M3** — the P1 and P2 pipeline classes over the engine output, the map from the engines'
+causes to `rakai_study34`, and `va run p1` / `va run p2`.
 
 ## Layout
 
 ```
 data/            fold files and small synthetic fixtures; everything else excluded
 docs/
+engines/openva/  the openVA engine image and R scripts behind P1/P2 (docs/openva-engine.md)
 label_spaces/    cause lists and, later, the anchor study's cause mappings — hash-pinned
 results/         run outputs. Gitignored: a prediction set is record-level data
 scripts/
@@ -59,6 +64,7 @@ src/va/          the package. `src/` is a build-layout directory and is never im
   classifiers.py the classifier selector P3 and P4.1 share
   embeddings.py  frozen narrative embeddings and their cache
   convert/       who2016.py: WHO 2012 answers to the WHO 2016 indicators P1 and P2 read
+  engines/       openva.py: builds and runs the openVA engine image, reads its output
   paths.py       refuses record-level output inside the repository
   policy.py      the single abstention policy
   report.py      run summaries: aggregates only
@@ -70,12 +76,12 @@ src/va/          the package. `src/` is a build-layout directory and is never im
 tests/
 ```
 
-Two directories will appear when they have something in them, rather than as empty
-placeholders:
+`engines/openva/` holds the Dockerfile and R scripts behind P1/P2. It is separate because it
+is not Python and is built and hashed on its own; the pipeline files will be small classes over
+its output.
 
-- `engines/openva/` — the Dockerfile, pinned R and JDK, and the runner script behind P1/P2.
-  It is separate because it is not Python and is built and hashed on its own; the pipeline
-  files are thin wrappers over it.
+One directory will appear when it has something in it, rather than as an empty placeholder:
+
 - `prompts/` — P5 and P6.2 prompt files. `prompt_hash` is a provenance field, so a prompt
   must be hashable independently of the code that sends it.
 
@@ -89,6 +95,7 @@ exists to prevent.
 
 ```bash
 uv sync --extra dev             # add --extra classifiers --extra embed to run P4.1; --extra openva for P1/P2
+# P1/P2 also need Docker Desktop: va openva build, then va openva smoke (docs/openva-engine.md)
 ./scripts/install-hooks.sh    # once per clone; git does not transfer hooks
 uv run pytest
 uv run va selfcheck
@@ -115,6 +122,7 @@ The project needs Python 3.12 or newer.
 | [docs/data.md](docs/data.md) | The study population (adults 15+), the stand-in datasets, and how each was built |
 | [docs/run-viewer.md](docs/run-viewer.md) | The run viewer: what it shows, how to build and publish it, and its limits |
 | [docs/who2016-conversion.md](docs/who2016-conversion.md) | The WHO 2012 → WHO 2016 conversion for P1 and P2: rules, pinned inputs, what it loses, verification status |
+| [docs/openva-engine.md](docs/openva-engine.md) | The openVA engine for P1 and P2: build, smoke test, run, output, seed, convergence, versions, licence, Windows and macOS |
 
 ## The one design idea
 

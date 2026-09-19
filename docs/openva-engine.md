@@ -1,0 +1,173 @@
+# The openVA engine (P1 and P2)
+
+P1 runs InterVA-5 and P2 runs InSilicoVA, both through the openVA R package. The engine is a
+Docker image with R, Java and openVA, and one R script. Python calls it; nobody needs R installed.
+
+Status: the engine and its Python adapter are written and tested with a stand-in for `docker`.
+The image has not yet been built and smoke-tested (see "Building on a network with TLS
+inspection"). The P1 and P2 pipeline classes, the cause map and `va run p1` / `va run p2` come next.
+
+## Files
+
+| File | Contents |
+|---|---|
+| `engines/openva/Dockerfile` | The image: `rocker/r-ver:4.5.1`, a headless JDK, rJava, jsonlite, InterVA5, InSilicoVA, openVA |
+| `engines/openva/run_openva.R` | Runs one model over a WHO 2016 indicator file and writes every record's probabilities |
+| `engines/openva/export_sample.R` | Writes InterVA-5's `RandomVA5` sample for the smoke test |
+| `src/va/engines/openva.py` | Builds the image, runs the container, checks and reads the output |
+| `tests/test_openva_engine.py` | Adapter tests with a stand-in for `docker`; one real-image test |
+
+## Use
+
+Requires Docker Desktop, running. The steps are the same on Windows (PowerShell) and macOS
+(Terminal); only the path style differs.
+
+```bash
+uv run va openva build
+uv run va openva smoke --out ~/va-work/openva-smoke
+uv run va convert who2016 --data <data file> --label-space rakai_study34
+uv run va openva run --model interva5 --indicators <folder>/who2016_indicators.csv --out ~/va-work/p1-run
+uv run va openva run --model insilicova --indicators <folder>/who2016_indicators.csv --out ~/va-work/p2-run
+```
+
+```powershell
+uv run va openva build
+uv run va openva smoke --out $HOME\va-work\openva-smoke
+uv run va convert who2016 --data <data file> --label-space rakai_study34
+uv run va openva run --model interva5 --indicators <folder>\who2016_indicators.csv --out $HOME\va-work\p1-run
+uv run va openva run --model insilicova --indicators <folder>\who2016_indicators.csv --out $HOME\va-work\p2-run
+```
+
+- **Build** takes several minutes the first time (it downloads R packages). Rebuild after any
+  change to the R scripts: a run refuses an image built from older scripts.
+- **Smoke test** runs InterVA-5 twice and InSilicoVA three times on `RandomVA5` (200 synthetic
+  records shipped with InterVA5). It checks that InterVA-5 repeats exactly, that InSilicoVA repeats
+  exactly with the same seed, and that a different seed changes the output. Its chains are short,
+  so its convergence result means nothing.
+- **An InSilicoVA run on the full data can take hours.** Ask before starting one.
+
+`va openva run` options:
+
+| Option | Model | Default |
+|---|---|---|
+| `--hiv`, `--malaria` | InterVA-5 | `h`, `h` |
+| `--nsim` | InSilicoVA | 10000 |
+| `--burnin` | InSilicoVA | nsim / 2 |
+| `--thin` | InSilicoVA | 20 when nsim ≥ 10000, else 10 |
+| `--seed` | InSilicoVA | 1 |
+| `--conv-csmf` | InSilicoVA | 0.02 |
+| `--overwrite` | both | Replace an earlier run in `--out` |
+| `--allow-unconverged` | InSilicoVA | Keep a run that fails the convergence check. Never for a result |
+| `--image` | both | `va-openva:local` |
+
+**The defaults are openVA's, not the anchor study's.** The anchor study's settings (HIV and
+malaria levels, the InSilicoVA chain, and whether sites ran together) are still to be obtained
+from RHSP (docs/pipelines.md). Until then, no P1 or P2 run is confirmatory.
+
+## Output
+
+Everything is written in the `--out` work folder, which must be outside the repository.
+
+| File | Contents | Record-level |
+|---|---|---|
+| `input/who2016_indicators.csv` | A copy of the input | Yes |
+| `config.json` | The model and settings the container read | No |
+| `output/probabilities.csv` | `ID`, then one column per engine cause (`getIndivProb`), full precision | Yes |
+| `output/dropped_ids.csv` | Input records the engine returned no probabilities for | Yes |
+| `output/r_session.json` | Versions, settings, counts, convergence, seconds | No |
+| `engine.log` | Everything R printed, including openVA's warnings | May name records |
+| `engine.json` | Config and its hash, script hash, image id and platform, input and output hashes, counts (records, dropped, rows summing to 0 or not to 1), R session, convergence | No |
+
+The engine output is over the engine's own causes: 61 for InterVA-5. Mapping them to
+`rakai_study34` and applying any cutoff belong to the P1 and P2 pipelines and the policy layer
+(HARNESS.md §4), not to the engine.
+
+`load_engine_output()` reads a finished run back and refuses it if `probabilities.csv` changed.
+
+## Decisions built in
+
+Each item answers a problem found in Nilesh's openVA fork (2026-09-16).
+
+### Seed (InSilicoVA)
+
+InSilicoVA's sampler runs in Java, so R's `set.seed()` does not reach it. `run_openva.R` passes
+`seed` to `codeVA()`, which passes it to `insilico()`. `codeVA()` stores its arguments as
+expressions and evaluates them later, so the script calls it through `do.call()` with plain values.
+The seed is part of the config hash. The smoke test checks that the seed works.
+
+### Convergence (InSilicoVA)
+
+InSilicoVA averages random draws. The average is valid only when the draws have stopped changing,
+and a chain that is too short writes the same files as one that is long enough. After every run
+the script calls `InSilicoVA::csmf.diag(test = "heidel")`. It tests each cause whose mean cause
+fraction is above `--conv-csmf`. A cause passes when both the stationarity test and the half-width
+test pass.
+
+If any cause fails, `va openva run` exits with an error, `engine.json` says `converged: false`, and
+`load_engine_output()` refuses the run. Rerun with a longer chain; that is a new configuration with
+a new hash. `auto.length` is off, so InSilicoVA never lengthens a chain on its own.
+
+### Versions are not pinned
+
+The R version is fixed by the base image tag (`rocker/r-ver:4.5.1`). The versions of openVA,
+InterVA5, InSilicoVA, rJava and the JDK are whatever the package repositories hold at build time,
+so two builds on different days can differ. This was accepted. To make it visible, every run
+records the installed versions (R, openVA, InterVA5, InSilicoVA, rJava, jsonlite, Java) and the
+image id in `engine.json`. Compare them before comparing two runs.
+
+### Licence
+
+The Dockerfile and R scripts are based on the ones Nilesh Joshi wrote in
+`github.com/nileshvj2/openVA`. They are recreated in this repository under its MIT licence, as
+Nilesh's contribution. openVA, InterVA5 and InSilicoVA are GPL-licensed: they are installed into
+the image and never copied into this repository. Nothing from the fork's `R/`, `data/` or `input/`
+folders is copied.
+
+### Data
+
+- The work folder must be outside the repository.
+- The container runs with `--network none`, so record-level data cannot leave it.
+- Only the work folder is mounted. Data is never written into another repository's folder.
+- `engine.json` and `r_session.json` hold no record ids.
+
+### Windows and macOS
+
+| Issue | What the adapter does |
+|---|---|
+| `-v C:\path:/work` splits at the drive letter's colon | Uses `--mount type=bind,source=…,target=/work` |
+| Quoting paths with spaces differs by shell | Calls `docker` with an argument list, no shell |
+| A comma in the path breaks `--mount` | Refuses the path with a clear message |
+| A Windows checkout turns LF into CRLF, which breaks scripts in the Linux container and changes the script hash | `.gitattributes` keeps `*.R`, `*.sh` and `Dockerfile` LF |
+| The default text encoding on Windows is cp1252 | Every file is read and written as UTF-8 |
+| Docker Desktop maps file ownership; Linux does not | Adds `--user` on Linux only |
+| Windows builds an amd64 image; Apple-silicon Macs build arm64 | `engine.json` records the image architecture. Run each confirmatory engine run on one machine |
+
+CI runs the adapter and converter tests on Windows and macOS (`engine-adapter` job) with a
+stand-in for `docker`.
+
+## Building on a network with TLS inspection
+
+On a network that inspects TLS (for example Zscaler), the build stops at the R packages step with
+`cannot open URL 'https://p3m.dev/…'`. The host trusts the proxy's certificate; the container does
+not. This happened on 2026-09-16 on Michael's Mac.
+
+How to handle it is not decided yet. The options:
+
+1. Build on a network without TLS inspection.
+2. Build on another machine, push the image to a private registry, and pull it by digest.
+3. Pass the proxy's CA certificate into the build (not implemented).
+
+## Tests
+
+Under Colima, run the Docker tests with a temp folder inside the home directory
+(`TMPDIR="$HOME/va-work/pytest-tmp"`), or start Colima with an extra mount: Colima shares the
+home directory with its virtual machine, but not macOS's `/private/var/folders`, where pytest
+puts its temporary folders. Docker Desktop shares `/private` already.
+
+
+- **CI:** `tests/test_openva_engine.py` runs with a stand-in for `docker`. It checks settings,
+  config hashes, the docker command on each platform, output checks, dropped records, convergence
+  handling, the work folder rules, the R script's seed and convergence calls, and the CLI.
+- **Local, real image:** build the image, then
+  `VA_DOCKER_TESTS=1 uv run pytest tests/test_openva_engine.py` runs the smoke test through pytest.
+  In PowerShell, set `$env:VA_DOCKER_TESTS = "1"` first.

@@ -26,6 +26,25 @@ jobs:
       - name: Self-check
         run: uv run va selfcheck
 
+  engine-adapter:
+    # P1 and P2 run from Windows (Nilesh) and macOS (Michael). These tests replace docker with a
+    # stand-in, so they check paths, the docker command and file handling on both systems. The
+    # real engine image is tested locally (VA_DOCKER_TESTS=1, docs/openva-engine.md).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --extra dev
+      - name: Engine adapter and WHO 2016 converter tests
+        run: uv run pytest tests/test_openva_engine.py tests/test_convert_who2016.py
+
   data-guard:
     # The pre-commit hook is per-clone and can be bypassed with --no-verify.
     # This job is the backstop: record-level data must never reach the default branch.
