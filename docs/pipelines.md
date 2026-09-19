@@ -323,6 +323,38 @@ labels.
 **A cause missing from a fit's records gets probability 0.** A fold's training records do not
 always hold every cause, and the output contract needs a vector over all 34.
 
+## P1 and P2 over the engine (built 2026-09-16)
+
+`va run p1` and `va run p2`. The engine runs once over every record; the arm maps, slices and
+stores. Both share `cause_maps/who2016_to_rakai_study34.yaml`, transcribed from the anchor
+study's S1 table (harmonisation of physician, InterVA-5 and InSilicoVA causes) and S3 table
+(ICD-10 to the WHO and broad lists): the engines emit the same 61 causes, and S1's two algorithm
+columns never disagree.
+
+P2 adds the sampler: a seeded chain, and a convergence check that must pass before a run is
+stored (decision 4). P1 draws nothing, so it reports no convergence.
+
+Three points the reader of a P1 number must know:
+
+- **The map is checked, not re-derived.** Michael checked it against S1 and S3 on 2026-09-16;
+  the file carries `verified: true`, and each run logs the map's hash. It is documented in
+  [cause-maps.md](cause-maps.md).
+- **Six entries are inference, not transcription.** S1 gives no InterVA name for Measles,
+  Tetanus, Pertussis, Dengue fever, Ectopic pregnancy and Anaemia of pregnancy — most likely
+  none occurred in their data. Each is filled from the category S3 gives it.
+- **S1 puts Stroke and chronic obstructive pulmonary disease under "Cardiac disease."** That is
+  the anchor study's own harmonisation, carried over as it stands so that our numbers can be
+  compared with theirs.
+
+InterVA-5's neonatal and stillbirth causes are outside the study population (adults 15+): their
+probability is dropped and the row renormalised, with the mass reported. A record with no row of
+its own gets the run's cause fractions (decision D1).
+
+**Still open:** the settings. The paper states no HIV or malaria level, no InSilicoVA chain
+length, burn-in, thinning or seed, and does not say whether the algorithms ran per site or over
+both together. Until RHSP answers, runs use openVA's defaults and record them, and our numbers
+are not comparable with the study's.
+
 ## Risks to carry into the cards
 
 - InterVA-5's knowledge base was partly trained on half of PHMRC, so PHMRC is not a clean

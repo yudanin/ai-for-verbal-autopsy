@@ -1,0 +1,117 @@
+id: who2016_to_rakai_study34
+version: 0.1.0
+verified: true
+source:
+  citation: Nabukalu D, et al. (2026). PLOS Global Public Health. doi:10.1371/journal.pgph.0006223
+  s1_table:
+    doi: 10.1371/journal.pgph.0006223.s001
+    sha256: e1a8455563312947291965b060aba8eee6d9373ddd6993115c57c5fe21735192
+    title: Harmonization of the causes of death assigned by Physician reviews, InterVA-5, and InSilicoVA
+  s3_table:
+    doi: 10.1371/journal.pgph.0006223.s003
+    sha256: eaab8f66940022e2a9cf171781d5ac131d619365d93238faa4a164cf1312c068
+    title: A mapping of the ICD-10 codes to the WHO CoD list and Broad CoD list
+  transcribed_on: '2026-09-16'
+  checked_against_the_tables_by_a_person: true
+  checked_by: Michael Yudanin
+  checked_on: '2026-09-16'
+  s1_columns_used:
+  - InterVA-4 (the paper's heading; the names are InterVA-5's)
+  - InSilicoVA
+from_causes:
+  list: the 61 WHO 2016 causes (InterVA-5 causetextV5, b_ rows)
+  n: 61
+  package: InterVA5 1.1.3
+  emitted_by:
+  - InterVA-5
+  - InSilicoVA
+to_label_space:
+  id: rakai_study34
+  n: 34
+  hash_pinned_in: label_spaces/rakai_study34.yaml
+map:
+  Abortion-related death: Abortion-related death
+  Accid drowning and submersion: Accidental drowning and submersion
+  Accid expos to smoke fire & flame: Accidental exposure to smoke fire and flame
+  Accid fall: Accidental fall
+  Accid poisoning & noxious subs: Accidental poisoning and noxious substance
+  Acute abdomen: Acute abdomen
+  Acute cardiac disease: Cardiac disease
+  Acute resp infect incl pneumonia: Acute respiratory infection including pneumonia
+  Anaemia of pregnancy: Other and unspecified maternal CoD
+  Assault: Assault
+  Asthma: Other and unspecified NCD
+  Breast neoplasms: Breast neoplasms
+  Chronic obstructive pulmonary dis: Cardiac disease
+  Congenital malformation: Other and unspecified maternal CoD
+  Contact with venomous plant/animal: Contact with venomous plant or animal
+  Dengue fever: Other and unspecified infectious diseases
+  Diabetes mellitus: Diabetes mellitus
+  Diarrhoeal diseases: Diarrhoeal diseases
+  Digestive neoplasms: Digestive neoplasms
+  Ectopic pregnancy: Other and unspecified maternal CoD
+  Epilepsy: Epilepsy
+  Exposure to force of nature: Other and unspecified external CoD
+  HIV/AIDS related death: HIV/AIDS/TB
+  Haemorrhagic fever (non-dengue): Other and unspecified infectious diseases
+  Intentional self-harm: Intentional self-harm
+  Liver cirrhosis: Liver disease
+  Malaria: Malaria
+  Measles: Other and unspecified infectious diseases
+  Meningitis and encephalitis: Meningitis and encephalitis
+  Obstetric haemorrhage: Obstetric haemorrhage
+  Obstructed labour: Other and unspecified maternal CoD
+  Oral neoplasms: Oral neoplasms
+  Other and unspecified NCD: Other and unspecified NCD
+  Other and unspecified cardiac dis: Cardiac disease
+  Other and unspecified external CoD: Other and unspecified external CoD
+  Other and unspecified infect dis: Other and unspecified infectious diseases
+  Other and unspecified maternal CoD: Other and unspecified maternal CoD
+  Other and unspecified neoplasms: Other and unspecified neoplasms
+  Other transport accident: Transport accident
+  Pertussis: Other and unspecified infectious diseases
+  Pregnancy-induced hypertension: Other and unspecified maternal CoD
+  Pregnancy-related sepsis: Other and unspecified maternal CoD
+  Pulmonary tuberculosis: HIV/AIDS/TB
+  Renal failure: Renal failure
+  Reproductive neoplasms MF: Reproductive neoplasms
+  Respiratory neoplasms: Respiratory neoplasms
+  Road traffic accident: Transport accident
+  Ruptured uterus: Other and unspecified maternal CoD
+  Sepsis (non-obstetric): Sepsis (non-obstetric)
+  Severe anaemia: Severe anaemia
+  Severe malnutrition: Severe malnutrition
+  Sickle cell with crisis: Other and unspecified NCD
+  Stroke: Cardiac disease
+  Tetanus: Other and unspecified infectious diseases
+out_of_study_population:
+- Prematurity
+- Birth asphyxia
+- Neonatal pneumonia
+- Neonatal sepsis
+- Other and unspecified neonatal CoD
+- Fresh stillbirth
+- Macerated stillbirth
+notes:
+- S1's column is headed InterVA-4, but its names match InterVA-5's list, and the paper's methods say InterVA-5.
+- S1 puts Chronic obstructive pulmonary dis and Stroke under Cardiac disease. That is the study's own
+  harmonisation, transcribed as it stands.
+- S1 gives no InterVA name for Measles, Tetanus, Pertussis, Dengue fever, Ectopic pregnancy and Anaemia
+  of pregnancy; each is filled from the category S3 gives it. Likely they did not occur in the data.
+- The out_of_study_population causes are neonatal or stillbirth. The study population is adults 15+, so
+  a record with one of these is an error to report, not a cause to map.
+- Michael accepted the mappings on 2026-09-16, including the six entries filled from S3 and the study's
+  placing of Stroke and COPD under Cardiac disease.
+- 'S1''s InterVA and InSilicoVA columns never disagree: where a name appears in both, both send it to
+  the same harmonised cause. So P1 and P2 share this map. The columns differ only in which names they
+  list, recorded above.'
+from_interva_column_only:
+- Asthma
+- Congenital malformation
+- Obstructed labour
+- Oral neoplasms
+- Other and unspecified maternal CoD
+- Sepsis (non-obstetric)
+from_insilicova_column_only:
+- Abortion-related death
+- Anaemia of pregnancy

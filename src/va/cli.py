@@ -17,6 +17,10 @@ build`` writes the run viewer from it (docs/run-viewer.md).
     va openva run --model interva5 --indicators <who2016_indicators.csv> --out <folder>
     va embed download
     va embed narratives --data <data file> --label-space rakai_study34
+    va run p1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
+        --work <folder outside the repository>
+    va run p2 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
+        --work <folder outside the repository> [--nsim 10000 --seed 1]
     va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
     va score --data <data file> --label-space rakai_study34 --folds <fold file> --results <folder>
     va site build --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
@@ -214,6 +218,62 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     run = sub.add_parser("run", help="run an arm through every fold and store its predictions")
     run_sub = run.add_subparsers(dest="arm", required=True)
+    p1 = run_sub.add_parser("p1", help="P1: InterVA-5 through the openVA engine")
+    p1.add_argument("--data", required=True, help="the data file")
+    p1.add_argument("--label-space", required=True, help="label space id")
+    p1.add_argument("--folds", required=True, help="the fold file")
+    p1.add_argument("--results", required=True, help="the result store's root folder")
+    p1.add_argument(
+        "--work",
+        required=True,
+        help="the engine's work folder, outside the repository: it holds record-level files",
+    )
+    p1.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    p1.add_argument(
+        "--indicators",
+        help="an existing WHO 2016 indicator file; one is written into --work when left out",
+    )
+    p1.add_argument("--image", default=None, help="image tag (default va-openva:local)")
+    p1.add_argument("--hiv", default="h", choices=("h", "l", "v"), help="InterVA-5 HIV level")
+    p1.add_argument(
+        "--malaria", default="h", choices=("h", "l", "v"), help="InterVA-5 malaria level"
+    )
+    p1.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run and the work folder"
+    )
+
+    p2 = run_sub.add_parser("p2", help="P2: InSilicoVA through the openVA engine")
+    p2.add_argument("--data", required=True, help="the data file")
+    p2.add_argument("--label-space", required=True, help="label space id")
+    p2.add_argument("--folds", required=True, help="the fold file")
+    p2.add_argument("--results", required=True, help="the result store's root folder")
+    p2.add_argument(
+        "--work",
+        required=True,
+        help="the engine's work folder, outside the repository: it holds record-level files",
+    )
+    p2.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    p2.add_argument(
+        "--indicators",
+        help="an existing WHO 2016 indicator file; one is written into --work when left out",
+    )
+    p2.add_argument("--image", default=None, help="image tag (default va-openva:local)")
+    p2.add_argument("--nsim", type=int, default=10000, help="draws (default 10000)")
+    p2.add_argument("--burnin", type=int, help="default nsim / 2")
+    p2.add_argument("--thin", type=int, help="default 20 at nsim >= 10000")
+    p2.add_argument("--seed", type=int, default=1, help="sampler seed (default 1)")
+    p2.add_argument(
+        "--conv-csmf", type=float, default=0.02, help="convergence threshold (default 0.02)"
+    )
+    p2.add_argument(
+        "--allow-unconverged",
+        action="store_true",
+        help="store a run that fails the convergence check (never for a result)",
+    )
+    p2.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run and the work folder"
+    )
+
     p4_1 = run_sub.add_parser(
         "p4.1", help="P4.1: frozen e5-large-v2 embeddings plus the selected classifier"
     )
@@ -309,6 +369,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "embed" and args.embed_command == "narratives":
         return _embed_narratives(args.data, args.label_space, args.codebook, args.cache)
+
+    if args.command == "run" and args.arm == "p1":
+        return _run_p1(args)
+
+    if args.command == "run" and args.arm == "p2":
+        return _run_p2(args)
 
     if args.command == "run" and args.arm == "p4.1":
         return _run_p4_1(
@@ -892,6 +958,150 @@ def _site_code() -> str | None:
         print("the two codes differ", file=sys.stderr)
         return None
     return code
+
+
+def _run_p1(args: argparse.Namespace) -> int:
+    """P1: one InterVA-5 run over every record, sliced into the fold structure."""
+    from va.engines import openva
+    from va.pipelines.p1_openva import InterVA5Pipeline
+
+    def make_config():
+        return openva.EngineConfig.for_interva5(hiv=args.hiv, malaria=args.malaria)
+
+    return _run_openva_arm(args, InterVA5Pipeline, make_config, require_convergence=False)
+
+
+def _run_p2(args: argparse.Namespace) -> int:
+    """P2: one InSilicoVA run over every record, sliced into the fold structure."""
+    from va.engines import openva
+    from va.pipelines.p2_insilicova import InSilicoVAPipeline
+
+    def make_config():
+        return openva.EngineConfig.for_insilicova(
+            nsim=args.nsim,
+            burnin=args.burnin,
+            thin=args.thin,
+            seed=args.seed,
+            conv_csmf=args.conv_csmf,
+        )
+
+    return _run_openva_arm(
+        args,
+        InSilicoVAPipeline,
+        make_config,
+        require_convergence=not args.allow_unconverged,
+    )
+
+
+def _run_openva_arm(
+    args: argparse.Namespace,
+    arm_class: type,
+    make_config,
+    *,
+    require_convergence: bool,
+) -> int:
+    """Run one conventional arm: convert, run the engine once, map, slice, store.
+
+    The engine runs over every record, not once per fold. Neither arm trains on our labels, so a
+    fold cannot leak, and InSilicoVA estimates the group's cause fractions jointly.
+    """
+    space = _load_label_space(args.label_space)
+    if space is None:
+        return 2
+    from va.convert import who2016
+    from va.cv import run_arm
+    from va.engines import openva
+    from va.pipelines.openva_base import CauseMap
+    from va.store import save_arm_run
+
+    try:
+        refuse_inside_repository(args.work, "The engine's work folder")
+    except InsideRepositoryError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        cause_map = CauseMap.load()
+        cause_map.check_against(space)
+        work = Path(args.work)
+        work.mkdir(parents=True, exist_ok=True)
+        indicators = Path(args.indicators) if args.indicators else None
+        if indicators is None:
+            mapping = who2016.load_mapping()
+            table = who2016.convert_dataset(dataset, mapping)
+            indicators, _ = who2016.write_who2016(
+                table,
+                work / who2016.DEFAULT_FILENAME,
+                mapping=mapping,
+                source=args.data,
+                out_of_scope=dataset.out_of_scope,
+                overwrite=True,
+            )
+            print(f"{len(table.rows)} records converted to WHO 2016 indicators: {indicators}")
+        start = time.perf_counter()
+        config = make_config()
+        output = openva.run_engine(
+            indicators,
+            config,
+            work / arm_class.id.lower(),
+            image=args.image or openva.DEFAULT_IMAGE,
+            overwrite=args.overwrite,
+            require_convergence=require_convergence,
+        )
+        _print_engine_run(output)
+        arm = arm_class.from_engine(output, cause_map, space)
+        missing = arm.records_without_a_row(dataset.labelled_ids)
+        arm_run = run_arm(
+            lambda: arm_class.from_engine(output, cause_map, space), dataset, assignment
+        )
+        directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
+        log = {
+            "config": {
+                "engine": output.meta["config"],
+                "engine_config_hash": output.meta["config_hash"],
+                "image": output.meta["image"],
+                "cause_map": {
+                    "id": cause_map.id,
+                    "version": cause_map.version,
+                    "hash": cause_map.hash,
+                    "verified": cause_map.verified,
+                    "source": cause_map.source,
+                },
+                "versions": output.meta["r_session"]["versions"],
+            },
+            "mapping": arm.report.as_dict(),
+            "labelled_records_without_a_row_of_their_own": len(missing),
+        }
+        if arm.converged is not None:
+            log["convergence"] = {
+                "converged": arm.converged,
+                **output.meta["r_session"]["convergence"],
+            }
+        (directory / f"{arm_class.id.lower()}.json").write_text(
+            json.dumps(log, indent=2) + "\n", encoding="utf-8"
+        )
+    except (ValueError, RunError, RuntimeError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    report = arm.report
+    print(
+        f"mapped to {len(space)} causes: {report.dropped_by_engine} records dropped by the "
+        f"engine, {report.without_probability} left with no probability; {len(missing)} "
+        "labelled records got the run's cause fractions instead"
+    )
+    print(
+        "probability dropped as outside the study population (neonatal and stillbirth "
+        f"causes): mean {report.out_of_population_mass_mean:.4f}, "
+        f"most {report.out_of_population_mass_max:.4f}"
+    )
+    if arm.converged is False:
+        print("STORED WITHOUT CONVERGENCE: this run is not a result (decision 4).")
+    if not cause_map.verified:
+        print(f"UNVERIFIED cause map {cause_map.id} {cause_map.hash}: check it before reporting.")
+    print(f"stored {arm_run.model_id} in {time.perf_counter() - start:.0f}s under {directory}")
+    return 0
 
 
 def _describe(result: object) -> str:

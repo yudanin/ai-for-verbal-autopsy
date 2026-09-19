@@ -84,6 +84,51 @@ The engine output is over the engine's own causes: 61 for InterVA-5. Mapping the
 
 `load_engine_output()` reads a finished run back and refuses it if `probabilities.csv` changed.
 
+## P1 and P2: the arms over the engine
+
+`va run p1` does the whole of P1: it converts the data file's answers to WHO 2016 indicators,
+runs InterVA-5 once over every record, maps the engine's causes to the study's, and stores the
+run the way every other arm does.
+
+```bash
+uv run va run p1 --data <data file> --label-space rakai_study34 --folds <fold file> \
+    --results <result store> --work <engine folder outside the repository>
+```
+
+One engine run covers every fold. InterVA-5 does not train on our labels, so a fold cannot
+leak, and each fold's prediction is a slice of that run (HARNESS.md §2). `--indicators` reuses
+an indicator file instead of converting again; `--hiv` and `--malaria` set InterVA-5's levels
+(both `h` until the anchor study's settings are known).
+
+The arm writes `p1.json` beside the stored run: the engine's configuration and versions, the
+cause map's id, hash and `verified` flag, and the mapping counts. Three rules are the arm's,
+not the engine's:
+
+- **Mapping happens before any cutoff.** Probabilities of engine causes that share a study
+  cause are added, and the policy layer sees the mapped vector.
+- **Neonatal and stillbirth causes are dropped.** The study population is adults 15+. Those
+  columns are removed and the rest renormalised; the mass dropped is printed and logged.
+- **A record with no row of its own** — dropped by the engine, or left with no probability —
+  gets the run's own cause fractions (decision D1), and the count is logged.
+
+`va run p2` is the same for InSilicoVA, with the sampler's settings:
+
+```bash
+uv run va run p2 --data <data file> --label-space rakai_study34 --folds <fold file> \
+    --results <result store> --work <engine folder> [--nsim 10000 --seed 1]
+```
+
+**A run that has not converged is not stored.** The engine checks each cause whose mean CSMF is
+above `--conv-csmf` with the Heidelberger-Welch diagnostic, and the command stops if the check
+fails. `--allow-unconverged` stores it anyway and marks it: use that to look at a chain, never
+for a result. A longer chain is a new configuration, not a repair of the old one. `p2.json`
+records the settings, the seed and which causes failed.
+
+Both arms share `cause_maps/who2016_to_rakai_study34.yaml`, transcribed from the anchor study's
+S1 and S3 tables and checked against them on 2026-09-16: the two engines emit the same 61 causes,
+and S1's InterVA and InSilicoVA columns never disagree. [cause-maps.md](cause-maps.md) documents
+every pair. A run over an unverified map prints a warning.
+
 ## Decisions built in
 
 Each item answers a problem found in Nilesh's openVA fork (2026-09-16).
