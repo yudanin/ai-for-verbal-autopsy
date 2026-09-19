@@ -120,6 +120,21 @@ const PIPELINES = {
   "P0_null_random": { title: "Null: random", text: "A random probability vector for each record, from a fixed seed. One of the two arms that must lose." },
 };
 
+const EXPLAIN_TIPS = {
+  "Fit": "Which model the row describes: the model for one outer fold, measured on the records that fold scored.",
+  "Records": "How many held-out records the measurement used.",
+  "Pseudo-R²": "McFadden's pseudo-R²: how much of the log-likelihood this fit explains against a null model that predicts the training cause frequencies. 0 is no better than that prior; below 0 is worse. It is not the agreement.",
+  "Agreement": "The fit's agreement on those records before anything was shuffled. Every drop below is measured from it.",
+  "Question": "A question from the questionnaire. Its columns are shuffled together, so the shuffle cannot invent an impossible answer.",
+  "Mean drop": "How much agreement fell, averaged over the folds where this question reached the top of the list. Larger means the fit leaned on it more.",
+  "Folds": "In how many folds this question reached that fold's top list. A question that leads one fold and is absent elsewhere is unstable, whatever its size.",
+};
+
+const EXPLAIN_NOTE = [
+  "Each fit is measured on the records it was scored against, never on its own training records. A question's columns are shuffled together and the drop in agreement is its importance: the one measure the four classifier families share.",
+  "These are associations inside one model. They are not causes, and they are not clinical validation. Two questions that carry the same information will each look unimportant, because shuffling one leaves the other.",
+];
+
 const FOLD_TIP = "The labelled records are cut into folds once, and every arm uses the same cut. Each outer fold is scored by a model that was fitted without it, so no record is scored by a model that saw it. Inside each outer fold, the inner folds choose the classifier. The holdout is a separate fifth of the records, scored once at the end. The hash names this exact cut, so runs can be compared.";
 const NO_NARRATIVE_TIP = "The rule for a labelled record whose narrative text is empty.";
 const NO_NARRATIVE_RULES = {
@@ -309,6 +324,7 @@ function render() {
   parts.push(metadata(run), results(run));
   if (run.fits.length) parts.push(families(run), picks(run), candidates(run));
   else parts.push(section("Selection", el("p", { class: "muted" }, "This run has no selection log.")));
+  parts.push(explanations(run));
   $("content").replaceChildren(...parts);
 }
 
@@ -431,6 +447,65 @@ function bars(names, values) {
     svg.append(rect, text(left + w + 6, y + 17, fmt(values[i])));
   });
   return el("div", {}, el("p", { class: "muted" }, "Mean of each family's best agreement across the fits:"), svg);
+}
+
+function explanations(run) {
+  const folds = run.explanations || [];
+  if (!folds.length) return el("div");
+  const parts = [el("div", { class: "note" }, EXPLAIN_NOTE.map((line) => el("p", {}, line)))];
+
+  const perFold = folds.map((fold) => [
+    fold.fold_id,
+    fold.n,
+    fmt(fold.pseudo_r2),
+    fold.baseline === undefined ? "—" : fmt(fold.baseline),
+  ]);
+  parts.push(table(["Fit", "Records", "Pseudo-R²", "Agreement"], perFold, new Set([1, 2, 3]), EXPLAIN_TIPS));
+
+  // One row per question, so a reader sees at once whether the folds agree.
+  const seen = new Map();
+  folds.forEach((fold, i) => {
+    for (const item of fold.groups || []) {
+      if (!seen.has(item.group)) seen.set(item.group, new Array(folds.length).fill(null));
+      seen.get(item.group)[i] = item;
+    }
+  });
+  if (seen.size) {
+    const rows = [...seen.entries()].map(([group, items]) => {
+      const present = items.filter((item) => item !== null);
+      const average = mean(present.map((item) => item.mean));
+      return {
+        average,
+        cells: [
+          group,
+          ...items.map((item) => (item === null ? "—" : `${fmt(item.mean)} ± ${fmt(item.spread)}`)),
+          fmt(average),
+          `${present.length} of ${folds.length}`,
+        ],
+      };
+    }).sort((a, b) => (b.average ?? -1) - (a.average ?? -1));
+    const headers = ["Question", ...folds.map((fold) => fold.fold_id), "Mean drop", "Folds"];
+    const numeric = new Set(headers.map((_, i) => i).filter((i) => i > 0));
+    parts.push(el("p", { class: "muted" },
+      `Each fold reports its top ${folds[0].groups ? folds[0].groups.length : 0} questions, of ${folds[0].groups_measured || "?"} measured. A dash means the question did not reach that fold's list.`));
+    parts.push(table(headers, rows.map((row) => row.cells), numeric, EXPLAIN_TIPS));
+  }
+
+  const withCoefficients = folds.filter((fold) => fold.coefficients && fold.coefficients.per_cause);
+  if (withCoefficients.length) {
+    const first = withCoefficients[0].coefficients;
+    parts.push(el("details", {},
+      el("summary", {}, `Coefficients of the chosen ${first.family} model, ${first.scale || "as fitted"}`),
+      ...withCoefficients.map((fold) => el("div", {},
+        el("p", { class: "muted" }, fold.fold_id),
+        table(["Cause", "Features"],
+          Object.entries(fold.coefficients.per_cause).map(([cause, items]) => [
+            cause,
+            items.map((item) => `${item.feature} ${item.coefficient >= 0 ? "+" : ""}${fmt(item.coefficient, 2)}`).join(", "),
+          ]))))));
+  }
+  // Spread: section() takes children one by one, and el() flattens only one level.
+  return section("What each fit leaned on", ...parts);
 }
 
 function picks(run) {

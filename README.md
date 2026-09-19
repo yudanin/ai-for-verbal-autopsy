@@ -32,7 +32,10 @@ What exists:
   sliced into the folds
 - `va/pipelines/p1_openva.py` and `va/pipelines/p2_insilicova.py` — P1 (InterVA-5) and P2
   (InSilicoVA), mapped to the study's causes
+- `va/pipelines/p3_structured.py` — P3, the supervised baseline on the coded responses
 - `va/pipelines/p4_1_embedding.py` — P4.1, frozen embeddings plus the selected classifier
+- `va/features.py` and `va/explain.py` — the coded responses as indicators, and what a fit
+  leaned on: grouped permutation importance and McFadden's pseudo-R²
 - `va/report.py` and `va/site.py` — run summaries (aggregates only) and the run viewer, a web
   page locked with a code ([docs/run-viewer.md](docs/run-viewer.md))
 - `va/convert/who2016.py` — the WHO 2012 answers converted to the WHO 2016 indicators P1 and P2
@@ -70,6 +73,8 @@ src/va/          the package. `src/` is a build-layout directory and is never im
   store.py       prediction sets on disk, outside the repository
   score.py       scoring, the comparator pick, and the H1 and H5 decisions
   classifiers.py the classifier selector P3 and P4.1 share
+  features.py    the coded responses as indicator columns
+  explain.py     permutation importance and pseudo-R², measured on held-out folds
   embeddings.py  frozen narrative embeddings and their cache
   convert/       who2016.py: WHO 2012 answers to the WHO 2016 indicators P1 and P2 read
   engines/       openva.py: builds and runs the openVA engine image, reads its output
@@ -81,7 +86,7 @@ src/va/          the package. `src/` is a build-layout directory and is never im
   metrics/       csmf, agreement, calibration, inference
   synth/         stand-in generators: the format twin (docs/stand-ins/format-twin.md)
   pipelines/     base.py, null.py, openva_base.py, p1_openva.py, p2_insilicova.py,
-                 p4_1_embedding.py — one file per arm
+                 p3_structured.py, p4_1_embedding.py — one file per arm
 tests/
 ```
 

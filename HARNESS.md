@@ -343,6 +343,21 @@ and misstates the interval — which is the natural way to write it wrong. Repor
 an uninformative arm's CSMF accuracy averages about 0.632 over random true CSMFs (§5), so 5
 points near the top of the scale is a larger real difference than it looks.
 
+## 6b. What a fit leaned on
+
+Every outer fold reports, beside its predictions, what the fit leaned on: grouped permutation
+importance over the fold's own test records, and McFadden's pseudo-R² against a null model that
+predicts the training cause frequencies. Both are aggregates and both are stored in the run's
+`importance.json`, never in the prediction sets.
+
+**The arm is never handed a label for this.** It offers the runner a feature view — its matrix,
+the groups that must be permuted together, and a way back to probabilities — and the runner,
+which holds the reference causes, does the permuting and the scoring. An arm whose features have
+no meaningful names, such as an embedding, offers no view and reports the pseudo-R² only.
+
+Permutation moves a whole group, so an encoding that splits one question across several columns
+cannot be shuffled into a state that could not occur.
+
 ## 7. Calibration *(M3)*
 
 Per-arm, fitted on training folds only, reported for every arm. `calibratedVA`

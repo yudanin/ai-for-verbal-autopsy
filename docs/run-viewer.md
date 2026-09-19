@@ -18,10 +18,16 @@ For each run:
 | Classifier families | For an arm that selects a classifier (P4.1): the best agreement of each family in each fit, with a mark on the family that was chosen, and a chart of the mean. |
 | Selection in each fit | The chosen candidate, its agreement, and any failures or warnings. |
 | Candidates | Every candidate with its agreement in each fit and the mean. |
+| What each fit leaned on | For an arm whose features have names (P3): each fold's pseudo-R² and baseline agreement, then one row per question with its drop in each fold, the mean and how many folds listed it. Coefficients follow when the chosen family is penalised regression. |
 
 Each pipeline is named and described from the table in [pipelines.md](pipelines.md). The `i`
 marks explain a field or a column: hover over one, or move to it with the keyboard. Escape
 closes the box.
+
+The importance numbers are measured on each outer fold's **test** records, so they say what a
+fit leaned on rather than what it memorised. A question's columns are shuffled as one block. Two
+questions carrying the same information will both look unimportant, because shuffling one leaves
+the other — the page says so beside the table.
 
 The family and candidate scores are **selection scores**: the agreement on the selection folds
 inside each fit. Only the chosen candidate goes on to the outer folds and the holdout, so only
@@ -39,7 +45,9 @@ machine. `va/report.py` writes the summary:
 - provenance: model, version, config hash, fold scheme hash, label space;
 - the data file's name and record counts;
 - scores for both policies, pooled over the outer folds and on the holdout;
-- the arm's configuration and selection log, without per-record values.
+- the arm's configuration and selection log, without per-record values;
+- what each fit leaned on (`importance.json`): question names, their drop in agreement and the
+  pseudo-R². Group names and numbers only — no record takes part in it.
 
 A summary holds no record id, no narrative and no per-record prediction. A test checks that no
 record id appears in it.

@@ -6,7 +6,9 @@ aggregates leave the machine. A summary holds:
 * the run's provenance: model, version, config hash, fold scheme and label space;
 * its configuration and selection log, when the arm wrote one (``selection.json``);
 * its scores against the physician cause in both runs, for the pooled outer folds and the holdout
-  (:func:`va.score.score_arm`).
+  (:func:`va.score.score_arm`);
+* what each fit leaned on, when the arm's features have names (``importance.json``): the
+  questions whose permutation costs the most agreement, and McFadden's pseudo-R².
 
 A run on stand-in data carries ``stand_in: true``, so the viewer can say its numbers are not
 results. A data file is a stand-in when the ``manifest.yaml`` beside it names a stand-in generator.
@@ -34,8 +36,22 @@ SUMMARY_FORMAT = "va-runs-1"
 #: The selection log an arm may write beside its stored run.
 SELECTION_LOG = "selection.json"
 
+#: The explanation log the runner's hook produces, one entry per outer fold.
+IMPORTANCE_LOG = "importance.json"
+
 #: Generators whose data files are stand-ins: their numbers are never results.
 STAND_IN_GENERATORS = frozenset({"format-twin"})
+
+_EXPLANATION_KEYS = (
+    "fold_id",
+    "n",
+    "pseudo_r2",
+    "metric",
+    "baseline",
+    "groups",
+    "groups_measured",
+    "coefficients",
+)
 
 _FIT_KEYS = (
     "fold_id",
@@ -105,6 +121,12 @@ def summarize_run(
     provenance = run.outer[0].provenance
     log_path = Path(directory) / SELECTION_LOG
     log = json.loads(log_path.read_text(encoding="utf-8")) if log_path.exists() else {}
+    explained = Path(directory) / IMPORTANCE_LOG
+    folds = (
+        json.loads(explained.read_text(encoding="utf-8")).get("folds", [])
+        if explained.exists()
+        else []
+    )
     return {
         "model_id": run.model_id,
         "model_version": provenance.model_version,
@@ -132,6 +154,9 @@ def summarize_run(
         ],
         "config": log.get("config"),
         "fits": [{key: fit.get(key) for key in _FIT_KEYS} for fit in log.get("fits", [])],
+        "explanations": [
+            {key: fold[key] for key in _EXPLANATION_KEYS if key in fold} for fold in folds
+        ],
     }
 
 

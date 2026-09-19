@@ -67,6 +67,26 @@ def store(tmp_path):
         ],
     }
     (directory / "selection.json").write_text(json.dumps(log), encoding="utf-8")
+    explained = {
+        "folds": [
+            {
+                "fold_id": "outer-0",
+                "n": 7,
+                "pseudo_r2": 0.25,
+                "metric": "agreement",
+                "baseline": 0.5,
+                "groups": [{"group": "3E100", "mean": 0.12, "spread": 0.01}],
+                "groups_measured": 250,
+                "coefficients": {
+                    "family": "logistic",
+                    "scale": "per standard deviation",
+                    "per_cause": {"Malaria": [{"feature": "3E100=yes", "coefficient": 0.7}]},
+                },
+                "secret": "a key the summary must drop",
+            }
+        ]
+    }
+    (directory / "importance.json").write_text(json.dumps(explained), encoding="utf-8")
     return data, dataset, assignment, tmp_path / "results"
 
 
@@ -201,3 +221,48 @@ def test_a_summary_carries_a_link_to_the_data_file_only_when_one_is_given(store)
     )
     assert linked["runs"][0]["data"]["url"] == "https://drive.example/twin.csv"
     assert linked["runs"][0]["data"]["file"] == data.name
+
+
+def test_a_summary_carries_what_each_fit_leaned_on_and_drops_anything_else(summary):
+    [run] = summary["runs"]
+    [fold] = run["explanations"]
+    assert fold["fold_id"] == "outer-0"
+    assert fold["pseudo_r2"] == 0.25
+    assert fold["groups"] == [{"group": "3E100", "mean": 0.12, "spread": 0.01}]
+    assert fold["coefficients"]["scale"] == "per standard deviation"
+    assert "secret" not in fold  # only the keys the page knows about travel
+
+
+def test_a_run_without_an_importance_log_simply_has_none(store, tmp_path):
+    data, dataset, assignment, results = store
+    [directory] = results.glob("*/*/*")
+    (directory / "importance.json").unlink()
+    summary = summarize_store(results, dataset, assignment, data_path=data)
+    assert summary["runs"][0]["explanations"] == []
+
+
+def test_the_page_shows_what_a_fit_leaned_on():
+    page = PAGE.read_text(encoding="utf-8")
+    assert "function explanations(run)" in page
+    assert "const EXPLAIN_TIPS" in page and "const EXPLAIN_NOTE" in page
+    for column in ("Pseudo-R²", "Mean drop", "Folds", "Question"):
+        assert f'"{column}": "' in page, column
+    # The honesty line travels with the numbers.
+    assert "not causes" in page and "not clinical validation" in page
+
+
+@needs_node
+def test_the_pages_script_parses(tmp_path):
+    """A token check cannot see a broken statement; a parser can. The page is one script, so a
+    syntax error anywhere stops the whole viewer, including the sign-in form."""
+    import re
+    import subprocess
+
+    html = PAGE.read_text(encoding="utf-8")
+    script = re.search(r"<script>(.*)</script>", html, re.S).group(1)
+    module = tmp_path / "page.mjs"
+    module.write_text(script, encoding="utf-8")
+    result = subprocess.run(
+        [shutil.which("node"), "--check", str(module)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
