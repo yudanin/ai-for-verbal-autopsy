@@ -284,6 +284,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--malaria", default="h", choices=("h", "l", "v"), help="InterVA-5 malaria level"
     )
     p1.add_argument(
+        "--cause-map",
+        default=None,
+        help="cause map file in cause_maps/ (default: the map for rakai_study34)",
+    )
+    p1.add_argument(
         "--allow-missing-records",
         action="store_true",
         help="accept labelled records the engine returned no row for (they take the fallback)",
@@ -319,6 +324,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--allow-unconverged",
         action="store_true",
         help="store a run that fails the convergence check (never for a result)",
+    )
+    p2.add_argument(
+        "--cause-map",
+        default=None,
+        help="cause map file in cause_maps/ (default: the map for rakai_study34)",
     )
     p2.add_argument(
         "--allow-missing-records",
@@ -1219,7 +1229,7 @@ def _run_openva_arm(
         dataset = load_dataset(args.data, space, codebook=args.codebook)
         assignment = read_folds(args.folds)
         check_fold_file(assignment, dataset)
-        cause_map = CauseMap.load()
+        cause_map = CauseMap.load(args.cause_map) if args.cause_map else CauseMap.load()
         cause_map.check_against(space)
         work = Path(args.work)
         work.mkdir(parents=True, exist_ok=True)

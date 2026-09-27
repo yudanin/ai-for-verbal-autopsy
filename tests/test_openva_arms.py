@@ -203,6 +203,52 @@ def test_the_shipped_map_covers_interva5_and_stays_inside_the_study_causes():
     )
 
 
+PHMRC_MAP_FILE = "who2016_to_phmrc_adult_gs34.yaml"
+
+
+def test_the_phmrc_map_covers_interva5_and_says_what_it_cannot_reach():
+    """The PHMRC map has the same duty as the Rakai one — cover all 61 engine causes — but the two
+    lists cross-cut, so six study causes have no engine cause at all. That is a limit of P1 and P2
+    on this data, and the file has to say so rather than leave it to be discovered in a score."""
+    phmrc = get_label_space("phmrc_adult_gs34")
+    cause_map = CauseMap.load(PHMRC_MAP_FILE)
+    cause_map.check_against(phmrc)
+    assert len(cause_map.map) + len(cause_map.out_of_study_population) == 61
+    assert not set(cause_map.map) & set(cause_map.out_of_study_population)
+    assert cause_map.verified is False  # nobody has checked it against the published table yet
+
+    unreachable = sorted(set(phmrc.causes) - set(cause_map.map.values()))
+    assert unreachable == [
+        "Cervical Cancer",
+        "Colorectal Cancer",
+        "Esophageal Cancer",
+        "Leukemia/Lymphomas",
+        "Prostate Cancer",
+        "Stomach Cancer",
+    ]
+    stated = yaml.safe_load((CAUSE_MAP_DIR / PHMRC_MAP_FILE).read_text(encoding="utf-8"))
+    spans = stated["one_engine_cause_spanning_several_study_causes"]
+    covered = {c for row in spans["rows"] for c in row["would_cover"]}
+    assert set(unreachable) <= covered, "every unreachable cause must be explained in the file"
+    assert "5.2%" in spans["consequence"]
+    # The map's source is the published table, and the deviations from it are each named.
+    assert cause_map.source["table"]["number"] == 2
+    assert {row["cause"] for row in stated["deviations_from_the_table"]["rows"]} <= set(
+        cause_map.map
+    )
+
+
+def test_both_shipped_maps_use_the_same_dropped_causes_for_adults():
+    """Both label spaces are adults 15+, so both maps drop the same neonatal and stillbirth
+    causes. A difference between them would mean one of the two is wrong."""
+    phmrc = CauseMap.load(PHMRC_MAP_FILE)
+    assert set(phmrc.out_of_study_population) >= set(SHIPPED.out_of_study_population)
+    only_phmrc = set(phmrc.out_of_study_population) - set(SHIPPED.out_of_study_population)
+    # The Rakai study maps congenital malformation to a maternal cause; PHMRC's adult list has no
+    # home for it at all, so this map drops it. docs/cause-maps.md explains both.
+    assert only_phmrc == {"Congenital malformation"}
+
+
 def test_one_engine_run_fills_every_fold_and_the_holdout(tmp_path):
     data = write_data_file(tmp_path / "data.csv")
     dataset = load_dataset(data, SPACE)
