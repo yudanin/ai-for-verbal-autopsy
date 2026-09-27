@@ -258,9 +258,9 @@ class StructuredSupervised(Pipeline):
         return {
             "coefficients": {
                 "family": "logistic",
-                # The family standardises its columns, so a coefficient is per standard
-                # deviation of that column inside the fit, not per yes-versus-no.
-                "scale": "per standard deviation",
+                # The family fits the columns as they are, and every column is an indicator, so a
+                # coefficient is the log-odds difference between that answer and its absence.
+                "scale": "per indicator, 0 to 1",
                 "per_cause": per_cause,
             }
         }

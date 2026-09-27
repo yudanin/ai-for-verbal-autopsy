@@ -179,10 +179,23 @@ def test_columns_follow_interva5_order_and_names(mapping):
 # -- refusing what cannot be followed ---------------------------------------------------
 
 
-def test_a_rule_other_than_eq_yes_is_refused(tmp_path):
-    path = _write_mapping(tmp_path / "m.csv", condition="no")
-    with pytest.raises(ConvertError, match="only 'eq yes' rules"):
-        read_rules(path)
+def test_a_who2012_mapping_may_only_compare_answers_it_has(tmp_path):
+    """A WHO 2012 export answers in words, so its rules can ask for yes or no and nothing else.
+    A numeric comparison in such a mapping means the file is not what this format reads."""
+    with pytest.raises(ConvertError, match="use \\['eq'\\], not 'ge'"):
+        read_rules(_write_mapping(tmp_path / "m.csv", relationship="ge", condition="3"))
+    with pytest.raises(ConvertError, match="not a WHO 2012 condition"):
+        read_rules(_write_mapping(tmp_path / "m2.csv", condition="maybe"))
+
+
+def test_a_who2012_rule_may_ask_for_no(tmp_path):
+    """`eq no` is a rule this format can follow: present exactly when the answer is no. The
+    shipped mapping never uses it, but reading it wrongly would be worse than reading it."""
+    mapping = build_mapping(
+        read_rules(_write_mapping(tmp_path / "m.csv", condition="no")), ORDER
+    )
+    codes = dict(zip(ORDER, convert_answers({**ALL_NO}, mapping), strict=True))
+    assert codes["i197b"] == "y"  # every answer is "no", so a `eq no` rule is present
 
 
 def test_a_prerequisite_defined_later_is_refused(tmp_path):
@@ -302,7 +315,7 @@ def test_the_file_is_never_written_inside_the_repository(tmp_path):
 def test_va_convert_who2016_writes_beside_the_data_file(tmp_path, monkeypatch, capsys):
     data = write_data_file(tmp_path / "data.csv")
     mapping = _fixture_mapping(tmp_path)
-    monkeypatch.setattr(who2016, "load_mapping", lambda download=True: mapping)
+    monkeypatch.setattr(who2016, "load_mapping", lambda download=True, answers=None: mapping)
     args = ["convert", "who2016", "--data", str(data), "--label-space", SPACE.id]
 
     assert main(args) == 0

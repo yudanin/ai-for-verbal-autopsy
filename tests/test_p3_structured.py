@@ -250,5 +250,5 @@ def test_coefficients_are_found_through_the_familys_scaling_pipeline(
     regression = (Candidate("logistic", 0, (("quality", "good"),)),)
     run = run_arm(_maker(candidates=regression), dataset, assignment)
     reported = run.explanations[0]["coefficients"]
-    assert reported["scale"] == "per standard deviation"
+    assert reported["scale"] == "per indicator, 0 to 1"
     assert reported["per_cause"], "coefficients must survive the pipeline wrapper"

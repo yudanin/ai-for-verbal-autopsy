@@ -62,6 +62,7 @@ from va.paths import InsideRepositoryError, refuse_inside_repository
 from va.pipelines.null import NullRandom, NullUniform
 from va.score import decide, score_arm
 from va.store import find_arm_runs, load_arm_run
+from va.synth.provenance import sha256_file
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -142,6 +143,49 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--no-download",
         action="store_true",
         help="use only the cached pinned inputs; fail if they are not cached",
+    )
+    convert_who2016.add_argument(
+        "--source",
+        default="who2012",
+        choices=("who2012", "phmrc-short"),
+        help="which questionnaire the answers are on (default: who2012, read from --data)",
+    )
+    convert_who2016.add_argument(
+        "--answers",
+        help="for --source phmrc-short: the file holding that questionnaire's answers, since the "
+        "data file does not carry them",
+    )
+    convert_who2016.add_argument(
+        "--answers-id-column", default="sid", help="the answers file's record id column"
+    )
+    convert_who2016.add_argument(
+        "--answers-id-prefix",
+        default="",
+        help="prefix to strip from the answers file's ids to match the data file's "
+        "(IHME's 2020 release writes Adult1205 for the record its 2013 release calls 1205)",
+    )
+    convert_who2016.add_argument(
+        "--answers-encoding", default="latin-1", help="the answers file's encoding"
+    )
+    convert_who2016.add_argument(
+        "--answers-from-data",
+        action="append",
+        default=[],
+        metavar="QUESTION=COLUMN",
+        help="answer one of the mapping's questions from the data file instead, for example "
+        "gen_5_4h=age_years when the answers file has no age-in-years column (repeatable)",
+    )
+    convert_who2016.add_argument(
+        "--allow-missing-questions",
+        action="store_true",
+        help="read a question the answers file does not have as never asked, making its "
+        "indicators missing (IHME's 2020 release omits three neonatal age columns)",
+    )
+    convert_who2016.add_argument(
+        "--allow-missing-answers",
+        action="store_true",
+        help="leave out records the answers file has no row for (P1 and P2 then need "
+        "--allow-missing-records, and those records take the run's cause fractions)",
     )
 
     openva = sub.add_parser(
@@ -363,14 +407,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _show_folds(args.path)
 
     if args.command == "convert" and args.convert_command == "who2016":
-        return _convert_who2016(
-            args.data,
-            args.label_space,
-            args.out,
-            args.codebook,
-            args.overwrite,
-            not args.no_download,
-        )
+        return _convert_who2016(args)
 
     if args.command == "openva":
         return _openva(args)
@@ -578,37 +615,90 @@ def _indicator_file_ids(path: str | Path) -> set[str]:
         return {row[0] for row in reader if row and row[0]}
 
 
-def _convert_who2016(
-    data: str,
-    label_space_name: str,
-    out: str | None,
-    codebook: str | None,
-    overwrite: bool,
-    download: bool,
-) -> int:
-    """Write the WHO 2016 indicators P1 and P2 read, beside the data file unless told otherwise."""
+def _convert_who2016(args: argparse.Namespace) -> int:
+    """Write the WHO 2016 indicators P1 and P2 read, beside the data file unless told otherwise.
+
+    The answers come from the data file when they are on the WHO 2012 questionnaire, and from a
+    separate file when they are not: the PHMRC short form's columns are not the ones a PHMRC
+    structured release publishes, so `--answers` names the file that has them.
+    """
+    from collections import Counter
+
     from va.convert import who2016
 
-    space = _load_label_space(label_space_name)
+    space = _load_label_space(args.label_space)
     if space is None:
         return 2
-    target = Path(out) if out else Path(data).resolve().parent / who2016.DEFAULT_FILENAME
+    answers_format = who2016.FORMATS[args.source]
+    if (args.source == "phmrc-short") != bool(args.answers):
+        print(
+            "--answers is for --source phmrc-short, and that source needs it: the WHO 2012 "
+            "answers are read from --data, the PHMRC short form's from --answers.",
+            file=sys.stderr,
+        )
+        return 2
+    target = (
+        Path(args.out) if args.out else Path(args.data).resolve().parent / who2016.DEFAULT_FILENAME
+    )
     try:
         refuse_inside_repository(target, "A WHO 2016 indicator file")
     except InsideRepositoryError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    unreadable: Counter[str] = Counter()
     try:
-        mapping = who2016.load_mapping(download=download)
-        dataset = load_dataset(data, space, codebook=codebook)
-        table = who2016.convert_dataset(dataset, mapping)
+        mapping = who2016.load_mapping(download=not args.no_download, answers=answers_format)
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        answers_source = None
+        if args.answers:
+            rows, absent_questions = who2016.read_answers(
+                args.answers,
+                mapping,
+                id_column=args.answers_id_column,
+                id_prefix=args.answers_id_prefix,
+                encoding=args.answers_encoding,
+                allow_missing_questions=args.allow_missing_questions,
+            )
+            from_data = {}
+            for pair in args.answers_from_data:
+                question, _, column = pair.partition("=")
+                if not question or not column:
+                    print(
+                        f"--answers-from-data reads QUESTION=COLUMN, got {pair!r}", file=sys.stderr
+                    )
+                    return 2
+                from_data[question] = column
+            if from_data:
+                who2016.fill_from_dataset(rows, dataset, from_data)
+            table, without_answers = who2016.convert_records(
+                dataset.record_ids,
+                rows,
+                mapping,
+                unreadable,
+                skip_missing=args.allow_missing_answers,
+            )
+            answers_source = {
+                "file": Path(args.answers).name,
+                "sha256": sha256_file(args.answers),
+                "id_column": args.answers_id_column,
+                "id_prefix": args.answers_id_prefix,
+                "rows": len(rows),
+                "records_without_answers": len(without_answers),
+                "questions_not_in_the_file": list(absent_questions),
+                "questions_answered_from_the_data_file": dict(from_data),
+            }
+        else:
+            without_answers = ()
+            table = who2016.convert_dataset(dataset, mapping, unreadable)
         csv_path, meta_path = who2016.write_who2016(
             table,
             target,
             mapping=mapping,
-            source=data,
+            source=args.data,
             out_of_scope=dataset.out_of_scope,
-            overwrite=overwrite,
+            overwrite=args.overwrite,
+            answers_source=answers_source,
+            unreadable=unreadable,
         )
     except (ValueError, OSError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
@@ -621,9 +711,31 @@ def _convert_who2016(
     )
     print(
         f"{len(mapping.order)} indicators: {len(mapping.sourced)} from {len(mapping.questions)} "
-        f"WHO 2012 questions, {len(mapping.unsourced)} with no WHO 2012 source (always missing)"
+        f"{mapping.answers.id} questions, {len(mapping.unsourced)} with no source "
+        "(always missing)"
     )
     print("cells: " + ", ".join(f"{code} {n} ({n / cells:.1%})" for code, n in counts.items()))
+    if args.answers and from_data:
+        print(
+            "answered from the data file instead of the answers file: "
+            + ", ".join(f"{q} from {c}" for q, c in from_data.items())
+        )
+    if args.answers and absent_questions:
+        print(
+            f"{len(absent_questions)} question(s) the mapping reads are not in the answers file "
+            f"and were read as never asked: {', '.join(absent_questions)}"
+        )
+    if without_answers:
+        print(
+            f"{len(without_answers)} record(s) left out because the answers file has no row for "
+            f"them, the first being {without_answers[0]}"
+        )
+    if unreadable:
+        worst = ", ".join(f"{q} in {n}" for q, n in unreadable.most_common(5))
+        print(
+            f"{sum(unreadable.values())} cell(s) in {len(unreadable)} question(s) held no single "
+            f"value and were read as missing: {worst}"
+        )
     print(f"wrote {csv_path} and {meta_path.name}")
     print("UNVERIFIED: the anchor study's conversion has not been confirmed to be this mapping.")
     return 0

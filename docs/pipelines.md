@@ -311,10 +311,32 @@ Search spaces. Ranges include both ends; "log" means drawn uniformly on a log sc
 
 | Family | Searched | Fixed |
 |---|---|---|
-| Penalised multinomial | `C` 0.001–100, log; `l1_ratio` 0–1 | `saga` solver, `max_iter` 5,000, inputs scaled inside the fit |
+| Penalised multinomial | `C` 0.001–100, log | ridge (`l2`), `lbfgs` solver, `max_iter` 5,000, inputs **not** scaled |
 | Random Forest | `n_estimators` 200–1,000; `max_features` {sqrt, log2, 0.1, 0.3}; `min_samples_leaf` 1–10; `max_depth` {none, 10, 20} | Gini criterion |
 | XGBoost | `n_estimators` 100–800; `learning_rate` 0.01–0.3, log; `max_depth` 2–8; `min_child_weight` 0.5–10, log; `subsample` 0.5–1; `colsample_bytree` 0.3–1; `reg_lambda` 0.01–10, log | `hist` tree method |
 | `MLPClassifier` | `hidden_layer_sizes` {(64), (128), (256), (128, 64)}; `alpha` 0.00001–0.1, log; `learning_rate_init` 0.0001–0.01, log | `max_iter` 300, no early stopping, inputs scaled inside the fit |
+
+**Why the regression is ridge, and unscaled (changed 2026-09-27).** It was elastic net through
+`saga`, with the inputs scaled. Both parts were wrong for these features, and the first only became
+visible on real data. Measured on 3,614 PHMRC records over 503 indicator columns and 34 causes, one
+fit:
+
+| Variant | Time | Agreement |
+|---|---:|---:|
+| elastic net, `saga`, scaled — as it was | 903 s | 0.396 |
+| elastic net, `saga`, unscaled | 123 s | 0.445 |
+| ridge, `lbfgs`, scaled | 0.7 s | 0.372 |
+| **ridge, `lbfgs`, unscaled — as it is** | **1.3 s** | **0.437** |
+
+Scaling is the larger fault: a 0/1 indicator divided by its standard deviation grows by about ten
+when it is rare, so the penalty stops reaching exactly the columns it should hold back. It cost both
+time and agreement. The solver is the smaller choice: `saga` is the only one scikit-learn offers for
+elastic net, and at 500 fits per P3 run it means about 17 hours against 11 minutes. The 0.8-point gap
+between elastic net and ridge on this probe sits inside the ~1-point resolution of the measure, and
+was accepted for that reason. One candidate on one fold is not a benchmark; it sizes the choice.
+
+The neural net keeps its scaler, measured the same way: 0.389 scaled against 0.375 unscaled, and
+faster. Gradient descent wants scaled inputs; a penalty wants untouched ones.
 
 **Why the network has no early stopping:** early stopping sets aside a validation split balanced
 by cause. That split fails when a cause has one training record, and several causes have only 1–3

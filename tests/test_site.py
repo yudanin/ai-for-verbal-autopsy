@@ -79,7 +79,7 @@ def store(tmp_path):
                 "groups_measured": 250,
                 "coefficients": {
                     "family": "logistic",
-                    "scale": "per standard deviation",
+                    "scale": "per indicator, 0 to 1",
                     "per_cause": {"Malaria": [{"feature": "3E100=yes", "coefficient": 0.7}]},
                 },
                 "secret": "a key the summary must drop",
@@ -229,7 +229,7 @@ def test_a_summary_carries_what_each_fit_leaned_on_and_drops_anything_else(summa
     assert fold["fold_id"] == "outer-0"
     assert fold["pseudo_r2"] == 0.25
     assert fold["groups"] == [{"group": "3E100", "mean": 0.12, "spread": 0.01}]
-    assert fold["coefficients"]["scale"] == "per standard deviation"
+    assert fold["coefficients"]["scale"] == "per indicator, 0 to 1"
     assert "secret" not in fold  # only the keys the page knows about travel
 
 

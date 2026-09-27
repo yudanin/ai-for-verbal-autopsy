@@ -11,6 +11,7 @@ from va.classifiers import (
     N_CANDIDATES,
     Candidate,
     SelectionError,
+    build_estimator,
     draw_candidates,
     fit_model,
     fit_seed,
@@ -88,8 +89,8 @@ def test_drawn_settings_stay_inside_their_ranges():
     for c in draw_candidates():
         s = c.settings()
         if c.family == "logistic":
-            assert set(s) == {"C", "l1_ratio"}
-            assert 1e-3 <= s["C"] <= 1e2 and 0.0 <= s["l1_ratio"] <= 1.0
+            assert set(s) == {"C"}
+            assert 1e-3 <= s["C"] <= 1e2
         elif c.family == "random_forest":
             assert 200 <= s["n_estimators"] <= 1000 and 1 <= s["min_samples_leaf"] <= 10
             assert s["max_features"] in ("sqrt", "log2", 0.1, 0.3)
@@ -217,3 +218,17 @@ def test_each_family_fits_and_predicts_over_the_label_space(monkeypatch, family)
     assert probs.shape == (10, len(CAUSES))
     assert np.allclose(probs.sum(axis=1), 1.0)
     assert np.all(probs[:, 3:] == 0.0)
+
+
+def test_the_regression_is_not_scaled_but_the_neural_net_is():
+    """Both arms' features are on one scale already. Scaling a 0/1 indicator divides it by its
+    standard deviation, so a rare one grows and the penalty stops reaching it; the neural net keeps
+    its scaler because gradient descent converges better with scaled inputs."""
+    pytest.importorskip("sklearn")
+    logistic = next(c for c in draw_candidates() if c.family == "logistic")
+    mlp = next(c for c in draw_candidates() if c.family == "mlp")
+    regression = build_estimator(logistic, 0)
+    assert not hasattr(regression, "steps"), "the regression fits the features as they are"
+    assert (regression.solver, regression.penalty) == ("lbfgs", "l2")
+    steps = [name for name, _ in build_estimator(mlp, 0).steps]
+    assert steps == ["standardscaler", "mlpclassifier"]

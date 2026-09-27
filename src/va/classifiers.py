@@ -3,8 +3,8 @@
 Each arm hands it a feature matrix: P3 its encoded answers, P4.1 its narrative embeddings. The
 rules are those of docs/pipelines.md (P4.1) and HARNESS.md §6:
 
-* **Families**, in tie-break order: penalised multinomial regression, Random Forest, XGBoost and
-  a small neural net (scikit-learn's ``MLPClassifier``). No class weighting.
+* **Families**, in tie-break order: penalised multinomial regression (ridge, ``lbfgs``), Random
+  Forest, XGBoost and a small neural net (scikit-learn's ``MLPClassifier``). No class weighting.
 * **Random search.** :data:`N_CANDIDATES` settings per family, drawn once from
   :data:`SEARCH_SEED` from the ranges in :data:`SEARCH_SPACES`. The same list is used in every
   fold, so it can be written into the pipeline card before any run.
@@ -13,8 +13,10 @@ rules are those of docs/pipelines.md (P4.1) and HARNESS.md §6:
   cause, pooled over every score record, on the top cause with no cutoff. A tie goes to the
   candidate listed first: the earlier family, then the lower candidate number.
 * **Each fit** has its own seed, derived from the search seed, the candidate and the fold, so a
-  result does not depend on the order fits run in. Regression and the neural net scale their
-  inputs inside the fit. A cause absent from a fit's records gets probability 0.
+  result does not depend on the order fits run in. The neural net scales its inputs inside the
+  fit; the regression does not, because both arms' features are already on one scale and scaling
+  them moves the penalty (see :func:`build_estimator`). A cause absent from a fit's records gets
+  probability 0.
 * **A candidate whose fit fails** on any fold is left out, and the failure is recorded. Warnings
   (for example, a fit that stopped before converging) are counted, not hidden.
 
@@ -25,7 +27,6 @@ a model is built.
 from __future__ import annotations
 
 import hashlib
-import inspect
 import math
 import sys
 import warnings
@@ -65,10 +66,7 @@ def _choice(rng: np.random.Generator, options: Sequence[Any]) -> Any:
 #: How each family's searched settings are drawn. Everything else is fixed in
 #: :func:`build_estimator`.
 SEARCH_SPACES: dict[str, Callable[[np.random.Generator], dict[str, Any]]] = {
-    "logistic": lambda rng: {
-        "C": _log_uniform(rng, 1e-3, 1e2),
-        "l1_ratio": float(rng.uniform(0.0, 1.0)),
-    },
+    "logistic": lambda rng: {"C": _log_uniform(rng, 1e-3, 1e2)},
     "random_forest": lambda rng: {
         "n_estimators": _integer(rng, 200, 1000),
         "max_features": _choice(rng, ("sqrt", "log2", 0.1, 0.3)),
@@ -149,14 +147,15 @@ def build_estimator(candidate: Candidate, seed: int) -> Any:
     settings = candidate.settings()
     if candidate.family == "logistic":
         from sklearn.linear_model import LogisticRegression
-        from sklearn.pipeline import make_pipeline
-        from sklearn.preprocessing import StandardScaler
 
-        kwargs = {"solver": "saga", "max_iter": 5000, "random_state": seed, **settings}
-        penalty = inspect.signature(LogisticRegression).parameters.get("penalty")
-        if penalty is not None and penalty.default != "deprecated":
-            kwargs["penalty"] = "elasticnet"  # l1_ratio alone selects elastic net in newer versions
-        return make_pipeline(StandardScaler(), LogisticRegression(**kwargs))
+        # Ridge through lbfgs, on the features as they are. Measured on 3,614 PHMRC records and
+        # 503 indicator columns (2026-09-27): elastic net through saga took 903 s per fit with the
+        # inputs scaled and 123 s without, against 1.3 s here, and scaling *lowered* agreement
+        # (0.396 scaled, 0.445 unscaled). Scaling a 0/1 indicator divides it by its standard
+        # deviation, so a rare one is multiplied by about ten and the penalty stops reaching it —
+        # the opposite of what a penalised fit is for. The neural net below keeps its scaler,
+        # because gradient descent does better with scaled inputs (0.389 against 0.375).
+        return LogisticRegression(solver="lbfgs", max_iter=5000, random_state=seed, **settings)
     if candidate.family == "random_forest":
         from sklearn.ensemble import RandomForestClassifier
 
