@@ -240,6 +240,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--malaria", default="h", choices=("h", "l", "v"), help="InterVA-5 malaria level"
     )
     p1.add_argument(
+        "--allow-missing-records",
+        action="store_true",
+        help="accept labelled records the engine returned no row for (they take the fallback)",
+    )
+    p1.add_argument(
         "--overwrite", action="store_true", help="replace a stored run and the work folder"
     )
 
@@ -270,6 +275,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--allow-unconverged",
         action="store_true",
         help="store a run that fails the convergence check (never for a result)",
+    )
+    p2.add_argument(
+        "--allow-missing-records",
+        action="store_true",
+        help="accept labelled records the engine returned no row for (they take the fallback)",
     )
     p2.add_argument(
         "--overwrite", action="store_true", help="replace a stored run and the work folder"
@@ -556,6 +566,16 @@ def _build_folds(
     print(f"wrote {csv_path} and {meta_path.name}, hash {assignment.hash}")
     print(coverage_report(assignment))
     return 0
+
+
+def _indicator_file_ids(path: str | Path) -> set[str]:
+    """The record ids in a WHO 2016 indicator file: its first column, ``ID``."""
+    with Path(path).open(encoding="utf-8", newline="") as fh:
+        reader = csv.reader(fh)
+        header = next(reader, [])
+        if not header or header[0] != "ID":
+            raise RunError(f"{path} is not a WHO 2016 indicator file: its first column is not ID")
+        return {row[0] for row in reader if row and row[0]}
 
 
 def _convert_who2016(
@@ -1101,9 +1121,20 @@ def _run_openva_arm(
                 mapping=mapping,
                 source=args.data,
                 out_of_scope=dataset.out_of_scope,
-                overwrite=True,
+                # Not unconditionally: the file must keep matching the run stored beside it.
+                overwrite=args.overwrite,
             )
             print(f"{len(table.rows)} records converted to WHO 2016 indicators: {indicators}")
+        absent = sorted(set(dataset.labelled_ids) - _indicator_file_ids(indicators))
+        if absent and not args.allow_missing_records:
+            # A stale or foreign indicator file would otherwise pass quietly: the records it lacks
+            # take the run's cause fractions, and only a count in the last line would show it.
+            raise RunError(
+                f"{indicators} has no row for {len(absent)} of the {len(dataset.labelled_ids)} "
+                f"labelled records, the first being {absent[0]}. It may come from another data "
+                "file or an older conversion, and the records it lacks would be scored by the "
+                "run's cause fractions. Convert again, or pass --allow-missing-records."
+            )
         start = time.perf_counter()
         config = make_config()
         output = openva.run_engine(
@@ -1158,7 +1189,8 @@ def _run_openva_arm(
     print(
         "probability dropped as outside the study population (neonatal and stillbirth "
         f"causes): mean {report.out_of_population_mass_mean:.4f}, "
-        f"most {report.out_of_population_mass_max:.4f}"
+        f"most {report.out_of_population_mass_max:.4f}; "
+        f"{report.out_of_population_top_records} record(s) had such a cause on top"
     )
     if arm.converged is False:
         print("STORED WITHOUT CONVERGENCE: this run is not a result (decision 4).")

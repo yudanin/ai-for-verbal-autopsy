@@ -350,13 +350,23 @@ importance over the fold's own test records, and McFadden's pseudo-R² against a
 predicts the training cause frequencies. Both are aggregates and both are stored in the run's
 `importance.json`, never in the prediction sets.
 
-**The arm is never handed a label for this.** It offers the runner a feature view — its matrix,
-the groups that must be permuted together, and a way back to probabilities — and the runner,
-which holds the reference causes, does the permuting and the scoring. An arm whose features have
-no meaningful names, such as an embedding, offers no view and reports the pseudo-R² only.
+**The arm is never handed a label for this**, and not by convention: the runner blinds the
+records it passes to an arm. Every subset handed to `fit`'s counterpart for scoring — `predict`
+and `feature_view` — carries `physician_cause=None`, so `data.truth` is empty whatever the arm
+tries to read. Labels reach an arm only as the explicit list of causes given to `fit`. The arm
+offers the runner a feature view — its matrix, the groups that must be permuted together, and a
+way back to probabilities — and the runner, which holds the reference causes, does the permuting
+and the scoring. An arm whose features have no meaningful names, such as an embedding, offers no
+view and reports the pseudo-R² only.
 
 Permutation moves a whole group, so an encoding that splits one question across several columns
-cannot be shuffled into a state that could not occur.
+cannot be shuffled into a state that could not occur. It can still move a question's answers onto
+records that would have skipped it, which is standard and is stated with the numbers
+(docs/pipelines.md).
+
+Both the fit's probabilities and the null's are smoothed towards uniform by 1e-3 before the
+pseudo-R² is taken, so the figure measures fit rather than how many hard zeros an arm emits; the
+smoothing and what it carried are recorded in `importance.json`.
 
 ## 7. Calibration *(M3)*
 

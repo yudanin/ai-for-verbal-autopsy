@@ -33,7 +33,7 @@ column shows the causes that algorithm actually assigned in their data:
 So P1 and P2 share this map. A name listed in one column only is still mapped for both arms:
 the target is the study cause S1 gives it, whichever algorithm produced it.
 
-### Three things a reader should know
+### Four things a reader should know
 
 1. **Six entries come from S3, not S1.** S1 gives no name in either column for Measles,
    Tetanus, Pertussis, Dengue fever, Ectopic pregnancy and Anaemia of pregnancy — most likely
@@ -42,7 +42,14 @@ the target is the study cause S1 gives it, whichever algorithm produced it.
 2. **Stroke and chronic obstructive pulmonary disease sit under Cardiac disease.** That is the
    anchor study's own harmonisation, carried over unchanged so our numbers can be compared
    with theirs.
-3. **S1's column is headed InterVA-4**, but its names match InterVA-5's list and the paper's
+3. **Congenital malformation sits under Other and unspecified maternal CoD.** S1 places it
+   there, and the map carries that over unchanged, for the same reason as Stroke and COPD. It is
+   the strangest of the three placements: a congenital malformation is a condition of the child,
+   not of the mother, and in a study of adult deaths the target category is where a death of a
+   newborn's mother would be counted. Read a prediction of this study cause as "an unspecified
+   maternal death", not as a malformation. If RHSP's own coding separates the two, the map has to
+   change and so does the comparison with the anchor study.
+4. **S1's column is headed InterVA-4**, but its names match InterVA-5's list and the paper's
    methods say InterVA-5.
 
 ### The map

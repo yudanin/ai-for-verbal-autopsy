@@ -21,7 +21,7 @@ import csv
 import math
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -147,6 +147,21 @@ class Dataset:
             label_space=self.label_space,
             questions=self.questions,
             records=tuple(self.records[self._index[r]] for r in ids),
+        )
+
+    def blind(self) -> Dataset:
+        """The same records with the physician's cause removed.
+
+        The runner hands arms a blind copy whenever it asks them to predict or to explain, so an
+        arm cannot read the reference cause of a record it is about to be scored on. Labels reach
+        a trained arm only as the ``labels`` argument of :meth:`va.pipelines.base.Pipeline.fit`,
+        which the runner supplies for the fit's own records and for those alone.
+        """
+        return Dataset(
+            label_space=self.label_space,
+            questions=self.questions,
+            records=tuple(replace(record, physician_cause=None) for record in self.records),
+            out_of_scope=self.out_of_scope,
         )
 
     def answers(self) -> np.ndarray:

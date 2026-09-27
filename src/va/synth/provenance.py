@@ -27,7 +27,7 @@ from typing import Any
 import numpy as np
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+from va.paths import REPO_ROOT
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -54,6 +54,11 @@ def git_state(repo: Path = REPO_ROOT) -> dict[str, Any]:
             return None
         return out.stdout.strip()
 
+    # git searches upward, so an enclosing repository would otherwise answer for this one and
+    # the manifest would name a commit that never held the generator.
+    top = run("rev-parse", "--show-toplevel")
+    if top is None or Path(top).resolve() != Path(repo).resolve():
+        return {"commit": None, "dirty": None}
     commit = run("rev-parse", "HEAD")
     status = run("status", "--porcelain")
     return {"commit": commit, "dirty": bool(status) if status is not None else None}

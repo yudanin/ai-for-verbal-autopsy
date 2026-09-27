@@ -74,6 +74,11 @@ class CauseMap:
             raise PipelineError(f"cannot read the cause map {path}: {exc}") from exc
         if not isinstance(content, dict) or not isinstance(content.get("map"), dict):
             raise PipelineError(f"{path} is not a cause map")
+        if not content.get("to_label_space", {}).get("id"):
+            raise PipelineError(f"{path} does not say which label space it maps to")
+        both = sorted(set(content["map"]) & set(content.get("out_of_study_population", ())))
+        if both:
+            raise PipelineError(f"{path} both maps and drops: {both}")
         return cls(
             id=str(content.get("id", path.stem)),
             version=str(content.get("version", "unset")),
@@ -106,6 +111,9 @@ class MappingReport:
     without_probability: int
     out_of_population_mass_mean: float
     out_of_population_mass_max: float
+    #: Records whose most probable engine cause is outside the study population. The map calls
+    #: such a record an error to report, so it is counted, not only averaged.
+    out_of_population_top_records: int
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -114,6 +122,7 @@ class MappingReport:
             "without_probability": self.without_probability,
             "out_of_population_mass_mean": self.out_of_population_mass_mean,
             "out_of_population_mass_max": self.out_of_population_mass_max,
+            "out_of_population_top_records": self.out_of_population_top_records,
         }
 
 
@@ -137,6 +146,11 @@ def map_probabilities(
             outside += output.probs[:, column]
         else:
             mapped[:, index[cause_map.map[cause]]] += output.probs[:, column]
+    outside_columns = [i for i, cause in enumerate(output.causes) if cause in out_of_population]
+    top_outside = 0
+    if outside_columns and len(output.record_ids):
+        top = np.argmax(output.probs, axis=1)
+        top_outside = int(np.isin(top, outside_columns).sum())
     totals = mapped.sum(axis=1)
     empty = totals <= 0
     mapped[~empty] /= totals[~empty, None]
@@ -146,6 +160,7 @@ def map_probabilities(
         without_probability=int(empty.sum()),
         out_of_population_mass_mean=float(outside.mean()) if len(outside) else 0.0,
         out_of_population_mass_max=float(outside.max()) if len(outside) else 0.0,
+        out_of_population_top_records=top_outside,
     )
     return mapped, report
 

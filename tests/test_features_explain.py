@@ -103,15 +103,44 @@ def test_top_groups_puts_the_largest_mean_first():
     assert top_groups(items)[0].spread == pytest.approx(0.05)
 
 
-def test_pseudo_r2_is_zero_at_the_prior_one_when_perfect_and_negative_when_worse():
+def test_pseudo_r2_is_zero_at_the_prior_high_when_perfect_and_negative_when_worse():
     prior = np.array([0.5, 0.5])
     truth = [0, 1, 0, 1]
     at_prior = np.tile(prior, (4, 1))
-    assert mcfadden_r2(at_prior, truth, prior) == pytest.approx(0.0)
+    assert mcfadden_r2(at_prior, truth, prior).value == pytest.approx(0.0)
     perfect = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 1.0]])
-    assert mcfadden_r2(perfect, truth, prior) == pytest.approx(1.0)
+    assert mcfadden_r2(perfect, truth, prior).value > 0.99  # smoothing keeps it just under 1
     backwards = np.array([[0.1, 0.9], [0.9, 0.1], [0.1, 0.9], [0.9, 0.1]])
-    assert mcfadden_r2(backwards, truth, prior) < 0.0
+    assert mcfadden_r2(backwards, truth, prior).value < 0.0
+
+
+def test_a_hard_zero_no_longer_decides_the_pseudo_r2():
+    """At the old 1e-12 floor one impossible record cost -27.6 of log-likelihood and set the
+    score. Smoothing both sides bounds that cost and reports how often it was needed."""
+    prior = np.full(34, 1 / 34)
+    truth = [0] * 20
+    good = np.zeros((20, 34))
+    good[:, 0] = 1.0
+    with_one_zero = good.copy()
+    with_one_zero[0] = 0.0
+    with_one_zero[0, 1] = 1.0  # that record's true cause gets exactly 0
+    whole = mcfadden_r2(good, truth, prior)
+    holed = mcfadden_r2(with_one_zero, truth, prior)
+    assert whole.records_without_probability == 0
+    assert holed.records_without_probability == 1
+    # One impossible record in twenty costs some of the score, but does not decide it.
+    assert holed.value > 0.5
+    assert whole.value - holed.value < 0.35
+
+
+def test_a_cause_missing_from_the_training_fold_is_counted_not_floored():
+    prior = np.array([0.5, 0.5, 0.0])  # the third cause never appears in training
+    truth = [2, 0]
+    probabilities = np.array([[0.1, 0.1, 0.8], [0.9, 0.05, 0.05]])
+    result = mcfadden_r2(probabilities, truth, prior)
+    assert result.records_missing_from_prior == 1
+    assert np.isfinite(result.value)
+    assert result.as_dict()["pseudo_r2_smoothing"] == result.smoothing
 
 
 def test_pseudo_r2_needs_a_record():

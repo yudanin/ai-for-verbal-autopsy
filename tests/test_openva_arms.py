@@ -81,6 +81,45 @@ def test_causes_that_share_a_target_are_added_and_the_row_is_renormalised(tmp_pa
     assert (report.records, report.without_probability) == (1, 0)
 
 
+def test_a_cause_outside_the_study_population_on_top_is_counted_not_only_averaged(tmp_path):
+    """Mean dropped mass hides the shape of the loss: a few records can have a neonatal cause as
+    their single most probable answer while the average stays small."""
+    cause_map = small_map(tmp_path, {TB: "HIV/AIDS/TB", "Malaria": "Malaria"})
+    output = engine_output(
+        ["r1", "r2", "r3"],
+        [TB, "Malaria", NEONATAL],
+        [[0.1, 0.1, 0.8], [0.9, 0.05, 0.05], [0.4, 0.5, 0.1]],
+    )
+    _, report = map_probabilities(output, cause_map, SPACE)
+    assert report.out_of_population_top_records == 1
+    assert report.out_of_population_mass_mean == pytest.approx(0.95 / 3)
+    assert report.as_dict()["out_of_population_top_records"] == 1
+
+
+def test_a_map_that_does_not_name_its_label_space_or_contradicts_itself_is_refused(tmp_path):
+    def write(content):
+        path = tmp_path / CAUSE_MAP_FILE
+        path.write_text(yaml.safe_dump(content), encoding="utf-8")
+        return path
+
+    write({"id": "m", "version": "0.0.1", "verified": False, "map": {TB: "HIV/AIDS/TB"}})
+    with pytest.raises(PipelineError, match="does not say which label space"):
+        CauseMap.load(CAUSE_MAP_FILE, tmp_path)
+
+    write(
+        {
+            "id": "m",
+            "version": "0.0.1",
+            "verified": False,
+            "to_label_space": {"id": SPACE.id},
+            "map": {TB: "HIV/AIDS/TB", NEONATAL: "Malaria"},
+            "out_of_study_population": [NEONATAL],
+        }
+    )
+    with pytest.raises(PipelineError, match="both maps and drops"):
+        CauseMap.load(CAUSE_MAP_FILE, tmp_path)
+
+
 def test_a_record_with_no_probability_gets_the_runs_cause_fractions(tmp_path):
     cause_map = small_map(tmp_path, {TB: "HIV/AIDS/TB", "Malaria": "Malaria"})
     output = engine_output(
@@ -190,9 +229,14 @@ def test_one_engine_run_fills_every_fold_and_the_holdout(tmp_path):
     assert sorted(scored) == sorted(set(ids) - set(assignment.holdout_ids))
 
 
-def test_va_run_p1_stores_the_run_and_logs_the_mapping(tmp_path, monkeypatch, capsys):
+def _p1_run(tmp_path, monkeypatch, *, skip_a_labelled_record=False):
+    """Scaffold a `va run p1`: a twin data file, folds, an indicator file and a fake engine.
+
+    With `skip_a_labelled_record` the engine answers for every record but one, as a stale
+    indicator file would. Returns the dataset and the command line, so a test can add flags
+    and call main itself.
+    """
     import va.engines.openva as openva
-    from va.cli import main
 
     data = write_data_file(tmp_path / "data.csv")
     dataset = load_dataset(data, SPACE)
@@ -203,25 +247,30 @@ def test_va_run_p1_stores_the_run_and_logs_the_mapping(tmp_path, monkeypatch, ca
         config=FoldConfig(n_outer=3, n_inner=2, holdout_fraction=0.2, label_space=SPACE.id),
     )
     folds, _ = write_folds(assignment, tmp_path / "folds_v1.csv")
+    left_out = {ids[0]} if skip_a_labelled_record else set()
     indicators = tmp_path / "who2016_indicators.csv"
-    indicators.write_text("ID\n", encoding="utf-8")
+    rows = "".join(f"{r}\n" for r in dataset.record_ids if r not in left_out)
+    indicators.write_text(f"ID\n{rows}", encoding="utf-8")
     shipped_causes = sorted(SHIPPED.map) + list(SHIPPED.out_of_study_population)
-    probs = np.full((len(dataset.record_ids), len(shipped_causes)), 1.0 / len(shipped_causes))
+    answered = tuple(r for r in dataset.record_ids if r not in left_out)
+    dropped = tuple(sorted(left_out))
+    probs = np.full((len(answered), len(shipped_causes)), 1.0 / len(shipped_causes))
 
     def fake_run_engine(indicator_file, config, work_dir, **kwargs):
         Path(work_dir).mkdir(parents=True, exist_ok=True)
         return engine_output(
-            dataset.record_ids,
+            answered,
             shipped_causes,
             probs,
+            dropped=dropped,
             meta={
                 "config": config.as_dict(),
                 "config_hash": "engine00",
                 "image": {"name": "va-openva:local"},
                 "input": {"records": len(dataset.record_ids)},
                 "output": {
-                    "records": len(dataset.record_ids),
-                    "dropped_records": 0,
+                    "records": len(answered),
+                    "dropped_records": len(dropped),
                     "causes": len(shipped_causes),
                     "zero_sum_rows": 0,
                     "rows_not_summing_to_one": 0,
@@ -248,6 +297,13 @@ def test_va_run_p1_stores_the_run_and_logs_the_mapping(tmp_path, monkeypatch, ca
         "--indicators",
         str(indicators),
     ]
+    return dataset, arguments
+
+
+def test_va_run_p1_stores_the_run_and_logs_the_mapping(tmp_path, monkeypatch, capsys):
+    from va.cli import main
+
+    dataset, arguments = _p1_run(tmp_path, monkeypatch)
     assert main(arguments) == 0
     printed = capsys.readouterr().out
     assert "stored P1" in printed and "UNVERIFIED" not in printed
@@ -264,6 +320,24 @@ def test_va_run_p1_stores_the_run_and_logs_the_mapping(tmp_path, monkeypatch, ca
     monkeypatch.setattr(base.CauseMap, "load", classmethod(lambda cls, *a, **k: unchecked))
     assert main([*arguments, "--overwrite"]) == 0
     assert "UNVERIFIED cause map" in capsys.readouterr().out
+
+
+def test_an_indicator_file_that_misses_labelled_records_is_refused(tmp_path, monkeypatch, capsys):
+    """A stale or foreign indicator file leaves records for the fallback to answer. That is a
+    silent loss of a whole arm's worth of prediction, so the run stops before the engine starts,
+    unless it is allowed."""
+    from va.cli import main
+
+    _, arguments = _p1_run(tmp_path, monkeypatch, skip_a_labelled_record=True)
+    assert main(arguments) == 1
+    assert "may come from another data file" in capsys.readouterr().err
+
+    assert main([*arguments, "--allow-missing-records"]) == 0
+    printed = capsys.readouterr().out
+    assert "stored P1" in printed
+    [log_path] = (tmp_path / "results").glob("P1/*/*/p1.json")
+    log = json.loads(log_path.read_text(encoding="utf-8"))
+    assert log["labelled_records_without_a_row_of_their_own"] == 1
 
 
 class _Records:
@@ -329,7 +403,7 @@ def test_va_run_p2_stores_the_sampler_settings_and_the_convergence_result(
     )
     folds, _ = write_folds(assignment, tmp_path / "folds_v1.csv")
     indicators = tmp_path / "who2016_indicators.csv"
-    indicators.write_text("ID\n", encoding="utf-8")
+    indicators.write_text("ID\n" + "".join(f"{r}\n" for r in dataset.record_ids), encoding="utf-8")
     causes = sorted(SHIPPED.map) + list(SHIPPED.out_of_study_population)
     probs = np.full((len(dataset.record_ids), len(causes)), 1.0 / len(causes))
     seen = {}
@@ -428,7 +502,7 @@ def test_va_run_p2_asks_the_engine_for_convergence_unless_told_otherwise(
     )
     folds, _ = write_folds(assignment, tmp_path / "folds_v1.csv")
     indicators = tmp_path / "who2016_indicators.csv"
-    indicators.write_text("ID\n", encoding="utf-8")
+    indicators.write_text("ID\n" + "".join(f"{r}\n" for r in dataset.record_ids), encoding="utf-8")
     code = main(
         [
             "run",

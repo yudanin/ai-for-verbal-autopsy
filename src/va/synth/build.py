@@ -12,12 +12,14 @@ Run it as ``va synth format-twin --out <folder>``.
 from __future__ import annotations
 
 import csv
-import math
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+import yaml
+
+from va.paths import REPO_ROOT, InsideRepositoryError, refuse_inside_repository
 from va.population import age_band, in_scope
 from va.synth.indicators import (
     ABSENT,
@@ -52,7 +54,6 @@ from va.synth.narratives import (
 )
 from va.synth.narratives import DEFAULT_MISSING_RATE as DEFAULT_NARRATIVE_MISSING_RATE
 from va.synth.provenance import (
-    REPO_ROOT,
     Check,
     InputArtifact,
     Manifest,
@@ -83,7 +84,7 @@ from va.synth.skeleton import (
 from va.synth.study_shape import SEXES, SHAPE_FILE, StudyShape, load_study_shape
 
 GENERATOR = "format-twin"
-GENERATOR_VERSION = "2.0.0"
+GENERATOR_VERSION = "2.1.0"
 DEFAULT_SEED = 20260913
 
 #: One row per death, laid out like IHME's gold-standard file: context columns, one column per
@@ -97,7 +98,8 @@ TRUTH_FILE = "generator_truth.csv"
 TRUTH_INDICATOR_FILE = "generator_indicators.csv"
 
 #: Files a pipeline may read. The generator's files are deliberately not among them.
-VISIBLE_FILES = (DATA_FILE, CODEBOOK_FILE, INDICATOR_FILE, "manifest.yaml")
+MANIFEST_FILE = "manifest.yaml"
+VISIBLE_FILES = (DATA_FILE, CODEBOOK_FILE, INDICATOR_FILE, MANIFEST_FILE)
 TRUTH_FILES = (TRUTH_FILE, TRUTH_INDICATOR_FILE)
 
 STUDY = "format-twin"
@@ -142,6 +144,38 @@ class BuildConfig:
     negation_rate: float = DEFAULT_NEGATION_RATE
 
 
+def _clear_previous_build(out: Path) -> None:
+    """Delete what an earlier build wrote, so nothing stale survives an overwrite.
+
+    Writing over the files is not enough: a file an older version produced and this one does not
+    survives beside the new manifest, which does not list it, and a reader cannot tell it is old.
+    The previous manifest names its own outputs, so it says exactly what may be deleted. Anything
+    else in the folder is someone's, not a build's, and the overwrite is refused rather than
+    guessing.
+    """
+    manifest = out / MANIFEST_FILE
+    if not manifest.is_file():
+        raise BuildError(
+            f"{out} has files in it but no {MANIFEST_FILE}, so it is not an earlier build and its "
+            "contents will not be deleted. Empty it yourself, or build into another folder."
+        )
+    previous = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+    written = {
+        str(output["file"])
+        for output in previous.get("outputs", [])
+        if isinstance(output, dict) and output.get("file")
+    }
+    mine = written | {MANIFEST_FILE, "README.md"}
+    strangers = sorted(p.name for p in out.iterdir() if p.name not in mine)
+    if strangers:
+        raise BuildError(
+            f"{out} holds file(s) that {MANIFEST_FILE} does not account for: "
+            f"{', '.join(strangers)}. Empty it yourself, or build into another folder."
+        )
+    for name in sorted(mine):
+        (out / name).unlink(missing_ok=True)
+
+
 def build_format_twin(
     out_dir: str | Path,
     config: BuildConfig | None = None,
@@ -152,14 +186,15 @@ def build_format_twin(
 ) -> Manifest:
     """Build, write and check the format twin. Returns the manifest it wrote."""
     config = config or BuildConfig()
-    out = Path(out_dir).resolve()
-    if out == REPO_ROOT or REPO_ROOT in out.parents:
-        raise BuildError(
-            f"{out} is inside the repository. Record-level data, synthetic included, is written "
-            "outside it (DATA_POLICY.md)."
-        )
-    if out.exists() and any(out.iterdir()) and not overwrite:
-        raise BuildError(f"{out} already has files in it; pass overwrite=True to replace them")
+    try:
+        out = refuse_inside_repository(out_dir, "The format twin, synthetic included,")
+    except InsideRepositoryError as exc:
+        # One guard for every writer, so a second clone or a worktree is refused here too.
+        raise BuildError(str(exc)) from exc
+    if out.exists() and any(out.iterdir()):
+        if not overwrite:
+            raise BuildError(f"{out} already has files in it; pass overwrite=True to replace them")
+        _clear_previous_build(out)
     out.mkdir(parents=True, exist_ok=True)
 
     shape = load_study_shape()
@@ -220,7 +255,7 @@ def build_format_twin(
         outputs=outputs,
         checks=checks,
     )
-    manifest.write(out / "manifest.yaml")
+    manifest.write(out / MANIFEST_FILE)
     (out / "README.md").write_text(_readme(manifest), encoding="utf-8")
     return manifest
 
@@ -467,10 +502,9 @@ def run_checks(
     n = len(narratives)
     missing = sum(1 for x in narratives if x.text is None)
     p = config.narrative_missing_rate
-    tolerance = 3 * math.sqrt(p * (1 - p) / n) + 0.005 if n else 0
     add(
-        "share of records without a narrative is near the parameter",
-        abs(missing / n - p) <= tolerance,
+        "records without a narrative are the parameter's share exactly",
+        missing == round(p * n),
         f"{missing}/{n} missing, parameter {p}",
     )
 
@@ -650,7 +684,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"  {mark} {check.name}{f' — {check.detail}' if check.detail else ''}")
     for output in manifest.outputs:
         print(f"  wrote {output.file}: {output.rows} rows")
-    print(f"manifest: {Path(args.out) / 'manifest.yaml'}")
+    print(f"manifest: {Path(args.out) / MANIFEST_FILE}")
     return 0 if manifest.all_checks_passed else 1
 
 
