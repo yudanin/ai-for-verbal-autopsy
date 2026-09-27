@@ -7,7 +7,7 @@ build`` writes the run viewer from it (docs/run-viewer.md).
     va --version
     va labels list
     va labels show phmrc_adult_gs34
-    va labels verify phmrc_adult_gs34 --data <csv> --column gs_reporting
+    va labels verify phmrc_adult_gs34 --data <csv> --column gs_text34
     va labels verify rakai_study34 --data <csv> --column physician_cause --ignore Undetermined
     va folds build --data <data file> --label-space rakai_study34 --out <folder>/folds_v1.csv
     va folds show <path>/folds_v1.csv

@@ -96,7 +96,7 @@ Four properties, and why each is there:
 | Property | Why |
 |---|---|
 | **Grouped** — duplicates and near-duplicates share a `group` and always land in the same fold | A near-duplicate split across the boundary lets a model train on a record's twin and score its sibling. It raises every arm's number and looks like success; no metric would reveal it |
-| **Stratified** — causes spread across folds as evenly as the counts allow | With the 34-cause study list (`rakai_study34`) and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there. (`phmrc_adult_gs34` is a different 34-cause list, for the PHMRC stand-in data.) |
+| **Stratified** — causes spread across folds as evenly as the counts allow | With the 34-cause study list (`rakai_study34`) and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there. (`phmrc_adult_gs34` is a different 34-cause list, for the PHMRC data.) |
 | **Nested** — 5 inner folds per outer fold, written into the file, not regenerated at run time | An inner split that is not in the hashed artifact is not reproducible |
 | **Hashed** — over the assignment *and* the configuration | A changed knob is a changed scheme. Reading a file whose assignment or configuration no longer matches its recorded hash is refused, because every result produced against the old hash has stopped being comparable. A change to how the hash is computed takes a new fold-file version, so an older file is refused by its version instead |
 
