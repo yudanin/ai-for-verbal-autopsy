@@ -1,0 +1,49 @@
+version: 2
+hash: 009a14fe819a94a7
+n_records: 5650
+n_holdout: 1131
+config:
+  n_outer: 5
+  n_inner: 5
+  holdout_fraction: 0.2
+  seed: 0
+  public_strata: true
+  label_space: phmrc_adult_gs34
+thin_strata: {}
+holdout_missing_strata: []
+mixed_groups: []
+stratum_names:
+- AIDS
+- Acute Myocardial Infarction
+- Asthma
+- Bite of Venomous Animal
+- Breast Cancer
+- COPD
+- Cervical Cancer
+- Cirrhosis
+- Colorectal Cancer
+- Diabetes
+- Diarrhea/Dysentery
+- Drowning
+- Epilepsy
+- Esophageal Cancer
+- Falls
+- Fires
+- Homicide
+- Leukemia/Lymphomas
+- Lung Cancer
+- Malaria
+- Maternal
+- Other Cardiovascular Diseases
+- Other Infectious Diseases
+- Other Injuries
+- Other Non-communicable Diseases
+- Pneumonia
+- Poisonings
+- Prostate Cancer
+- Renal Failure
+- Road Traffic
+- Stomach Cancer
+- Stroke
+- Suicide
+- TB

@@ -1,0 +1,165 @@
+# Decisions
+
+A decision is a choice that the code, the docs or a result depends on, and that a reader could
+reasonably have expected to go the other way. This file is the register: what was decided, when,
+why, and what it replaced.
+
+**Cite decisions by slug, not by number.** Numbers have been used by three different series and
+two of them collide:
+
+| Cited as | In | Means |
+|---|---|---|
+| "decision 1" | `docs/pipelines.md` | Both A6 variants stay in the H1 family |
+| "decision 1" | the 2026-09-16 P1/P2 handoff | Build a WHO 2012 → WHO 2016 converter |
+| "decision 3" | `docs/pipelines.md` | The pairing is part of the configuration A6 selection chooses |
+| "decision 3" | the 2026-09-16 P1/P2 handoff | Pass `seed=` to `codeVA()`, because `set.seed()` does not reach the Java sampler |
+
+So "decision 3" alone does not identify anything. Each entry below carries a slug, and the numbers
+it has been cited as are recorded beside it. When you touch a citation in the code or the docs,
+change it to the slug.
+
+**Not every decision is here yet.** PR #1 closed 27 decisions, five before the review and the rest
+during it, and their reasons were written into `HARNESS.md` §6, `docs/pipelines.md` and the README
+table rather than into a register. Those are still the operative text. Entries are folded in here as
+they are touched; nothing is restated from memory.
+
+---
+
+## Open
+
+| Slug | Question | Where it stands |
+|---|---|---|
+| `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
+| `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16) |
+| `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
+
+---
+
+## Taken
+
+### `phmrc-conventional-arms-train` — P1 and P2 on PHMRC run openVA's PHMRC mode, trained per fold
+
+**2026-09-27.** On PHMRC data, P1 and P2 use `codeVA(data.type = "PHMRC", data.train = …,
+causes.train = …, phmrc.type = "adult")`, fitted on each outer fold's training records and
+predicting that fold's test records. They therefore **train**: `Capabilities.trains = True`.
+
+*Why.* The point of P1 and P2 is a conventional baseline — the standard tooling, faithfully
+applied. On PHMRC data the standard tooling trains: openVA's supported path for PHMRC input
+requires `data.train`, and for `model = "InterVA"` it calls `interVA_train` rather than the
+built-in knowledge base. The untrained knowledge-base path exists for WHO-instrument data, which
+PHMRC is not, and every PHMRC-native method (Tariff, InSilicoVA, NBC) trains on the gold standard
+for the same reason.
+
+*What was tried first, and why it was rejected.* pyCrossVA ships a PHMRC short-form to InterVA-5
+mapping, which would have kept the arms untrained. Our converter reproduces it exactly — all
+1,987,744 cells of the 5,647-record conversion match pyCrossVA's own output — but the mapping is
+defective on PHMRC's published data: duration rules fire on `0`, which is how "no symptom" is
+written, so "born before the eighth month" is yes for 98.7% of adult deaths and "stiff neck under
+a week" for 97.3%; `i199a` reads the not-applicable code 9 as an answer, yes for 72.1%; and
+`i098o` duplicates `i077o`, so every injury is called accidental. P1 through that path scores
+13.5% top-1 agreement and 0.328 CSMF accuracy, putting Road Traffic on 31% of records at median
+probability 0.999. Blanking `i098o` moves it to 15.7% and leaves the rest degenerate. Repairing
+the mapping ourselves would have made the baseline our own work rather than standard tooling, and
+a baseline nobody would defend is not worth beating. The measurements are in
+`docs/who2016-conversion.md`.
+
+*What it supersedes.*
+
+- The 2026-09-16 design "one engine run per arm, over all in-scope records", whose reason was that
+  InSilicoVA estimates cause fractions jointly, so per-fold runs give a record different vectors
+  depending on its fold. That is true, and it is a property every trained arm already has; on
+  PHMRC there is no untrained alternative. It still holds for WHO-instrument data.
+- `openva-interva5-who-format` (cited as decision 4) **for PHMRC data only**: the built-in
+  knowledge base is not used in PHMRC mode.
+
+*What it costs.* 31 engine runs per arm — 5 outer fits, 25 inner fits for the out-of-fold matrix
+that a meta-learner needs, and one holdout fit. Measured on this data, **P1 takes 1.6 minutes** for
+all 31: `interVA_train` fits in a fraction of a second, and the per-run cost is the container and
+the conversion, not the model. (An earlier estimate of two hours came from timing InterVA-5's
+knowledge-base mode over the whole file, which is a different computation.) P2 samples, so it will
+be slower; it has not been timed yet.
+
+*What it scores.* P1 through this mode, on the 5,650-record PHMRC file: agreement **0.277** on the
+pooled outer folds and 0.272 on the holdout, CSMF accuracy **0.653** and 0.638. Through the
+rejected WHO 2016 route the same arm scored 0.135 and 0.328.
+
+*What stays true.* The arms remain conventional (`is_conventional = True`): no configuration is
+selected, nothing is tuned, and the engine never sees a test record's label. On WHO-instrument
+data, including RHSP's, P1 and P2 remain untrained.
+
+### `openva-interva5-who-format` — P1 runs InterVA-5 on WHO 2016 indicators
+
+**2026-09-16.** Cited as decision 4. `codeVA` refuses WHO 2012 input to InterVA-5 with a hard
+`stop()`, so P1 converts WHO 2012 answers to WHO 2016 indicators with pyCrossVA's
+`2012WHO_to_InterVA5` mapping and runs InterVA-5's built-in knowledge base. Superseded for PHMRC
+data by `phmrc-conventional-arms-train`.
+
+### `insilicova-convergence` — a run that has not converged is not a result
+
+**2026-09-16.** Cited as decision 4 in `src/va/pipelines/p2_insilicova.py` and
+`docs/pipelines.md`. Each cause whose mean CSMF is above the threshold is checked with
+`InSilicoVA::csmf.diag(test = "heidel")`. A run that fails is not stored unless
+`--allow-unconverged` is given, and is then marked as not a result. A longer chain is a new
+configuration, not a repair of the old one.
+
+### `insilicova-seed` — the seed is passed to `codeVA()`
+
+**2026-09-16.** Cited as decision 3 in the P1/P2 handoff. InSilicoVA's sampler runs in Java, so
+R's `set.seed()` does not reach it. The smoke test checks that the same seed repeats exactly and a
+different seed does not.
+
+### `engine-drop-fallback` — a record the engine cannot answer gets the run's cause fractions
+
+**2026-09-16.** Cited as D1. A record the engine dropped, or returned all zeros for, is given the
+run's own cause fractions after mapping, and the count is reported. On PHMRC mode the fractions
+come from the fold's own run.
+
+### `no-narrative-prior` — a record with nothing to read gets its fit's training cause frequencies
+
+Cited as decision 3A. P4.1 gives a record with no narrative the training cause frequencies of its
+own fit, and P3 does the same for a record that answered no question. Such a record takes no part
+in fitting.
+
+### `a6-selection-rule` — configuration is selected on development folds by agreement, constrained by CSMF
+
+Cited as decision 1 and decision 3 in `docs/pipelines.md`: each A6 variant's configuration is
+selected by individual-level agreement among configurations whose CSMF accuracy is within 5
+percentage points of the comparator's, and both A6 variants stay in the H1 family. P6.1's pairing
+is part of the configuration that rule chooses.
+
+### `holdout-fraction` — the holdout is a fifth of the labelled records
+
+**2026-09-14.** Cited as decision 27. Pre-registered, with one final pick and fit on it
+(cited as decision 26).
+
+### `engine-versions` — the image is pinned
+
+**2026-09-16, revised 2026-09-27.** Originally: package, JDK and openVA versions are not pinned;
+every run records what it loaded. Revised after review finding #7.5 — the base image is pinned by
+digest and the R packages by a dated snapshot, and runs still record what they loaded. The JDK is
+still not pinned to a version.
+
+### `mit-licence-boundary` — GPL code never enters this repository
+
+**2026-09-16.** Cited as decisions 6 and 7. Nilesh's scripts were resubmitted under MIT and
+recreated here; openVA, InterVA5, InSilicoVA and pyCrossVA are GPL and are installed or downloaded
+at run time, never copied in. Their mapping files are pinned by SHA-256 and cached outside the
+repository.
+
+### `two-platforms` — the harness runs on Windows and macOS
+
+**2026-09-16.** Cited as decision 8. Nilesh is on Windows, Michael on macOS, so the engine adapter
+is tested on both in CI with a stand-in for `docker`.
+
+### `phmrc-age-field` — `g5_04a` is the PHMRC age
+
+**2026-09-27.** The joined file's `age_years` comes from `g5_04a`, the structured age that IHME's
+2020 release also publishes and that the join is corroborated on, not from `g1_07a`. The two differ
+for about a fifth of records, mostly by 1 to 5 years, and `g1_07a` remains what openVA's own age
+symptom reads. Under `g5_04a` the harness reads 5,650 of the 5,798 rows.
+
+### `phmrc-label-space-verified` — the 34-cause list is read off the data
+
+**2026-09-27.** `phmrc_adult_gs34` v0.2.0 replaces `Other Cancers`, which no adult record carries
+at the 34-cause level, with `Other Injuries`, which 103 carry. The list is now verified against
+IHME's published file and against the joined file.

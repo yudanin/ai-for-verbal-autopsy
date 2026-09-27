@@ -1,5 +1,13 @@
 # Cause maps
 
+**Not every arm needs one.** A map exists because an engine answers in its own cause list. On PHMRC
+data, openVA's PHMRC mode is trained on the study's own causes and answers in them, so P1 and P2
+use **no map at all** there. The maps below are for the WHO 2016 route:
+`who2016_to_rakai_study34.yaml` for the anchor study's list, and
+`who2016_to_phmrc_adult_gs34.yaml` for PHMRC's — the second built for a route that measurement
+then rejected ([who2016-conversion.md](who2016-conversion.md)), and kept because it documents what
+that route would have scored.
+
 A cause map turns an engine's cause list into a label space's. It is a hash-pinned artifact,
 like a label space: the map's hash is part of an arm's configuration hash, so a stored run
 always says which map produced it, and changing the map means the arm must run again.

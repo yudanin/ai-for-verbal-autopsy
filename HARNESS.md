@@ -57,8 +57,14 @@ Three tiers, plus deployment. Nested CV: the inner loop selects, the outer loop 
 record *i*, stitched across inner folds by `contract.stack_oof()`. It is the only input a
 meta-learner (P6.1, P7) may train on, enforced by `pipelines.require_oof()`.
 
-P1/P2 need no out-of-fold treatment: they do not train on our labels. That is what
-`Capabilities.trains=False` declares, and it is a claim the harness reads, not a comment.
+**Whether P1/P2 train depends on the data.** On WHO-instrument data they do not: InterVA-5's
+built-in knowledge base needs no labels, so they need no out-of-fold treatment, and
+`Capabilities.trains=False` declares it. On PHMRC data there is no such mode — openVA's PHMRC path
+requires training records and fits `interVA_train` — so the arms there are
+`Capabilities.trains=True`, are fitted per fold like any other trained arm, and do get out-of-fold
+sets (`va/pipelines/openva_phmrc.py`, docs/decisions.md `phmrc-conventional-arms-train`). Either
+way the declaration is a claim the harness reads, not a comment: a `trains=False` arm handed labels
+raises, and a `trains=True` arm is refitted inside every fold the runner asks for.
 
 Standard phrasing for tables and cards: *selected on development folds (tuning/selection
 data) via nested cross-validation.*

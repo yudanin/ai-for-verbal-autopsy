@@ -107,8 +107,8 @@ const FAMILY_NAMES = {
 };
 // What each pipeline is, from docs/pipelines.md.
 const PIPELINES = {
-  "P1": { title: "InterVA", text: "InterVA-5 through openVA with the anchor study's settings. It emits full probability vectors and does not train on our labels." },
-  "P2": { title: "InSilicoVA", text: "InSilicoVA-v1.4 through openVA with the same settings, also emitting full probability vectors." },
+  "P1": { title: "InterVA", text: "InterVA through openVA, emitting full probability vectors. On WHO-instrument data it uses InterVA-5's built-in knowledge base and trains on nothing. On PHMRC data openVA has no such mode: it fits interVA_train on each fold's training records, so there the arm trains, while still selecting no configuration." },
+  "P2": { title: "InSilicoVA", text: "InSilicoVA-v1.4 through openVA, also emitting full probability vectors, with the same two modes as P1: untrained on WHO-instrument data, fitted per fold on PHMRC data." },
   "P3": { title: "Structured supervised", text: "A classifier on the coded responses. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P4.1": { title: "Frozen embedding + classifier", text: "Embeddings of the narrative unchanged during training + classifier. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P4.2": { title: "LoRA-tuned LLM classifier", text: "A QLoRA fine-tune of the pinned local model, with the output held to the cause list." },

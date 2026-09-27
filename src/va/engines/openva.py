@@ -74,6 +74,23 @@ PRIOR_LEVELS = ("h", "l", "v")
 
 #: Files of a work folder.
 INPUT_FILE = "input/who2016_indicators.csv"
+#: PHMRC mode writes the questionnaire itself, and the training records beside it.
+PHMRC_INPUT_FILE = "input/phmrc_test.csv"
+PHMRC_TRAIN_FILE = "input/phmrc_train.csv"
+#: openVA's data types this adapter drives. PHMRC input trains; see :class:`EngineConfig`.
+WHO2016, PHMRC = "WHO2016", "PHMRC"
+DATA_TYPES = (WHO2016, PHMRC)
+PHMRC_MODULES = ("adult", "child", "neonate")
+#: How PHMRC durations become binary symptoms. openVA's `ConvertData.phmrc` calls this `cutoff`
+#: and takes "default" (PHMRC's published thresholds) or "adapt" (thresholds picked from the causes
+#: of every record passed in). Only "default" is allowed here: "adapt" reads the causes of the test
+#: records too, so it cannot be used across a fold boundary.
+#:
+#: Note that `codeVA`'s own `convert.type` argument does **not** reach this function — its
+#: parameter is `cutoff`, so `convert.type` falls into `...` and is silently ignored on PHMRC
+#: input. The adapter passes `cutoff` itself.
+CUTOFF = "default"
+CUTOFFS = (CUTOFF,)
 CONFIG_FILE = "config.json"
 LOG_FILE = "engine.log"
 META_FILE = "engine.json"
@@ -141,6 +158,12 @@ class InSilicoVASettings:
             raise EngineError("InSilicoVA conv_csmf must be between 0 and 1")
 
 
+def _mode_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    """Take the mode keys out of a settings dict, leaving the model's own settings behind."""
+    keys = ("data_type", "phmrc_type", "cutoff")
+    return {key: settings.pop(key) for key in keys if key in settings}
+
+
 @dataclass(frozen=True)
 class EngineConfig:
     """One model and its settings. Its hash, with the scripts' hash, identifies a run."""
@@ -148,6 +171,11 @@ class EngineConfig:
     model: str
     interva5: InterVA5Settings | None = None
     insilicova: InSilicoVASettings | None = None
+    #: ``WHO2016`` reads indicators and uses the built-in knowledge base; ``PHMRC`` reads the PHMRC
+    #: questionnaire and **trains** on the records the caller supplies.
+    data_type: str = WHO2016
+    phmrc_type: str | None = None
+    cutoff: str | None = None
 
     def __post_init__(self) -> None:
         if self.model not in MODELS:
@@ -155,21 +183,61 @@ class EngineConfig:
         wanted = self.model == INTERVA5
         if (self.interva5 is not None) != wanted or (self.insilicova is not None) == wanted:
             raise EngineError(f"{self.model} takes its own settings and only those")
+        if self.data_type not in DATA_TYPES:
+            raise EngineError(f"data_type must be one of {DATA_TYPES}, got {self.data_type!r}")
+        phmrc = self.data_type == PHMRC
+        if phmrc:
+            if self.phmrc_type not in PHMRC_MODULES:
+                raise EngineError(f"phmrc_type must be one of {PHMRC_MODULES}")
+            if self.cutoff not in CUTOFFS:
+                raise EngineError(
+                    f"cutoff must be {CUTOFF!r}: openVA's 'adapt' picks its thresholds from the "
+                    "causes of every record it is given, test records included, so it cannot be "
+                    "used inside a fold"
+                )
+        elif self.phmrc_type is not None or self.cutoff is not None:
+            raise EngineError("phmrc_type and cutoff belong to PHMRC input only")
+
+    @property
+    def trains(self) -> bool:
+        """Whether this configuration fits a model to training records the caller supplies."""
+        return self.data_type == PHMRC
 
     @classmethod
     def for_interva5(cls, **settings: Any) -> EngineConfig:
-        return cls(model=INTERVA5, interva5=InterVA5Settings(**settings))
+        mode = _mode_settings(settings)
+        return cls(model=INTERVA5, interva5=InterVA5Settings(**settings), **mode)
 
     @classmethod
     def for_insilicova(cls, **settings: Any) -> EngineConfig:
-        return cls(model=INSILICOVA, insilicova=InSilicoVASettings(**settings))
+        mode = _mode_settings(settings)
+        return cls(model=INSILICOVA, insilicova=InSilicoVASettings(**settings), **mode)
+
+    @classmethod
+    def for_phmrc(
+        cls,
+        model: str,
+        *,
+        phmrc_type: str = "adult",
+        cutoff: str = CUTOFF,
+        **settings: Any,
+    ) -> EngineConfig:
+        """A configuration that trains on PHMRC questionnaire records."""
+        maker = cls.for_interva5 if model == INTERVA5 else cls.for_insilicova
+        return maker(data_type=PHMRC, phmrc_type=phmrc_type, cutoff=cutoff, **settings)
 
     def settings(self) -> dict[str, Any]:
         return asdict(self.interva5 if self.model == INTERVA5 else self.insilicova)
 
     def as_dict(self) -> dict[str, Any]:
         key = "interva5" if self.model == INTERVA5 else "insilicova"
-        return {"model": self.model, key: self.settings()}
+        out: dict[str, Any] = {"model": self.model, key: self.settings()}
+        if self.data_type != WHO2016:
+            # Only when it is not the default, so every stored WHO 2016 run keeps its hash.
+            out["data_type"] = self.data_type
+            out["phmrc_type"] = self.phmrc_type
+            out["cutoff"] = self.cutoff
+        return out
 
     def hash(self, scripts_sha256: str) -> str:
         payload = json.dumps({"config": self.as_dict(), "scripts": scripts_sha256}, sort_keys=True)
@@ -305,8 +373,16 @@ def run_engine(
     require_convergence: bool = True,
     platform_name: str = sys.platform,
     engine_dir: Path = ENGINE_DIR,
+    train: str | Path | None = None,
+    cause_column: str | None = None,
 ) -> EngineOutput:
-    """Run one model over a WHO 2016 indicator file. Everything is written under ``work_dir``."""
+    """Run one model over the records in ``indicators``. Everything is written under ``work_dir``.
+
+    With a WHO 2016 configuration that file holds indicators and the engine uses its built-in
+    knowledge base. With a PHMRC configuration it holds the questionnaire itself, ``train`` holds
+    the training records and ``cause_column`` names their cause, and the engine **fits a model** to
+    them: keep ``train`` inside one fold's training records, or the run has seen the test set.
+    """
     work = _prepare_work_dir(work_dir, overwrite)
     scripts = scripts_sha256(engine_dir)
     info = image_info(image, runner=runner)
@@ -316,16 +392,43 @@ def run_engine(
             "rebuild it with `va openva build`"
         )
 
+    if config.trains != (train is not None):
+        raise EngineError(
+            "a PHMRC configuration needs training records and a WHO 2016 one takes none"
+        )
     source = Path(indicators)
     input_ids = _read_input_ids(source)
-    target = work / INPUT_FILE
+    input_name = PHMRC_INPUT_FILE if config.trains else INPUT_FILE
+    target = work / input_name
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, target)
     container_config = {
         **config.as_dict(),
-        "input": f"{CONTAINER_WORK}/{INPUT_FILE}",
+        "input": f"{CONTAINER_WORK}/{input_name}",
         "output_dir": f"{CONTAINER_WORK}/{OUTPUT_DIR}",
     }
+    training: dict[str, Any] | None = None
+    if train is not None:
+        if not cause_column:
+            raise EngineError("PHMRC training records need the name of their cause column")
+        train_source = Path(train)
+        train_target = work / PHMRC_TRAIN_FILE
+        shutil.copyfile(train_source, train_target)
+        container_config["train"] = f"{CONTAINER_WORK}/{PHMRC_TRAIN_FILE}"
+        container_config["cause_column"] = cause_column
+        train_ids = _read_input_ids(train_source)
+        overlap = sorted(set(train_ids) & set(input_ids))
+        if overlap:
+            raise EngineError(
+                f"{len(overlap)} record(s) are in both the training and the input file, the first "
+                f"being {overlap[0]}: a fit must not see the records it will be scored on"
+            )
+        training = {
+            "file": train_source.name,
+            "sha256": sha256_file(train_target),
+            "records": len(train_ids),
+            "cause_column": cause_column,
+        }
     (work / CONFIG_FILE).write_text(json.dumps(container_config, indent=2), encoding="utf-8")
 
     started = dt.datetime.now(dt.UTC)
@@ -368,6 +471,7 @@ def run_engine(
             "sha256": sha256_file(target),
             "records": len(input_ids),
         },
+        **({"training": training} if training else {}),
         "output": {
             "probabilities_sha256": sha256_file(work / PROBABILITIES_FILE),
             "records": len(ids),

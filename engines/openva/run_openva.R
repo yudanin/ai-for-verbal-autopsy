@@ -8,10 +8,24 @@
 #
 # config.json:
 #     model        "InterVA5" or "InSilicoVA"
-#     input        WHO 2016 indicator CSV: ID, then InterVA-5's 353 indicators, coded y / n / .
+#     data_type    "WHO2016" (default) or "PHMRC"
+#     input        the records to code. WHO2016: ID, then InterVA-5's 353 indicators, coded
+#                  y / n / . — PHMRC: ID, then the PHMRC questionnaire's own columns
+#     train        PHMRC only: the training records, ID, the cause column, then the same
+#                  questionnaire columns. openVA converts train and test together, so the
+#                  thresholds come from the training records
+#     cause_column PHMRC only: the name of the cause column in `train`
+#     phmrc_type   PHMRC only: "adult", "child" or "neonate"
+#     cutoff       PHMRC only: "default", PHMRC's published thresholds. codeVA's own
+#                  `convert.type` never reaches ConvertData.phmrc — that function's parameter is
+#                  `cutoff`, so convert.type falls into `...` — which is why this is passed by name
 #     output_dir   folder for the files below
 #     interva5     {"hiv": "h"|"l"|"v", "malaria": "h"|"l"|"v"}
 #     insilicova   {"nsim", "burnin", "thin", "seed", "conv_csmf"}
+#
+# On PHMRC input openVA trains: `model = "InterVA"` runs interVA_train, not the built-in knowledge
+# base, so this mode is a fitted model and the caller must keep it inside one fold's training
+# records (docs/decisions.md, phmrc-conventional-arms-train).
 #
 # Writes to output_dir:
 #     probabilities.csv   ID, then one column per engine cause: getIndivProb(), full precision
@@ -52,6 +66,16 @@ for (key in c("model", "input", "output_dir")) {
 if (!config$model %in% c("InterVA5", "InSilicoVA")) {
   fail("model must be 'InterVA5' or 'InSilicoVA', got '", config$model, "'")
 }
+data_type <- if (is.null(config$data_type)) "WHO2016" else config$data_type
+if (!data_type %in% c("WHO2016", "PHMRC")) {
+  fail("data_type must be 'WHO2016' or 'PHMRC', got '", data_type, "'")
+}
+if (data_type == "PHMRC") {
+  for (key in c("train", "cause_column", "phmrc_type", "cutoff")) {
+    if (is.null(config[[key]])) fail("PHMRC input needs config.", key)
+  }
+  if (!file.exists(config$train)) fail("training file not found: ", config$train)
+}
 if (!file.exists(config$input)) fail("input file not found: ", config$input)
 dir.create(config$output_dir, recursive = TRUE, showWarnings = FALSE)
 
@@ -65,16 +89,57 @@ data <- read.csv(
 )
 if (ncol(data) < 2 || names(data)[1] != "ID") fail("the input's first column must be 'ID'")
 if (anyDuplicated(data$ID)) fail("the input has duplicate IDs")
-values <- unique(unlist(data[-1], use.names = FALSE))
-unexpected <- setdiff(values, c("y", "n", "."))
-if (length(unexpected) > 0) {
-  fail("the input has values other than y, n and '.': ", paste(head(unexpected, 5), collapse = ", "))
+train <- NULL
+if (data_type == "WHO2016") {
+  values <- unique(unlist(data[-1], use.names = FALSE))
+  unexpected <- setdiff(values, c("y", "n", "."))
+  if (length(unexpected) > 0) {
+    fail("the input has values other than y, n and '.': ",
+         paste(head(unexpected, 5), collapse = ", "))
+  }
+} else {
+  # The PHMRC questionnaire's own coding: numbers, words and blanks. openVA converts it, so this
+  # script checks only the shape it needs — an ID column, the cause column, and no overlap in ids.
+  train <- read.csv(
+    config$train,
+    colClasses = "character",
+    check.names = FALSE,
+    na.strings = character(0),
+    encoding = "UTF-8"
+  )
+  if (ncol(train) < 3 || names(train)[1] != "ID") fail("the training file's first column must be 'ID'")
+  if (anyDuplicated(train$ID)) fail("the training file has duplicate IDs")
+  if (!config$cause_column %in% names(train)) {
+    fail("the training file has no '", config$cause_column, "' column")
+  }
+  shared <- intersect(train$ID, data$ID)
+  if (length(shared) > 0) {
+    fail(length(shared), " record(s) are in both the training and the input file, first ",
+         shared[[1]])
+  }
+  missing_columns <- setdiff(setdiff(names(data), "ID"), names(train))
+  if (length(missing_columns) > 0) {
+    fail("the training file lacks ", length(missing_columns), " column(s) the input has, first ",
+         missing_columns[[1]])
+  }
+  if (any(is.na(train[[config$cause_column]]) | train[[config$cause_column]] == "")) {
+    fail("every training record needs a cause")
+  }
 }
 
 # codeVA() keeps its arguments as expressions (match.call) and evaluates them later, so every
 # argument is passed as a value through do.call(). This is what makes `seed` reach InSilicoVA's
 # Java sampler; set.seed() does not.
-arguments <- list(data = data, data.type = "WHO2016", write = FALSE)
+arguments <- list(data = data, data.type = data_type, write = FALSE)
+if (data_type == "PHMRC") {
+  arguments <- c(arguments, list(
+    data.train = train,
+    causes.train = config$cause_column,
+    phmrc.type = config$phmrc_type,
+    # Through codeVA's `...` into ConvertData.phmrc, whose parameter this is.
+    cutoff = config$cutoff
+  ))
+}
 settings <- NULL
 if (config$model == "InterVA5") {
   settings <- config$interva5
@@ -164,6 +229,14 @@ write.csv(
 
 session <- list(
   model = config$model,
+  data_type = data_type,
+  phmrc = if (data_type == "PHMRC") list(
+    phmrc_type = config$phmrc_type,
+    cutoff = config$cutoff,
+    cause_column = config$cause_column,
+    training_records = nrow(train),
+    training_causes = length(unique(train[[config$cause_column]]))
+  ) else NULL,
   settings = settings,
   versions = list(
     R = paste(R.version$major, R.version$minor, sep = "."),

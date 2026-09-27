@@ -284,6 +284,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--malaria", default="h", choices=("h", "l", "v"), help="InterVA-5 malaria level"
     )
     p1.add_argument(
+        "--phmrc-questionnaire",
+        default=None,
+        help="run openVA's PHMRC mode on this questionnaire file instead of WHO 2016 indicators. "
+        "The arm then TRAINS, fitted per fold (docs/decisions.md, phmrc-conventional-arms-train)",
+    )
+    p1.add_argument(
+        "--phmrc-id-column",
+        default="newid",
+        help="the questionnaire's record id column, matching the data file's ids (default: newid)",
+    )
+    p1.add_argument(
+        "--phmrc-module",
+        default="adult",
+        choices=("adult", "child", "neonate"),
+        help="which PHMRC questionnaire the file holds (default: adult)",
+    )
+    p1.add_argument(
         "--cause-map",
         default=None,
         help="cause map file in cause_maps/ (default: the map for rakai_study34)",
@@ -324,6 +341,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--allow-unconverged",
         action="store_true",
         help="store a run that fails the convergence check (never for a result)",
+    )
+    p2.add_argument(
+        "--phmrc-questionnaire",
+        default=None,
+        help="run openVA's PHMRC mode on this questionnaire file instead of WHO 2016 indicators. "
+        "The arm then TRAINS, fitted per fold (docs/decisions.md, phmrc-conventional-arms-train)",
+    )
+    p2.add_argument(
+        "--phmrc-id-column",
+        default="newid",
+        help="the questionnaire's record id column, matching the data file's ids (default: newid)",
+    )
+    p2.add_argument(
+        "--phmrc-module",
+        default="adult",
+        choices=("adult", "child", "neonate"),
+        help="which PHMRC questionnaire the file holds (default: adult)",
     )
     p2.add_argument(
         "--cause-map",
@@ -1167,9 +1201,24 @@ def _site_code() -> str | None:
 
 
 def _run_p1(args: argparse.Namespace) -> int:
-    """P1: one InterVA-5 run over every record, sliced into the fold structure."""
+    """P1: InterVA through openVA — one run over every record, or one fit per fold on PHMRC."""
     from va.engines import openva
     from va.pipelines.p1_openva import InterVA5Pipeline
+
+    if args.phmrc_questionnaire:
+        from va.pipelines.openva_phmrc import InterVA5PhmrcPipeline
+
+        return _run_openva_phmrc_arm(
+            args,
+            InterVA5PhmrcPipeline,
+            openva.EngineConfig.for_phmrc(
+                openva.INTERVA5,
+                phmrc_type=args.phmrc_module,
+                hiv=args.hiv,
+                malaria=args.malaria,
+            ),
+            require_convergence=False,
+        )
 
     def make_config():
         return openva.EngineConfig.for_interva5(hiv=args.hiv, malaria=args.malaria)
@@ -1178,9 +1227,27 @@ def _run_p1(args: argparse.Namespace) -> int:
 
 
 def _run_p2(args: argparse.Namespace) -> int:
-    """P2: one InSilicoVA run over every record, sliced into the fold structure."""
+    """P2: InSilicoVA through openVA — one run over every record, or one fit per fold on PHMRC."""
     from va.engines import openva
     from va.pipelines.p2_insilicova import InSilicoVAPipeline
+
+    if args.phmrc_questionnaire:
+        from va.pipelines.openva_phmrc import InSilicoVAPhmrcPipeline
+
+        return _run_openva_phmrc_arm(
+            args,
+            InSilicoVAPhmrcPipeline,
+            openva.EngineConfig.for_phmrc(
+                openva.INSILICOVA,
+                phmrc_type=args.phmrc_module,
+                nsim=args.nsim,
+                burnin=args.burnin,
+                thin=args.thin,
+                seed=args.seed,
+                conv_csmf=args.conv_csmf,
+            ),
+            require_convergence=not args.allow_unconverged,
+        )
 
     def make_config():
         return openva.EngineConfig.for_insilicova(
@@ -1197,6 +1264,96 @@ def _run_p2(args: argparse.Namespace) -> int:
         make_config,
         require_convergence=not args.allow_unconverged,
     )
+
+
+def _run_openva_phmrc_arm(
+    args: argparse.Namespace,
+    arm_class: type,
+    config,
+    *,
+    require_convergence: bool,
+) -> int:
+    """Run one conventional arm on the PHMRC questionnaire: one engine fit per fold.
+
+    On PHMRC input openVA trains, so the arm is fitted inside every fold the runner asks for —
+    the outer folds, the inner folds that make the out-of-fold matrix, and the holdout. That is
+    31 engine runs for a 5x5 scheme, which for InterVA takes minutes: the fit is fast and the cost
+    is the container and the conversion (docs/decisions.md, phmrc-conventional-arms-train).
+    """
+    from va.cv import run_arm
+    from va.engines import openva
+    from va.pipelines.openva_phmrc import read_questionnaire
+    from va.store import save_arm_run
+
+    space = _load_label_space(args.label_space)
+    if space is None:
+        return 2
+    try:
+        refuse_inside_repository(args.work, "The engine's work folder")
+    except InsideRepositoryError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        questionnaire = read_questionnaire(args.phmrc_questionnaire, id_column=args.phmrc_id_column)
+        absent = questionnaire.missing(dataset.labelled_ids)
+        if absent and not args.allow_missing_records:
+            raise RunError(
+                f"{args.phmrc_questionnaire} has no answers for {len(absent)} of the "
+                f"{len(dataset.labelled_ids)} labelled records, the first being {absent[0]}. It "
+                "may be another release or another module; pass --allow-missing-records to accept "
+                "records the engine cannot answer."
+            )
+        work = Path(args.work)
+        arms: list[object] = []
+
+        def make():
+            arm = arm_class(
+                space,
+                questionnaire=questionnaire,
+                config=config,
+                work_root=work / f"fit-{len(arms):02d}",
+                image=args.image or openva.DEFAULT_IMAGE,
+                require_convergence=require_convergence,
+                overwrite=args.overwrite,
+            )
+            arms.append(arm)
+            return arm
+
+        start = time.perf_counter()
+        arm_run = run_arm(make, dataset, assignment)
+        seconds = time.perf_counter() - start
+        directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
+        folds = [run.as_dict() for arm in arms for run in arm.fold_runs]
+        converged = [arm.converged for arm in arms if arm.converged is not None]
+        log = {
+            "config": arms[0].config(),
+            "engine_fits": len(folds),
+            "seconds": round(seconds, 1),
+            "folds": folds,
+            "converged": (all(converged) if converged else None),
+        }
+        (directory / f"{arm_class.id.lower()}.json").write_text(
+            json.dumps(log, indent=2) + "\n", encoding="utf-8"
+        )
+    except (ValueError, RunError, RuntimeError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    scored = sum(f["scored_records"] for f in folds)
+    no_row = sum(f["records_without_a_row"] for f in folds)
+    print(
+        f"stored {arm_class.id} in {directory}: {len(folds)} engine fits, {scored} records scored, "
+        f"{no_row} of them answered by their fit's cause frequencies, {seconds / 60:.1f} min"
+    )
+    print(
+        f"TRAINED: on PHMRC input openVA fits a model per fold, so {arm_class.id} is a trained "
+        "conventional arm here (docs/decisions.md, phmrc-conventional-arms-train)."
+    )
+    if converged and not all(converged):
+        print("STORED WITHOUT CONVERGENCE: this run is not a result (insilicova-convergence).")
+    return 0
 
 
 def _run_openva_arm(

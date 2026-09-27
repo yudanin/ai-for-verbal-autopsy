@@ -191,9 +191,7 @@ def test_a_who2012_mapping_may_only_compare_answers_it_has(tmp_path):
 def test_a_who2012_rule_may_ask_for_no(tmp_path):
     """`eq no` is a rule this format can follow: present exactly when the answer is no. The
     shipped mapping never uses it, but reading it wrongly would be worse than reading it."""
-    mapping = build_mapping(
-        read_rules(_write_mapping(tmp_path / "m.csv", condition="no")), ORDER
-    )
+    mapping = build_mapping(read_rules(_write_mapping(tmp_path / "m.csv", condition="no")), ORDER)
     codes = dict(zip(ORDER, convert_answers({**ALL_NO}, mapping), strict=True))
     assert codes["i197b"] == "y"  # every answer is "no", so a `eq no` rule is present
 

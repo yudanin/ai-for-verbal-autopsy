@@ -12,7 +12,7 @@ inspection"). The P1 and P2 pipeline classes, the cause map and `va run p1` / `v
 | File | Contents |
 |---|---|
 | `engines/openva/Dockerfile` | The image: `rocker/r-ver:4.5.1` pinned by digest, a headless JDK, rJava, jsonlite, InterVA5, InSilicoVA, openVA, from a dated package snapshot |
-| `engines/openva/run_openva.R` | Runs one model over a WHO 2016 indicator file and writes every record's probabilities |
+| `engines/openva/run_openva.R` | Runs one model over a WHO 2016 indicator file, or trains it on PHMRC questionnaire records, and writes every record's probabilities |
 | `engines/openva/export_sample.R` | Writes InterVA-5's `RandomVA5` sample for the smoke test |
 | `src/va/engines/openva.py` | Builds the image, runs the container, checks and reads the output |
 | `tests/test_openva_engine.py` | Adapter tests with a stand-in for `docker`; one real-image test |
@@ -85,6 +85,43 @@ The engine output is over the engine's own causes: 61 for InterVA-5. Mapping the
 (HARNESS.md §4), not to the engine.
 
 `load_engine_output()` reads a finished run back and refuses it if `probabilities.csv` changed.
+
+### PHMRC mode: the engine trains
+
+With `data_type: "PHMRC"` the input file is the PHMRC questionnaire rather than WHO 2016
+indicators, and `codeVA` **fits a model**: it requires `data.train` and, for `model = "InterVA"`,
+calls `interVA_train` instead of the built-in knowledge base. The adapter therefore takes two files
+and a cause column:
+
+```python
+run_engine(
+    test_csv, EngineConfig.for_phmrc("InterVA5"), work, train=train_csv, cause_column="Cause"
+)
+```
+
+What the adapter enforces, because openVA does not:
+
+- **The two frames may not share a record.** A fit that sees a record it will be scored on is a
+  leak, and the run is refused before the container starts.
+- **`cutoff = "default"`**, PHMRC's published thresholds. `adapt` picks thresholds from the causes
+  of every record passed in, test records included, so it cannot be used inside a fold.
+- **`cutoff` is passed by name through `codeVA`'s `...`.** `codeVA`'s own `convert.type` argument
+  never reaches `ConvertData.phmrc`, whose parameter is `cutoff`; `convert.type` falls into `...`
+  and is silently ignored on this path.
+
+What openVA itself requires, and the frames therefore look like:
+
+- The first column is taken as the record id unless it is called `site`, so `ID` comes first.
+- `phmrc_adult_convert` stops unless the two frames have **identical column names**, so both carry
+  a `Cause` column. The records being scored carry `(withheld)` there — a value that is not a cause
+  — so no label crosses into the container.
+- The converter finds age by `g1_07a`, sex by `g1_05`, and the symptom block from `a1_01_1` to
+  `a5_04` **by position**, so the questionnaire's own column order is preserved.
+
+`engine.json` gains a `training` block: the training file's name and SHA-256, its record count and
+the cause column. `r_session.json` records the module, the cutoff and how many training records and
+causes the fit saw. The arm that drives this mode is `va/pipelines/openva_phmrc.py`, and why it
+trains is in [decisions.md](decisions.md) under `phmrc-conventional-arms-train`.
 
 **A probability that cannot be read fails the run.** A cell R wrote that is not a number becomes
 NaN when the adapter parses it. Such a row would otherwise reach a pipeline as a record with no

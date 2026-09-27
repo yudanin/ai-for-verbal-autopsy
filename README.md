@@ -147,9 +147,15 @@ Seven arms are not seven codebases. They are plugins that declare what they are 
 Capabilities(trains=False, is_conventional=True, consumes=frozenset({"structured"}))
 ```
 
-— and the harness reads that declaration. `trains=False` is why P1/P2 need no out-of-fold
-treatment: an untrained model cannot leak. `is_conventional=True` is what makes the A6/A7
-boundary mechanical instead of a convention someone remembers.
+— and the harness reads that declaration. `trains=False` is why an untrained arm needs no
+out-of-fold treatment: a model that never saw a label cannot leak. `is_conventional=True` is what
+makes the A6/A7 boundary mechanical instead of a convention someone remembers.
+
+The declaration belongs to the arm *and its data*. P1 and P2 are untrained on WHO-instrument data,
+where InterVA-5's built-in knowledge base needs no labels. On PHMRC data openVA has no such mode —
+its PHMRC path fits `interVA_train` on training records — so there they declare `trains=True` and
+the runner fits them inside every fold, out-of-fold sets included. They stay conventional: nothing
+is tuned and no configuration is selected (docs/decisions.md, `phmrc-conventional-arms-train`).
 
 ## Closed, and now binding
 

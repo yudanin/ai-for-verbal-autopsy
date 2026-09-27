@@ -106,6 +106,14 @@ narrative, site, sex, age, year and IHME's gold-standard cause.
   has a narrative, and carries 166 questions; all 34 causes survive the age filter.
 - **Regenerate it** with the three commands in the pack's `RUN_JOIN.md`. It is record-level data
   and never enters this repository (DATA_POLICY.md); pass its path with `--data`.
+- **Which arm reads what.** P3 and P4.1 read this file and nothing else. P1 and P2 read it for the
+  labels and the folds, but the engine is given **IHME's own adult questionnaire file**
+  (`data/raw/IHME_PHMRC_VA_DATA_ADULT_Y2013M09D11_0.csv`, `--phmrc-questionnaire`), because
+  openVA's PHMRC converter looks for PHMRC's own column names. The gold-standard columns and the
+  679 `word_*` narrative stems are dropped as that file is read, so nothing the engine sees carries
+  a cause. The two files agree on ids: this file's `sid` is that file's `newid`.
+- **The fold file** is `data/folds/phmrc_adult_gs34_v1.csv`, committed because
+  `phmrc_adult_gs34` is a public label space (DATA_POLICY.md).
 - **What it is not.** The instrument is the PHMRC questionnaire, not WHO 2012, so it exercises
   the structured and narrative arms on real signal but says nothing about the WHO 2012 layout.
   InterVA-5's knowledge base was partly trained on half of PHMRC, so P1 is not a clean

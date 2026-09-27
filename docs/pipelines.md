@@ -411,9 +411,26 @@ largest per cause, signed.
 These are associations inside one model, not causes, and not clinical validation. On the format
 twin they are circular, because the answers were drawn from InterVA-4's table given the cause.
 
-## P1 and P2 over the engine (built 2026-09-16)
+## P1 and P2 over the engine (built 2026-09-16, PHMRC mode added 2026-09-27)
 
-`va run p1` and `va run p2`. The engine runs once over every record; the arm maps, slices and
+`va run p1` and `va run p2`. They have **two modes, and the data decides which**:
+
+| | WHO-instrument data (RHSP) | PHMRC data |
+|---|---|---|
+| What the engine reads | WHO 2016 indicators, converted from WHO 2012 answers | the PHMRC questionnaire itself |
+| Trains? | **No.** InterVA-5's built-in knowledge base | **Yes.** `codeVA(data.type="PHMRC")` requires training records and fits `interVA_train` |
+| Engine runs | one, over every record, sliced into the folds | one **per fit**: 5 outer, 25 inner for the out-of-fold matrix, 1 holdout — 1.6 minutes for P1, because `interVA_train` is fast and the cost is the container and the conversion |
+| Cause map | `who2016_to_rakai_study34.yaml` | none: the engine answers in the label space's own causes |
+| Flag | (the default) | `--phmrc-questionnaire <file>` |
+
+Both modes are conventional: nothing is tuned, no configuration is selected, and the engine never
+sees a label for a record it is about to answer for. Why PHMRC mode trains, and why that is still
+the standard tooling faithfully applied, is recorded in [decisions.md](decisions.md) under
+`phmrc-conventional-arms-train`.
+
+### On WHO-instrument data
+
+The engine runs once over every record; the arm maps, slices and
 stores. Both share `cause_maps/who2016_to_rakai_study34.yaml`, transcribed from the anchor
 study's S1 table (harmonisation of physician, InterVA-5 and InSilicoVA causes) and S3 table
 (ICD-10 to the WHO and broad lists): the engines emit the same 61 causes, and S1's two algorithm
@@ -450,6 +467,40 @@ Two consequences of running the engine once, over the whole file, rather than pe
   conversion leaves records to the fallback, so `va run p1` and `va run p2` compare its ids with
   the labelled ids and refuse before the engine starts, unless `--allow-missing-records` is
   passed.
+
+### On PHMRC data
+
+`--phmrc-questionnaire` points at the questionnaire file — IHME's own adult CSV, not the joined
+file the other arms read, because openVA's converter looks for PHMRC's column names. What the arm
+does with it:
+
+- **It reads the questionnaire with the labels removed.** The twelve gold-standard columns and the
+  679 `word_*` narrative stems are dropped as the file is read, so no frame the engine sees can
+  carry a cause or the narrative it came from. 254 answer columns remain.
+- **Each fit writes two frames and runs the engine once.** openVA converts the training and test
+  records together, so the fit holds its records until it is asked to predict. Both frames carry a
+  `Cause` column, because `phmrc_adult_convert` stops unless their column names match exactly; the
+  records being scored carry `(withheld)` there, never their cause. The adapter refuses a run whose
+  two frames share a record.
+- **The thresholds are PHMRC's published ones.** `cutoff = "default"`. openVA's other option,
+  `adapt`, picks thresholds from the causes of every record it is given — the test records
+  included — so it cannot be used inside a fold and the adapter refuses it. Note that `codeVA`'s
+  own `convert.type` argument never reaches the PHMRC converter: that function's parameter is
+  `cutoff`, so `convert.type` falls into `...` and is silently ignored. The adapter passes `cutoff`
+  by name.
+- **A record the engine returns nothing for** gets its fit's training cause frequencies, as every
+  trained arm here does, rather than the whole run's fractions.
+- **P2's convergence is checked per fold**, and a fold that fails fails the run unless
+  `--allow-unconverged`.
+
+`p1.json` beside the stored run records every fit: its fold, how many records trained it, how many
+it scored, how many of those it could not answer, and its seconds.
+
+**What the reader of a PHMRC P1 number must know.** It is a trained model, so it is not the
+label-free baseline the WHO-instrument mode gives. It is still conventional, and it is the
+comparison the literature makes on PHMRC data, where the gold standard exists to be trained
+against. The untrained alternative — pyCrossVA's PHMRC-to-WHO-2016 mapping — was measured and
+rejected: see [who2016-conversion.md](who2016-conversion.md).
 
 **Still open:** the settings. The paper states no HIV or malaria level, no InSilicoVA chain
 length, burn-in, thinning or seed, and does not say whether the algorithms ran per site or over
