@@ -1,0 +1,148 @@
+# Running the arms
+
+One page per question: what do I type to run an arm, how long will it take, and how do I see the
+result. The reasoning behind each arm is in [pipelines.md](pipelines.md); the decisions behind the
+settings are in [decisions.md](decisions.md). This page is only the how.
+
+## What a run needs
+
+| | |
+|---|---|
+| A **data file** | one row per death, read by `va.ingest`. Record-level data, so never in this repository ([DATA_POLICY.md](../DATA_POLICY.md)) |
+| A **fold file** | cut once, shared by every arm, so all comparisons are paired. Build it before the first run |
+| A **label space** | `phmrc_adult_gs34` for the PHMRC data, `rakai_study34` for RHSP's |
+| A **results store** | one folder for every arm's runs. They must share one fold scheme, or the viewer and the scorer will not put them side by side |
+| For P1 and P2 on PHMRC | the **questionnaire file**, IHME's own adult CSV, because openVA's converter looks for PHMRC's column names |
+| For P1 and P2 | **Docker**, and the engine image built once: `va openva build` |
+
+### Two virtual environments, and why
+
+- **P1 and P2** need only the engine. The worktree's own `.venv` is enough.
+- **P3 and P4.1** need scikit-learn and XGBoost, which are installed in the main checkout's venv,
+  not the worktree's. So they run with that interpreter and `PYTHONPATH` pointing at the worktree's
+  `src`, which gives you those libraries with this branch's code.
+
+Once the branches are merged and the main checkout has the `classifiers` and `embed` extras, all
+four run from one interpreter and the `PYTHONPATH` dance goes away.
+
+## Setup, once per terminal
+
+```bash
+export CAPSTONE="$HOME/Library/CloudStorage/GoogleDrive-yudanin@gmail.com/My Drive/Data/Personal/Education/Purdue/Courses/Capstone"
+export PACK="$CAPSTONE/Data/phmrc-ghdx"
+export DATA="$PACK/harness_export/out/phmrc_harness.csv"
+export QUEST="$PACK/data/raw/IHME_PHMRC_VA_DATA_ADULT_Y2013M09D11_0.csv"
+export RESULTS="$PACK/runs/2026-09-27/results"
+export WT="$HOME/work/openva-worktree"
+export FOLDS="$WT/data/folds/phmrc_adult_gs34_v1.csv"
+export MAIN="$CAPSTONE/Code/ai-for-verbal-autopsy/.venv/bin/python"
+```
+
+## The fold file, first
+
+Already built and committed for the PHMRC data, because `phmrc_adult_gs34` is a public label space.
+To cut one for another data file:
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli folds build --data "$DATA" --label-space phmrc_adult_gs34 --out "$FOLDS"
+```
+
+For a private label space the fold file must be written outside the repository, and the command
+refuses anything else.
+
+## The four arms
+
+Times are on the 5,650-record PHMRC file, on a 12-core Mac. ✅ means measured end to end.
+
+| Arm | Time | Interpreter | Notes |
+|---|---|---|---|
+| P1 | **1.6 min** ✅ | worktree | 31 engine fits |
+| P3 | ~1–1.5 h with `--jobs 8` (~8 h at `--jobs 1`) | main + PYTHONPATH | 2,000 fits; XGBoost is most of it |
+| P2 | ~1.5–2.5 h | worktree | 31 engine fits, each extending its own chain |
+| P4.1 | ~2–4 h with `--jobs 8`, **estimated, not measured** | main + PYTHONPATH | an embedding pass first, then 2,000 fits |
+
+Run them in that order: the cheap and certain ones first. **Do not run P2 at the same time as P3 or
+P4.1** — P2 is a Java sampler, the others would be holding 8 cores, and both sides would suffer.
+
+### P1 — InterVA through openVA
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli run p1 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --work "$HOME/va-tmp/p1-phmrc" --phmrc-questionnaire "$QUEST"
+```
+
+`--phmrc-questionnaire` is what puts the arm in PHMRC mode, where it **trains** per fold. Without it
+the arm expects WHO 2016 indicators and its built-in knowledge base
+([decisions.md](decisions.md), `phmrc-conventional-arms-train`).
+
+### P3 — structured supervised
+
+```bash
+cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli run p3 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --jobs 8
+```
+
+`--jobs N` runs N candidate fits at once, in separate processes. It cannot change the answers: every
+fit's seed comes from the search seed, the candidate and the fold, so nothing depends on the order
+fits run in. Each fit is single-threaded, so N workers means N busy cores; leave a couple free.
+
+### P2 — InSilicoVA through openVA
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli run p2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --work "$HOME/va-tmp/p2-phmrc" --phmrc-questionnaire "$QUEST"
+```
+
+The PHMRC default is 10,000 draws with openVA's `auto.length`, so a fold that has not converged
+doubles its own chain, at most twice. `p2.json` beside the stored run records which folds did, and
+the chain each ended up running. A fold that still fails fails the run; `--allow-unconverged` stores
+it marked as not a result.
+
+### P4.1 — frozen narrative embeddings
+
+```bash
+cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli run p4.1 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --jobs 8
+```
+
+The first run embeds every narrative with e5-large-v2 and caches the vectors in
+`~/.cache/va/embeddings`, so a second run skips that pass. `--cache` moves the cache.
+
+## Seeing the results
+
+In the terminal, for every arm in the store:
+
+```bash
+cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli score --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS"
+```
+
+In the browser — the run viewer, which asks for its access code twice. **Whoever runs this types the
+code; it is never passed on a command line or to an assistant:**
+
+```bash
+cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli site build --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --out "$HOME/work/va-site-phmrc" --overwrite
+```
+
+What the page shows per arm is in [run-viewer.md](run-viewer.md). P1 and P2 show their metadata and
+scores; they write no selection log and no importance log, because nothing is selected and their
+features have no names, so those sections stay empty for them.
+
+## Running the same arms on RHSP's data
+
+The data file and the label space change, and P1/P2 drop `--phmrc-questionnaire`: on WHO 2012
+answers they convert to WHO 2016 indicators and use the built-in knowledge base, untrained. The
+conversion is a separate step, documented in [who2016-conversion.md](who2016-conversion.md):
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli convert who2016 --data <data file> --label-space rakai_study34
+```
+
+Then `va run p1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder> --work <folder>`, with `--indicators` if the file is not beside the data file.
+
+## When something fails
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `the image … was built from other R scripts than engines/openva/ holds now` | the R scripts or the Dockerfile changed | `va openva build` |
+| `bind source path does not exist` | Colima shares `$HOME`, not macOS's `/private/var/folders` | keep work folders under `$HOME`; for the Docker-gated tests, `TMPDIR="$HOME/va-tmp"` |
+| `Cannot connect to the Docker daemon` | Colima is not running | `colima start` |
+| `No module named 'sklearn'` | P3 or P4.1 run from the worktree's venv | use `$MAIN` with `PYTHONPATH`, as above |
+| `… is inside the repository` or `… is inside the git working tree` | a results, folds or work path under version control | write it outside any checkout ([DATA_POLICY.md](../DATA_POLICY.md)) |
+| `has no answers for N of the … labelled records` | the questionnaire is another release or another module | check `--phmrc-id-column`, or pass `--allow-missing-records` to accept the loss |
+| `the fold file was cut under label space X` | the fold file and `--label-space` disagree | cut the folds under the label space you are running |

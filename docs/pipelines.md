@@ -347,7 +347,7 @@ always hold every cause, and the output contract needs a vector over all 34.
 
 ## P3: the supervised baseline on the coded responses (built 2026-09-17)
 
-`va run p3`. P3 is P4.1 with different features: the same four families, the same 20 candidates
+`va run p3` ([running.md](running.md) has the command). P3 is P4.1 with different features: the same four families, the same 20 candidates
 per family and the same seed, selected inside each fold by the shared selector. The two arms
 therefore differ in what they read and in nothing else, which is what makes the comparison
 between structured and narrative worth making.
@@ -413,7 +413,8 @@ twin they are circular, because the answers were drawn from InterVA-4's table gi
 
 ## P1 and P2 over the engine (built 2026-09-16, PHMRC mode added 2026-09-27)
 
-`va run p1` and `va run p2`. They have **two modes, and the data decides which**:
+`va run p1` and `va run p2` — the exact commands, with paths and times, are in
+[running.md](running.md). They have **two modes, and the data decides which**:
 
 | | WHO-instrument data (RHSP) | PHMRC data |
 |---|---|---|

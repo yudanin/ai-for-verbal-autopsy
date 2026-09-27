@@ -131,6 +131,8 @@ The project needs Python 3.12 or newer.
 | Document | What it settles |
 |---|---|
 | [HARNESS.md](HARNESS.md) | The output contract, evaluation tiers, folds, abstention policy, metrics, hypotheses and decision rules, reproducibility |
+| [docs/running.md](docs/running.md) | **What to type to run each arm**, how long it takes, how to see the result, and what to do when it fails |
+| [docs/decisions.md](docs/decisions.md) | The decision register: what was decided, when, why, and what it replaced |
 | [docs/pipelines.md](docs/pipelines.md) | The P1–P7 table, the A6/A7 boundary, and the five pre-registration decisions with their reasoning |
 | [DATA_POLICY.md](DATA_POLICY.md) | What may be committed, and what enforces it |
 | [docs/data.md](docs/data.md) | The study population (adults 15+), the stand-in datasets, and how each was built |
