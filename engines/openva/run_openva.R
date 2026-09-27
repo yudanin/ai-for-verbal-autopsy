@@ -21,7 +21,13 @@
 #                  `cutoff`, so convert.type falls into `...` — which is why this is passed by name
 #     output_dir   folder for the files below
 #     interva5     {"hiv": "h"|"l"|"v", "malaria": "h"|"l"|"v"}
-#     insilicova   {"nsim", "burnin", "thin", "seed", "conv_csmf"}
+#     insilicova   {"nsim", "burnin", "thin", "seed", "conv_csmf", "auto_length"}
+#
+# auto_length is openVA's own default and is used on PHMRC input, where no fixed chain length
+# converges on every fold. InSilicoVA then doubles the chain at most twice, continuing from the
+# last state, and stops; if it still has not converged it only prints a message, so the check
+# below still decides. Each doubling prints "Increase chain length", which this script counts to
+# report the chain the fit actually used.
 #
 # On PHMRC input openVA trains: `model = "InterVA"` runs interVA_train, not the built-in knowledge
 # base, so this mode is a fitted model and the caller must keep it inside one fold's training
@@ -154,6 +160,7 @@ if (config$model == "InterVA5") {
   for (key in c("nsim", "burnin", "thin", "seed", "conv_csmf")) {
     if (is.null(settings[[key]])) fail("insilicova.", key, " is required")
   }
+  auto_length <- isTRUE(settings$auto_length)
   arguments <- c(arguments, list(
     model = "InSilicoVA",
     Nsim = as.integer(settings$nsim),
@@ -161,11 +168,12 @@ if (config$model == "InterVA5") {
     thin = as.integer(settings$thin),
     seed = as.integer(settings$seed),
     conv.csmf = as.numeric(settings$conv_csmf),
-    auto.length = FALSE
+    auto.length = auto_length
   ))
 }
 
 warnings_seen <- 0L
+extensions <- 0L
 started <- Sys.time()
 fit <- tryCatch(
   withCallingHandlers(
@@ -174,6 +182,12 @@ fit <- tryCatch(
       warnings_seen <<- warnings_seen + 1L
       message("WARNING: ", conditionMessage(w))
       invokeRestart("muffleWarning")
+    },
+    # Each doubling under auto.length announces itself. Counted, not muffled: the log keeps it.
+    message = function(m) {
+      if (grepl("Increase chain length", conditionMessage(m), fixed = TRUE)) {
+        extensions <<- extensions + 1L
+      }
     }
   ),
   error = function(e) {
@@ -209,7 +223,12 @@ if (config$model == "InSilicoVA") {
     conv_csmf = as.numeric(settings$conv_csmf),
     causes_tested = nrow(diag),
     causes_failed = as.list(rownames(diag)[!passed]),
-    converged = nrow(diag) > 0 && all(passed)
+    converged = nrow(diag) > 0 && all(passed),
+    auto_length = auto_length,
+    # InSilicoVA doubles the chain each time, from the last state, at most twice.
+    chain_extensions = extensions,
+    nsim_requested = as.integer(settings$nsim),
+    nsim_effective = as.integer(settings$nsim) * bitwShiftL(1L, extensions)
   )
 }
 

@@ -345,7 +345,13 @@ def test_the_r_runner_passes_the_seed_to_codeva_and_checks_convergence():
     assert "set.seed(" not in code
     assert "seed = as.integer(settings$seed)" in code
     assert "do.call(codeVA, arguments)" in code
-    assert "auto.length = FALSE" in code
+    # The chain is never extended behind the caller's back: the script passes what the
+    # configuration says, and the configuration's default is off (PHMRC mode turns it on, see
+    # tests/test_openva_phmrc.py and docs/decisions.md insilicova-auto-length-on-phmrc).
+    assert "auto.length = auto_length" in code
+    assert "auto_length <- isTRUE(settings$auto_length)" in code
+    assert openva.InSilicoVASettings().auto_length is False
+    assert "auto_length" not in openva.EngineConfig.for_insilicova().as_dict()["insilicova"]
     assert 'test = "heidel"' in code
     # csmf.diag returns the per-cause table only when verbose is TRUE; with FALSE it returns
     # one number, and reading its columns fails.

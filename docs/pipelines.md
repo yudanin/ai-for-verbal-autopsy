@@ -491,7 +491,9 @@ does with it:
 - **A record the engine returns nothing for** gets its fit's training cause frequencies, as every
   trained arm here does, rather than the whole run's fractions.
 - **P2's convergence is checked per fold**, and a fold that fails fails the run unless
-  `--allow-unconverged`.
+  `--allow-unconverged`. Since no fixed chain length passes every fold, the sampler runs with
+  openVA's `auto.length`: it doubles the chain at most twice, from the last state, and each fold's
+  effective length is logged.
 
 `p1.json` beside the stored run records every fit: its fold, how many records trained it, how many
 it scored, how many of those it could not answer, and its seconds.
@@ -505,10 +507,13 @@ rejected: see [who2016-conversion.md](who2016-conversion.md).
 **Still open:** the settings. The paper states no HIV or malaria level, no InSilicoVA chain
 length, burn-in, thinning or seed, and does not say whether the algorithms ran per site or over
 both together. Until RHSP answers, runs use openVA's defaults and record them, and our numbers
-are not comparable with the study's. One setting is deliberately *not* openVA's default:
-`auto.length = FALSE`. openVA extends a chain that has not converged; we refuse the run instead,
-because a lengthened chain is a different configuration and the anchor study does not say whether
-it ran one (docs/openva-engine.md).
+are not comparable with the study's. On WHO-instrument data one setting is deliberately *not*
+openVA's default: `auto.length = FALSE`. openVA extends a chain that has not converged; there we
+refuse the run instead, because a lengthened chain is a different configuration and the anchor
+study does not say whether it ran one. **PHMRC mode turns it back on**, because no fixed chain
+length converges on all 31 folds there and extending is openVA's own answer to that; each fold
+records the chain it ran (docs/openva-engine.md, docs/decisions.md
+`insilicova-auto-length-on-phmrc`).
 
 ## Risks to carry into the cards
 

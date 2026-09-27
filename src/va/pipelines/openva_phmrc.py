@@ -155,9 +155,13 @@ class FoldRun:
     seconds: float
     converged: bool | None
     work_dir: str
+    #: For a sampler that may extend its chain: how many times it doubled, and the length it ended
+    #: up running. None for a model that draws nothing.
+    chain_extensions: int | None = None
+    nsim_effective: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        out = {
             "fold_id": self.fold_id,
             "stage": self.stage,
             "training_records": self.training_records,
@@ -167,6 +171,10 @@ class FoldRun:
             "seconds": self.seconds,
             "converged": self.converged,
         }
+        if self.chain_extensions is not None:
+            out["chain_extensions"] = self.chain_extensions
+            out["nsim_effective"] = self.nsim_effective
+        return out
 
 
 class PhmrcOpenVAArm(Pipeline):
@@ -308,6 +316,7 @@ class PhmrcOpenVAArm(Pipeline):
             self.converged = False
         elif output.converged is True and self.converged is None:
             self.converged = True
+        convergence = (output.meta.get("r_session") or {}).get("convergence") or {}
         return rows, FoldRun(
             fold_id=fold_id or self._fold_id or "fit",
             stage=stage.value,
@@ -318,6 +327,8 @@ class PhmrcOpenVAArm(Pipeline):
             seconds=float(output.meta.get("r_session", {}).get("seconds") or 0.0),
             converged=output.converged,
             work_dir=str(work),
+            chain_extensions=convergence.get("chain_extensions"),
+            nsim_effective=convergence.get("nsim_effective"),
         )
 
     def _write_frame(self, path: Path, ids: Sequence[str], labels: Sequence[str] | None) -> Path:

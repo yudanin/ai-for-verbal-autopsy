@@ -30,7 +30,7 @@ they are touched; nothing is restated from memory.
 | Slug | Question | Where it stands |
 |---|---|---|
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
-| `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16) |
+| `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
 
 ---
@@ -76,8 +76,9 @@ a baseline nobody would defend is not worth beating. The measurements are in
 that a meta-learner needs, and one holdout fit. Measured on this data, **P1 takes 1.6 minutes** for
 all 31: `interVA_train` fits in a fraction of a second, and the per-run cost is the container and
 the conversion, not the model. (An earlier estimate of two hours came from timing InterVA-5's
-knowledge-base mode over the whole file, which is a different computation.) P2 samples, so it will
-be slower; it has not been timed yet.
+knowledge-base mode over the whole file, which is a different computation.) P2 samples: its largest fit, the holdout model at 10,000 draws, takes
+1.7 minutes, so 31 fits would be under an hour at that chain length — but that chain does not
+converge (see `insilicova-sampler`).
 
 *What it scores.* P1 through this mode, on the 5,650-record PHMRC file: agreement **0.277** on the
 pooled outer folds and 0.272 on the holdout, CSMF accuracy **0.653** and 0.638. Through the
@@ -86,6 +87,37 @@ rejected WHO 2016 route the same arm scored 0.135 and 0.328.
 *What stays true.* The arms remain conventional (`is_conventional = True`): no configuration is
 selected, nothing is tuned, and the engine never sees a test record's label. On WHO-instrument
 data, including RHSP's, P1 and P2 remain untrained.
+
+### `insilicova-auto-length-on-phmrc` — on PHMRC, the sampler may extend its own chain
+
+**2026-09-27.** P2 on PHMRC data runs with openVA's `auto.length`, which doubles the chain at most
+twice, continuing from the last state, when the convergence check fails. On WHO-instrument data it
+stays off, as `insilicova-convergence` set it.
+
+*Why.* No fixed chain length converges on every fold. Measured on the holdout fit (4,519 training
+records, 1,131 scored):
+
+| Draws | Engine time | Converged? | Holdout agreement |
+|---:|---:|---|---:|
+| 10,000 | 99 s | no — Malaria failed | 0.326 |
+| 20,000 | 195 s | yes | 0.332 |
+| 50,000 | 482 s | no — Pneumonia failed | 0.329 |
+
+Convergence is not monotone in chain length, and a different cause fails at each end, while the
+arm's answers barely move. That is the Heidelberger–Welch test being noisy at this data size rather
+than a chain that has not settled — the causes that fail sit near the 0.02 CSMF threshold, and
+Malaria is 1.11% of every fold's training records. Since the check runs per fold, all 31 fits must
+pass, and no length can be chosen with headroom. Letting openVA extend the chain is its own answer
+to a chain that has not converged, and it is the default everywhere except our WHO-instrument path.
+
+*What it does not do.* It does not weaken the check. `auto.length` only *tries*: if the chain still
+fails after two doublings, InSilicoVA prints a message and returns, and our own `csmf.diag` still
+decides whether the run is a result. Raising `--conv-csmf` so that fewer causes are tested was
+considered and rejected: it would narrow the check after seeing it fail.
+
+*What it costs in reproducibility.* A fold's chain length is no longer a single stated number. Each
+fold therefore records `chain_extensions` and `nsim_effective`, in `r_session.json` and in the
+arm's per-fold log, so what ran is recoverable from the stored run.
 
 ### `openva-interva5-who-format` — P1 runs InterVA-5 on WHO 2016 indicators
 

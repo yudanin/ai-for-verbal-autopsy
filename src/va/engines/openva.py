@@ -138,6 +138,12 @@ class InSilicoVASettings:
     thin: int | None = None
     seed: int = 1
     conv_csmf: float = 0.02
+    #: Whether InSilicoVA may double its chain, at most twice and from the last state, when the
+    #: convergence check fails. openVA's own default is True; this adapter's is False, so that a
+    #: WHO-instrument run has one stated chain length (docs/decisions.md,
+    #: ``insilicova-convergence``). PHMRC mode turns it on, because no fixed length converges on
+    #: every fold there (``insilicova-auto-length-on-phmrc``).
+    auto_length: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.nsim, bool) or not isinstance(self.nsim, int) or self.nsim < 1:
@@ -222,8 +228,15 @@ class EngineConfig:
         cutoff: str = CUTOFF,
         **settings: Any,
     ) -> EngineConfig:
-        """A configuration that trains on PHMRC questionnaire records."""
+        """A configuration that trains on PHMRC questionnaire records.
+
+        InSilicoVA gets ``auto_length`` here unless the caller says otherwise: on this data no
+        fixed chain converges on every fold, and letting openVA extend the chain is its own answer
+        to that (docs/decisions.md, ``insilicova-auto-length-on-phmrc``).
+        """
         maker = cls.for_interva5 if model == INTERVA5 else cls.for_insilicova
+        if model == INSILICOVA:
+            settings.setdefault("auto_length", True)
         return maker(data_type=PHMRC, phmrc_type=phmrc_type, cutoff=cutoff, **settings)
 
     def settings(self) -> dict[str, Any]:
@@ -231,7 +244,12 @@ class EngineConfig:
 
     def as_dict(self) -> dict[str, Any]:
         key = "interva5" if self.model == INTERVA5 else "insilicova"
-        out: dict[str, Any] = {"model": self.model, key: self.settings()}
+        settings = self.settings()
+        if self.model == INSILICOVA and not settings.get("auto_length"):
+            # Absent rather than false, so every run stored before this setting existed keeps the
+            # configuration hash it was stored under.
+            settings.pop("auto_length", None)
+        out: dict[str, Any] = {"model": self.model, key: settings}
         if self.data_type != WHO2016:
             # Only when it is not the default, so every stored WHO 2016 run keeps its hash.
             out["data_type"] = self.data_type

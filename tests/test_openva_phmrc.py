@@ -47,9 +47,12 @@ def write_questionnaire(path: Path, n: int = 40) -> Path:
 class FakePhmrcEngine:
     """Stands in for the image: answers with the training frame's causes, a row per test record."""
 
-    def __init__(self, *, converged: bool = True, drop: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, *, converged: bool = True, drop: tuple[str, ...] = (), extensions: int = 0
+    ) -> None:
         self.label = openva.scripts_sha256()
         self.converged = converged
+        self.extensions = extensions
         self.drop = drop
         self.configs: list[dict] = []
         self.frames: list[tuple[list[str], list[str]]] = []
@@ -116,6 +119,9 @@ class FakePhmrcEngine:
                     "causes_tested": len(causes),
                     "causes_failed": [] if self.converged else ["Malaria"],
                     "converged": self.converged,
+                    "auto_length": config["insilicova"].get("auto_length", False),
+                    "chain_extensions": self.extensions,
+                    "nsim_effective": config["insilicova"]["nsim"] * 2**self.extensions,
                 }
                 if config["model"] == openva.INSILICOVA
                 else None
@@ -405,3 +411,44 @@ def test_va_run_p1_on_a_questionnaire_stores_the_run_and_every_fit(tmp_path, mon
     # No label crossed into the engine, and no fit saw a record it scored.
     for train_ids, test_ids in fake.frames:
         assert not set(train_ids) & set(test_ids)
+
+
+def test_the_sampler_may_extend_its_chain_on_phmrc_and_the_fold_records_what_it_used():
+    """No fixed chain length converges on every fold here, so PHMRC mode uses openVA's own
+    auto.length. Each fold therefore has its own effective chain, and the log has to say so."""
+    config = openva.EngineConfig.for_phmrc(
+        openva.INSILICOVA, nsim=10000, burnin=5000, thin=20, seed=1, conv_csmf=0.02
+    )
+    assert config.as_dict()["insilicova"]["auto_length"] is True
+
+    # A WHO 2016 configuration keeps one stated chain, and its dict gains no key, so runs stored
+    # before this setting existed keep their configuration hash.
+    who = openva.EngineConfig.for_insilicova(nsim=10000, burnin=5000, thin=20, seed=1)
+    assert "auto_length" not in who.as_dict()["insilicova"]
+    assert who.hash("s" * 64) == openva.EngineConfig.for_insilicova(
+        nsim=10000, burnin=5000, thin=20, seed=1
+    ).hash("s" * 64)
+
+
+def test_a_fold_reports_the_chain_the_sampler_actually_ran(questionnaire, tmp_path):
+    fake = FakePhmrcEngine(extensions=2)
+    arm = make_arm(
+        questionnaire,
+        tmp_path,
+        fake,
+        model=openva.INSILICOVA,
+        nsim=10000,
+        burnin=5000,
+        thin=20,
+        seed=1,
+        conv_csmf=0.02,
+    )
+    arm.fit(
+        Records([f"r{i:03d}" for i in range(30)]),
+        [CAUSES[i % 4] for i in range(30)],
+        context=FitContext(fold_id="outer-0"),
+    )
+    arm.predict(Records([f"r{i:03d}" for i in range(30, 40)]), stage=Stage.OUTER, fold_id="outer-0")
+    logged = arm.fold_runs[-1].as_dict()
+    assert logged["chain_extensions"] == 2
+    assert logged["nsim_effective"] == 40000  # doubled twice, which is openVA's limit

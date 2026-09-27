@@ -196,7 +196,17 @@ test pass.
 
 If any cause fails, `va openva run` exits with an error after writing its output, `engine.json`
 says `converged: false`, and `load_engine_output()` refuses to read that output back. Rerun with a
-longer chain; that is a new configuration with a new hash. `auto.length` is off, so InSilicoVA never lengthens a chain on its own.
+longer chain; that is a new configuration with a new hash.
+
+**`auto.length` is off on WHO-instrument data and on for PHMRC.** Off, InSilicoVA never lengthens a
+chain on its own, so a run has one stated chain length. On, it doubles the chain **at most twice**,
+continuing from the last state, and if it still has not converged it only prints a message — so the
+check above still decides. PHMRC mode uses it because no fixed length converges on every fold
+there: measured on the holdout fit, 10,000 draws failed for Malaria, 20,000 passed, and 50,000
+failed for Pneumonia, while the arm's answers barely moved (holdout agreement 0.326, 0.332, 0.329).
+Each fold therefore records what it ran: `chain_extensions` and `nsim_effective` in
+`r_session.json`, and the same in the arm's per-fold log (docs/decisions.md,
+`insilicova-auto-length-on-phmrc`).
 
 ### What is pinned
 
