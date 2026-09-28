@@ -236,6 +236,17 @@ obligation:** wherever P2's PHMRC results appear, Pneumonia's CSMF is reported a
 by the model on this data, and P2's per-record answers carry a Monte Carlo floor of about 2% of
 top causes between chains (16 of 904 changed between the two chains above).
 
+*COPD too (same day).* The run under the Pneumonia allowance was refused at fit 16 of 31
+(outer-2/inner-2): COPD, mean CSMF 2.2%, half-width 13.5% of the mean after 160,000 draws,
+stationarity passing; Pneumonia passed in that fit. Of the 16 fits, 14 converged outright at
+40,000–80,000 draws with the widest cause at 9% or less, one needed the Pneumonia allowance, and
+the causes over 8% of their mean were Pneumonia (4 fits), COPD (3), Other Non-communicable
+Diseases (2) and Renal Failure (1). Same shape as Pneumonia — a respiratory cause near 2–3% whose
+fraction wanders by ±0.3 points. Michael extended the allowance to COPD on the same terms
+(`--allow-imprecise Pneumonia --allow-imprecise COPD`), and the run was relaunched with `--reuse`,
+which reads the finished fits back and accepts the refused one from its record. The reporting
+obligation covers both causes.
+
 ### `openva-interva5-who-format` — P1 runs InterVA-5 on WHO 2016 indicators
 
 **2026-09-16.** Cited as decision 4. `codeVA` refuses WHO 2012 input to InterVA-5 with a hard
