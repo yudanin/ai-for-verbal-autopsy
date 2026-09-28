@@ -409,6 +409,11 @@ def test_the_r_runner_passes_the_seed_to_codeva_and_checks_convergence():
     # csmf.diag returns the per-cause table only when verbose is TRUE; with FALSE it returns
     # one number, and reading its columns fails.
     assert "halfwidth_eps <- 0.1" in code
+    # The heap is set before the JVM starts and passed to insilico too; it is a resource, not a
+    # setting, so it is written to config.json but never hashed.
+    assert 'options(java.parameters = paste0("-Xmx", java_heap))' in code
+    assert 'java_option = paste0("-Xmx", java_heap)' in code
+    assert "java_heap" not in json.dumps(openva.EngineConfig.for_insilicova().as_dict())
 
 
 def test_the_image_copies_every_script_the_hash_covers():

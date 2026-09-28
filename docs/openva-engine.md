@@ -200,6 +200,21 @@ in one run and pass in the next with nothing changed. On WHO 2016 input InterVA 
 its seed is inert. Each seed is part of the config hash. The smoke test checks that the seed works
 on the untrained path (RandomVA5), which is why it never caught this.
 
+### Java heap (InSilicoVA)
+
+The sampler keeps a probbase-sized block, about 35 KB, for every draw it keeps, so a chain of
+80,000 draws kept unthinned needs about 2.5 GB; openVA's own default heap is 1 GB, which is why it
+thins by 10 or 20. rJava starts the JVM once per R process and reads `options(java.parameters)`
+at that moment — and loading openVA loads InSilicoVA, whose package hook starts it, before
+`insilico` ever sets its 1 GB. So the JVM's own default applied, which in the engine image is
+**512 MB** (measured 2026-09-28), and every run before that date had that heap. `run_openva.R`
+now reads `java_heap` from `config.json` (`openva.JAVA_HEAP`, 4 GB) and sets the option before
+openVA is loaded, and passes the same value to `insilico`. It is an execution resource,
+not a setting: it is not part of the configuration hash, and the run records the heap the JVM
+actually got (`java_heap_mb` in `r_session.json`). The Docker VM must have room for it; Colima on
+this Mac has 8 GB. A chain that outgrows the heap fails the run with `OutOfMemoryError` in
+`engine.log` (measured 2026-09-28: `thin = 1` at 40,000 draws under the 1 GB default).
+
 ### Convergence (InSilicoVA)
 
 InSilicoVA averages random draws. The average is valid only when the draws have stopped changing,

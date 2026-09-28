@@ -20,6 +20,7 @@
 #                  `convert.type` never reaches ConvertData.phmrc — that function's parameter is
 #                  `cutoff`, so convert.type falls into `...` — which is why this is passed by name
 #     output_dir   folder for the files below
+#     java_heap    InSilicoVA's Java heap, e.g. "4g"; applied before the JVM starts (see below)
 #     interva5     {"hiv": "h"|"l"|"v", "malaria": "h"|"l"|"v", "seed"}
 #     insilicova   {"nsim", "burnin", "thin", "seed", "conv_csmf", "auto_length"}
 #                  `seed` seeds R's generator for either model, and is also given to InSilicoVA's
@@ -45,15 +46,25 @@
 # The check is Heidelberger-Welch per cause above conv_csmf, with the stationarity p-values
 # Holm-corrected across the causes tested in the fit (see the convergence block below).
 
-suppressPackageStartupMessages({
-  library(jsonlite)
-  library(openVA)
-})
+suppressPackageStartupMessages(library(jsonlite))
 
 fail <- function(...) {
   message("ERROR: ", ...)
   quit(save = "no", status = 2)
 }
+
+# rJava starts the JVM once per process and reads options(java.parameters) at that moment — and
+# loading openVA loads InSilicoVA, whose package hook starts it. So the config is read and the heap
+# set before openVA is loaded; insilico sets the same option to its own 1 GB default, but only if
+# the JVM has not started yet. Every kept draw costs the sampler a probbase-sized block, so an
+# unthinned 80,000-draw chain needs about 2.5 GB.
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args) != 1) fail("usage: Rscript run_openva.R <config.json>")
+config <- fromJSON(args[[1]], simplifyVector = TRUE)
+java_heap <- if (is.null(config$java_heap)) "1g" else config$java_heap
+options(java.parameters = paste0("-Xmx", java_heap))
+
+suppressPackageStartupMessages(library(openVA))
 
 version_of <- function(package) {
   tryCatch(as.character(utils::packageVersion(package)), error = function(e) NA_character_)
@@ -65,10 +76,6 @@ java_version <- function() {
     rJava::.jcall("java/lang/System", "S", "getProperty", "java.version")
   }, error = function(e) NA_character_)
 }
-
-args <- commandArgs(trailingOnly = TRUE)
-if (length(args) != 1) fail("usage: Rscript run_openva.R <config.json>")
-config <- fromJSON(args[[1]], simplifyVector = TRUE)
 
 for (key in c("model", "input", "output_dir")) {
   if (is.null(config[[key]])) fail("config.json lacks '", key, "'")
@@ -172,7 +179,8 @@ if (config$model == "InterVA5") {
     thin = as.integer(settings$thin),
     seed = as.integer(settings$seed),
     conv.csmf = as.numeric(settings$conv_csmf),
-    auto.length = auto_length
+    auto.length = auto_length,
+    java_option = paste0("-Xmx", java_heap)
   ))
 }
 
@@ -326,6 +334,11 @@ session <- list(
     training_causes = length(unique(train[[config$cause_column]]))
   ) else NULL,
   settings = settings,
+  java_heap = java_heap,
+  java_heap_mb = tryCatch(
+    round(rJava::.jcall("java/lang/Runtime", "Ljava/lang/Runtime;", "getRuntime")$maxMemory() / 1048576),
+    error = function(e) NA
+  ),
   versions = list(
     R = paste(R.version$major, R.version$minor, sep = "."),
     openVA = version_of("openVA"),

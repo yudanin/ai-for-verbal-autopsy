@@ -98,6 +98,13 @@ PHMRC_MODULES = ("adult", "child", "neonate")
 CUTOFF = "default"
 CUTOFFS = (CUTOFF,)
 CONFIG_FILE = "config.json"
+#: The Java heap InSilicoVA's sampler may use. The sampler keeps a probbase-sized block per kept
+#: draw, about 35 KB, so a chain of 80,000 draws kept unthinned needs about 2.5 GB; openVA's own
+#: default is 1 GB, which is why it thins. The JVM takes this at its first start in the R process,
+#: so the script sets it before anything else touches Java. An execution resource, not a setting:
+#: it does not enter the configuration hash. The Docker VM must have room for it (Colima here
+#: has 8 GB).
+JAVA_HEAP = "4g"
 LOG_FILE = "engine.log"
 META_FILE = "engine.json"
 OUTPUT_DIR = "output"
@@ -438,6 +445,8 @@ def run_engine(
         **config.as_dict(),
         "input": f"{CONTAINER_WORK}/{input_name}",
         "output_dir": f"{CONTAINER_WORK}/{OUTPUT_DIR}",
+        # An execution resource, not a setting: it is not part of the configuration hash.
+        "java_heap": JAVA_HEAP,
     }
     training: dict[str, Any] | None = None
     if train is not None:
