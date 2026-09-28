@@ -27,7 +27,12 @@ Engines:
 > for tuning and selection — under nested cross-validation; held-out folds are used only for
 > evaluation. Where a meta-learner combines predictions from trained models (P6.1, P7), the
 > base-model predictions used to train it are out-of-fold — produced by models that did not
-> train on those records. P1/P2 need no such treatment, as they do not train on our labels.
+> train on those records. Whether P1/P2 need that treatment depends on the data: on
+> WHO-instrument data they use the built-in knowledge base and never train on our labels, so
+> their predictions are out-of-fold by construction; on PHMRC data they train per fold
+> (`phmrc-conventional-arms-train` in [decisions.md](decisions.md)), and the runner fits them on
+> the inner folds to build their out-of-fold matrix, exactly as it does for P4.1. The arm's
+> `trains` declaration decides, not P7.
 
 ## Design rulings already taken
 
@@ -226,19 +231,26 @@ produces a different model with the same name. We use the **built-in** knowledge
    subset and make the cross-site CSMF comparison impossible.
 4. **It keeps the leakage claim true.** `trains=False` is what lets P1/P2 skip out-of-fold
    treatment and feed P7 directly. Under a trained KB that declaration in
-   `pipelines/base.py` would be false, and the guard would be enforcing an untruth.
+   `pipelines/base.py` would be false, and the guard would be enforcing an untruth. (The PHMRC
+   arms declare `trains=True` for exactly this reason, and pay for it with 25 inner fits each —
+   see the scope caveat below.)
 5. **No baseline strength is lost.** The objection is that a trained InterVA is a stronger
    baseline. It is already answered: **A3 is that arm**, and a penalised multinomial or
    gradient-boosted model on the coded symptoms is better specified than InterVA's machinery
    bent into a supervised learner. We keep the honest as-deployed conventional arms *and* a
    strong learned structured baseline.
 
-**Scope caveat — the PHMRC path is not A1/A2.** This ruling covers the confirmatory
-WHO-format runs. `codeVA` gives no choice for PHMRC: `data.type="PHMRC"` forces the trained
-path through `ConvertData.phmrc()` and, for InterVA, `interVA_train()`. The openVA acceptance
-test therefore necessarily uses a trained KB. It is plumbing validation, never an A1 or A2
-result, and reports must say so or a reader will take the PHMRC number for a baseline. That
-path still requires `convert.type` to be pinned — it defaults silently to `quantile`.
+**Scope caveat — on PHMRC data the arms train (revised 2026-09-27).** This ruling covers the
+WHO-instrument runs. `codeVA` gives no choice for PHMRC: `data.type="PHMRC"` forces the trained
+path through `ConvertData.phmrc()` and, for InterVA, `interVA_train()`. When this section was
+written that path was to be plumbing validation only. It is now the P1 and P2 result on PHMRC
+data, because the untrained alternative — mapping PHMRC to WHO 2016 indicators — was measured
+and found degenerate (`phmrc-conventional-arms-train` in [decisions.md](decisions.md);
+[who2016-conversion.md](who2016-conversion.md)). On PHMRC the arms therefore declare
+`trains=True`, are fitted per fold, and get out-of-fold treatment before they feed P7; reports
+must say the PHMRC number is a trained conventional baseline, not the label-free one. Note that
+`codeVA`'s `convert.type` never reaches the PHMRC converter — its parameter is `cutoff`, which the
+adapter pins to `"default"` (see "On PHMRC data" below).
 
 **Recorded secondary sensitivity analysis**, if compute allows: one trained-KB run, so that
 "what if you had trained it?" has an answer rather than a shrug.
