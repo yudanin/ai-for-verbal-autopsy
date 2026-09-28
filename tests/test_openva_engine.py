@@ -371,7 +371,11 @@ def test_a_folder_that_is_not_an_engine_run_is_never_deleted(indicators, tmp_pat
 def test_the_r_runner_passes_the_seed_to_codeva_and_checks_convergence():
     script = (openva.ENGINE_DIR / "run_openva.R").read_text(encoding="utf-8")
     code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
-    assert "set.seed(" not in code
+    # Both generators take the seed: the Java sampler through codeVA(), and R's own, which
+    # InSilicoVA's R code draws from before the sampler starts (docs/decisions.md,
+    # insilicova-seed, addendum of 2026-09-28). Before that addendum this test asserted the
+    # opposite, and the same seed gave different answers on PHMRC data.
+    assert "set.seed(as.integer(settings$seed))" in code
     assert "seed = as.integer(settings$seed)" in code
     assert "do.call(codeVA, arguments)" in code
     # The chain is never extended behind the caller's back: the script passes what the

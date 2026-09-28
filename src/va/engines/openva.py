@@ -15,8 +15,13 @@ The engine writes every record's probabilities over its own causes (``getIndivPr
 here maps them to the study's label space or applies a cutoff; that belongs to the P1 and P2
 pipelines and the policy layer (HARNESS.md §4).
 
-**Seed.** InSilicoVA's sampler runs in Java, so R's ``set.seed()`` does not reach it. The seed is
-passed to ``codeVA()``, and from there to ``insilico()``.
+**Seed.** Two generators, one number. InSilicoVA's sampler runs in Java and takes ``seed`` through
+``codeVA()``; but its R code also draws from R's generator before the sampler starts, at least on
+the trained (PHMRC) path, and nothing seeds that. So ``run_openva.R`` calls ``set.seed(seed)`` as
+well. Measured 2026-09-28 on one PHMRC fit: without it, two runs with the same seed and a fixed
+chain differed on every record and 53 of 723 top causes; with it, they were identical, chain
+extensions included. The smoke test's seed check runs the untrained path, which is why it never
+caught this.
 
 **Convergence.** InSilicoVA's draws are checked with its Heidelberger-Welch diagnostic
 (``csmf.diag``). A run that has not converged raises :class:`EngineNotConverged` **after** its

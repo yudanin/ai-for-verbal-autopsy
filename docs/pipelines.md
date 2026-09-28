@@ -546,10 +546,11 @@ records the chain it ran (docs/openva-engine.md, docs/decisions.md
   `2012WHO_to_InterVA5` mapping: `va convert who2016` (docs/who2016-conversion.md). 107 of the
   353 indicators have no WHO 2012 source and are always missing. The anchor study ran
   InterVA-5 on this data, so it had a conversion; confirm with RHSP that it is this one.
-- InSilicoVA's sampler runs in Java, so R's `set.seed()` does not reach it. `insilico()`
-  takes its own `seed` (default 1) and its own `auto.length`/convergence behaviour. The engine
-  passes `seed` to `codeVA()` and fails a run whose chain has not converged — an unconverged
-  run writes the same shape of output as a converged one (docs/openva-engine.md).
+- InSilicoVA's sampler runs in Java and takes its own `seed` (default 1) through `codeVA()`;
+  but its R code draws from R's generator as well before the sampler starts, so the engine also
+  calls `set.seed(seed)` — without both, the same seed gave different answers on PHMRC data
+  (found 2026-09-28). The engine fails a run whose chain has not converged — an unconverged run
+  writes the same shape of output as a converged one (docs/openva-engine.md).
 - Java/rJava is the most common openVA install failure; the JDK architecture must match the
   R build. The engine image installs R, the JDK and rJava together. Package and JDK versions
   are not pinned (accepted, 2026-09-16); every run records them in `engine.json`.

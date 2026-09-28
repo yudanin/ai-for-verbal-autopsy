@@ -204,6 +204,18 @@ configuration, not a repair of the old one.
 R's `set.seed()` does not reach it. The smoke test checks that the same seed repeats exactly and a
 different seed does not.
 
+**Addendum, 2026-09-28: the seed must also go to R.** The Java sampler is seeded, but
+InSilicoVA's R code draws from R's own generator before the sampler starts, on the trained (PHMRC)
+path at least, and nothing seeded that. Found when P2's failing fit, rerun with nothing changed,
+converged: the two runs differed on every record and 42 of 723 top causes, and a controlled test
+(same fit twice, fixed 2,000-draw chain, seed 1) differed on every record without `set.seed` and
+was identical with it. `run_openva.R` now calls `set.seed(seed)` as well. Consequences: every
+InSilicoVA run on PHMRC before this date was one unrepeatable draw — none is stored as a result;
+the three attempts at fold outer-0/inner-3 (failed, passed, failed) were three different chains,
+not one chain judged three ways; and from now on whether a fold passes the check is fixed by the
+seed, which makes the noise repeatable, not smaller. The smoke test did not catch this because it
+runs the untrained path, where the R-side draw does not occur.
+
 ### `engine-drop-fallback` — a record the engine cannot answer gets the run's cause fractions
 
 **2026-09-16.** Cited as D1. A record the engine dropped, or returned all zeros for, is given the

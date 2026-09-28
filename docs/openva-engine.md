@@ -181,10 +181,19 @@ Each item answers a problem found in Nilesh's openVA fork (2026-09-16).
 
 ### Seed (InSilicoVA)
 
-InSilicoVA's sampler runs in Java, so R's `set.seed()` does not reach it. `run_openva.R` passes
-`seed` to `codeVA()`, which passes it to `insilico()`. `codeVA()` stores its arguments as
-expressions and evaluates them later, so the script calls it through `do.call()` with plain values.
-The seed is part of the config hash. The smoke test checks that the seed works.
+Two generators take the one seed. InSilicoVA's sampler runs in Java; `run_openva.R` passes `seed`
+to `codeVA()`, which passes it to `insilico()` and on to `InsilicoSampler2.Fit`. `codeVA()` stores
+its arguments as expressions and evaluates them later, so the script calls it through `do.call()`
+with plain values. **That alone is not enough.** InSilicoVA's R code also draws from R's own
+generator before the sampler starts — on the trained (PHMRC) path at least — and nothing seeds
+that, so the script also calls `set.seed(seed)` (added 2026-09-28). Measured on one PHMRC fit
+(2,892 training records, 723 scored): without `set.seed`, two runs with the same seed and a fixed
+2,000-draw chain differed on every record and changed 53 of 723 top causes; with it they were
+identical to the last digit, chain extensions included, and seed 2 differed. Every InSilicoVA run
+made before this date on PHMRC data was therefore one unrepeatable draw — which is also why the
+same fold could fail the convergence check in one run and pass in the next with nothing changed.
+The seed is part of the config hash. The smoke test checks that the seed works on the untrained
+path (RandomVA5), which is why it never caught this.
 
 ### Convergence (InSilicoVA)
 

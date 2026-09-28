@@ -22,6 +22,8 @@
 #     output_dir   folder for the files below
 #     interva5     {"hiv": "h"|"l"|"v", "malaria": "h"|"l"|"v"}
 #     insilicova   {"nsim", "burnin", "thin", "seed", "conv_csmf", "auto_length"}
+#                  `seed` is given to InSilicoVA's Java sampler and, as set.seed(), to R, because
+#                  InSilicoVA's R code draws from R's generator too (see below)
 #
 # auto_length is openVA's own default and is used on PHMRC input, where no fixed chain length
 # converges on every fold. InSilicoVA then doubles the chain at most twice, continuing from the
@@ -172,6 +174,14 @@ if (config$model == "InterVA5") {
   ))
 }
 
+if (config$model == "InSilicoVA") {
+  # Two generators, two seeds. `seed` reaches the Java sampler (insilico.fit passes it to
+  # InsilicoSampler2.Fit), but InSilicoVA's R code also draws from R's generator before the
+  # sampler starts, and nothing seeds that. Measured 2026-09-28: the same fit twice, same inputs,
+  # same seed, fixed chain — every record's probabilities differed and 53 of 723 top causes
+  # changed; with set.seed() first, identical. So the run seeds R with the same number.
+  set.seed(as.integer(settings$seed))
+}
 warnings_seen <- 0L
 extensions <- 0L
 started <- Sys.time()
