@@ -112,6 +112,28 @@ def test_fit_seeds_depend_on_the_candidate_and_the_fold_only():
     assert fit_seed(1, a, "fold-0") != fit_seed(0, a, "fold-0")
 
 
+def test_selection_reports_every_tenth_of_its_fits():
+    """21 fits (7 candidates × 3 folds) give exactly ten lines, one as each tenth is passed,
+    each saying how many fits are done, the minutes so far and a guess at the minutes left."""
+    features, labels, ids, folds = _toy()
+    candidates = [_candidate("logistic", "bad", index=i) for i in range(7)]
+    lines: list[str] = []
+    select(
+        features,
+        labels,
+        ids,
+        folds,
+        CAUSES,
+        candidates=candidates,
+        progress=lines.append,
+        name="outer-0: selection",
+    )
+    assert len(lines) == 10
+    assert all(line.startswith("outer-0: selection: ") and "of 21 fits" in line for line in lines)
+    assert "(14%)" in lines[0] and "(100%)" in lines[-1]
+    assert all("min so far, about" in line and "min left" in line for line in lines)
+
+
 def test_the_candidate_with_the_highest_pooled_agreement_is_chosen():
     features, labels, ids, folds = _toy()
     bad, good = _candidate("logistic", "bad"), _candidate("random_forest", "good")
@@ -229,6 +251,8 @@ def test_the_regression_is_not_scaled_but_the_neural_net_is():
     mlp = next(c for c in draw_candidates() if c.family == "mlp")
     regression = build_estimator(logistic, 0)
     assert not hasattr(regression, "steps"), "the regression fits the features as they are"
-    assert (regression.solver, regression.penalty) == ("lbfgs", "l2")
+    assert regression.solver == "lbfgs"
+    # scikit-learn 1.8 deprecated the ``penalty`` parameter; L2 is what it fits either way.
+    assert regression.penalty in ("l2", "deprecated")
     steps = [name for name, _ in build_estimator(mlp, 0).steps]
     assert steps == ["standardscaler", "mlpclassifier"]

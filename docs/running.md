@@ -105,6 +105,27 @@ cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli run p4.1 --data "$DATA" --lab
 The first run embeds every narrative with e5-large-v2 and caches the vectors in
 `~/.cache/va/embeddings`, so a second run skips that pass. `--cache` moves the cache.
 
+## What you see while an arm runs
+
+Every arm prints one timestamped line per milestone to stderr, so `tail -f` on a log shows where
+it is. The runner announces each outer fold's fit, its scoring, its out-of-fold set and its end,
+with the minutes each took; P1 and P2 announce each of the five inner engine fits; P3 and P4.1
+announce every tenth of their selection fits, with a rough estimate of the minutes left:
+
+```
+[13:15:02] outer-0: fitting on 3616 records (5 selection folds), fold 1 of 5
+[13:19:40] outer-0: selection: 200 of 2000 fits (10%), 4.6 min so far, about 41 min left
+...
+[14:01:12] outer-0: fitted in 46.2 min; scoring 904 test records
+[14:01:13] outer-0: out-of-fold set built in 0.0 min
+[14:01:25] outer-0: done in 46.4 min
+```
+
+For P1 and P2 the inner lines read `outer-0/inner-3: fitting on 2892 records for the out-of-fold
+set, inner fit 4 of 5`. A line names counts, times and fold ids, never a record. Each P3 and P4.1
+fit also records its own wall-clock in `selection.json` (`seconds`: the selection and the refit),
+and the viewer shows it as a "Minutes" column in the selection table.
+
 ## Seeing the results
 
 In the terminal, for every arm in the store:

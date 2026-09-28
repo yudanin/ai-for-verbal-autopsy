@@ -129,6 +129,12 @@ def test_p4_1_selects_inside_each_fit_and_offers_its_own_out_of_fold_set(
         "holdout-model"
     ]
     assert all(arm.selection_summary()["chosen"]["name"] == "random_forest-00" for arm in made)
+    summary = made[0].selection_summary()
+    assert set(summary["seconds"]) == {"selection", "refit"}
+    assert summary["selection_fits"] == len(made[0].candidates) * assignment.config.n_inner
+    assert made[-1].selection_summary()["selection_fits"] == (
+        len(made[-1].candidates) * assignment.config.n_outer
+    )
 
     pooled = ANSWER_ALWAYS.apply(pool_outer(run.outer, SPACE))
     silent = _without_narrative(dataset, pooled.record_ids)

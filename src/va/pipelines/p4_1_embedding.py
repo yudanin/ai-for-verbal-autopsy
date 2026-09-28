@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import asdict
@@ -41,6 +42,7 @@ from va.embeddings import Embedder, EmbeddingCache
 from va.labels import LabelSpace
 from va.pipelines.base import (
     NARRATIVE,
+    PROGRESS,
     SELECTION_FOLDS,
     Capabilities,
     FitContext,
@@ -109,6 +111,7 @@ class FrozenEmbeddingClassifier(Pipeline):
             )
         ids = tuple(data.record_ids)
         truth = dict(zip(ids, labels, strict=True))
+        self.n_selection_folds = len(folds)
         text = {r: n for r, n in zip(ids, data.narratives(), strict=True) if n}
         text_ids = tuple(r for r in ids if r in text)
         vectors = self.cache.vectors([text[r] for r in text_ids], self.embedder)
@@ -117,6 +120,7 @@ class FrozenEmbeddingClassifier(Pipeline):
             for fit, score in folds
         )
         causes = self.label_space.causes
+        started = time.perf_counter()
         self.selection = select(
             vectors,
             [truth[r] for r in text_ids],
@@ -126,7 +130,10 @@ class FrozenEmbeddingClassifier(Pipeline):
             candidates=self.candidates,
             search_seed=self.search_seed,
             n_jobs=self.n_jobs,
+            progress=context.extras.get(PROGRESS),
+            name=f"{context.fold_id}: selection",
         )
+        selection_seconds = time.perf_counter() - started
 
         row = {r: i for i, r in enumerate(ids)}
         text_row = {r: i for i, r in enumerate(text_ids)}
@@ -138,6 +145,7 @@ class FrozenEmbeddingClassifier(Pipeline):
 
         self.prior = self._cause_frequencies(labels)
         chosen = self.selection.chosen
+        started = time.perf_counter()
         self.model = fit_model(
             chosen,
             vectors,
@@ -145,6 +153,11 @@ class FrozenEmbeddingClassifier(Pipeline):
             causes,
             fit_seed(self.search_seed, chosen, f"refit/{context.fold_id}"),
         )
+        # Wall-clock per fit, for the selection log: what a run costs is part of its record.
+        self.seconds = {
+            "selection": round(selection_seconds, 1),
+            "refit": round(time.perf_counter() - started, 1),
+        }
         self.fold_id = context.fold_id
         self._oof = PredictionSet(
             record_ids=ids, probs=oof, provenance=self.provenance(Stage.OOF, context.fold_id)
@@ -186,8 +199,14 @@ class FrozenEmbeddingClassifier(Pipeline):
             "best_five": ranked[:5],
             "failures": self.selection.failures,
             "warnings": self.selection.warning_counts,
+            "selection_fits": self._selection_fits(),
+            "seconds": dict(getattr(self, "seconds", {})),
             "candidates": len(self.candidates),
         }
+
+    def _selection_fits(self) -> int:
+        """Candidates times selection folds: the fits the selection log's seconds paid for."""
+        return len(self.candidates) * int(getattr(self, "n_selection_folds", 0))
 
     def _cause_frequencies(self, labels: Sequence[str]) -> np.ndarray:
         counts = Counter(labels)

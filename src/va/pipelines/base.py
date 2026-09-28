@@ -69,6 +69,12 @@ class Capabilities:
 #: for the final (holdout) model, the outer folds (HARNESS.md §2).
 SELECTION_FOLDS = "selection_folds"
 
+#: ``FitContext.extras`` key for an optional progress hook: a callable taking one line of text.
+#: The runner sets it when its caller wants to watch a long fit; an arm that selects among many
+#: candidates reports through it every tenth of the way. A line names counts, times and fold ids
+#: — never a record, never a label.
+PROGRESS = "progress"
+
 
 @dataclass
 class FitContext:

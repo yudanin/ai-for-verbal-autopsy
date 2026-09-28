@@ -1019,6 +1019,11 @@ def _embed_narratives(
     return 0
 
 
+def _progress(line: str) -> None:
+    """One milestone line, timestamped, to stderr and flushed, so a log file shows it at once."""
+    print(f"[{time.strftime('%H:%M:%S')}] {line}", file=sys.stderr, flush=True)
+
+
 def _run_p3(args: argparse.Namespace) -> int:
     """Run P3 through every fold, store the run, and log the selection and the explanations."""
     space = _load_label_space(args.label_space)
@@ -1040,7 +1045,7 @@ def _run_p3(args: argparse.Namespace) -> int:
         assignment = read_folds(args.folds)
         check_fold_file(assignment, dataset)
         start = time.perf_counter()
-        arm_run = run_arm(make, dataset, assignment)
+        arm_run = run_arm(make, dataset, assignment, progress=_progress)
         directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
         log = {"config": made[0].config(), "fits": [arm.selection_summary() for arm in made]}
         (directory / "selection.json").write_text(
@@ -1120,7 +1125,7 @@ def _run_p4_1(
             return arm
 
         start = time.perf_counter()
-        arm_run = run_arm(make, dataset, assignment)
+        arm_run = run_arm(make, dataset, assignment, progress=_progress)
         directory = save_arm_run(arm_run, results, overwrite=overwrite)
         log = {"config": made[0].config(), "fits": [arm.selection_summary() for arm in made]}
         (directory / "selection.json").write_text(
@@ -1323,7 +1328,7 @@ def _run_openva_phmrc_arm(
             return arm
 
         start = time.perf_counter()
-        arm_run = run_arm(make, dataset, assignment)
+        arm_run = run_arm(make, dataset, assignment, progress=_progress)
         seconds = time.perf_counter() - start
         directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
         folds = [run.as_dict() for arm in arms for run in arm.fold_runs]
@@ -1428,7 +1433,10 @@ def _run_openva_arm(
         arm = arm_class.from_engine(output, cause_map, space)
         missing = arm.records_without_a_row(dataset.labelled_ids)
         arm_run = run_arm(
-            lambda: arm_class.from_engine(output, cause_map, space), dataset, assignment
+            lambda: arm_class.from_engine(output, cause_map, space),
+            dataset,
+            assignment,
+            progress=_progress,
         )
         directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
         log = {

@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import math
 import sys
+import time
 import warnings
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -254,12 +255,19 @@ def select(
     candidates: Sequence[Candidate] | None = None,
     search_seed: int = SEARCH_SEED,
     n_jobs: int = 1,
+    progress: Callable[[str], None] | None = None,
+    name: str = "selection",
 ) -> Selection:
     """Fit every candidate on every selection fold and choose the best by pooled agreement.
 
     ``features`` and ``labels`` are row-aligned with ``record_ids``. ``folds`` are
     ``(fit ids, score ids)`` pairs whose score ids cover every record exactly once. The order of
     ``candidates`` is the tie-break order; by default it is :func:`draw_candidates`'s list.
+
+    ``progress``, when given, receives a line each time another tenth of the fits has finished,
+    prefixed with ``name``: how many fits are done, the minutes so far and a rough estimate of
+    the minutes left. With workers the count follows submission order, so it can lag a few fits
+    behind what has really finished; it never runs ahead.
     """
     features = np.asarray(features)
     labels = list(labels)
@@ -281,12 +289,21 @@ def select(
         for j, (fit_ids, score_ids) in enumerate(folds)
     ]
     run = [features, labels, causes, search_seed]
+    tick = _Progress(progress, name, len(tasks))
+    results = []
     if n_jobs == 1:
-        results = [_fit_fold(task, *run) for task in tasks]
+        for task in tasks:
+            results.append(_fit_fold(task, *run))
+            tick()
     else:
         from joblib import Parallel, delayed
 
-        results = Parallel(n_jobs=n_jobs)(delayed(_fit_fold)(task, *run) for task in tasks)
+        # A generator hands each result back as soon as it exists, in submission order, which is
+        # what lets a 2,000-fit selection say where it is instead of going quiet for an hour.
+        parallel = Parallel(n_jobs=n_jobs, return_as="generator")
+        for result in parallel(delayed(_fit_fold)(task, *run) for task in tasks):
+            results.append(result)
+            tick()
 
     probs = {c.name: np.zeros((len(record_ids), len(causes))) for c in candidates}
     failures: dict[str, str] = {}
@@ -323,6 +340,31 @@ def select(
         record_ids=record_ids,
         oof=probs[chosen.name],
     )
+
+
+class _Progress:
+    """Counts finished fits and speaks at every tenth of the total."""
+
+    def __init__(self, progress: Callable[[str], None] | None, name: str, total: int) -> None:
+        self.progress, self.name, self.total = progress, name, total
+        self.done = 0
+        self.next_mark = 10
+        self.started = time.perf_counter()
+
+    def __call__(self) -> None:
+        self.done += 1
+        if self.progress is None or self.total == 0:
+            return
+        percent = self.done * 100 // self.total
+        if percent < self.next_mark:
+            return
+        elapsed = time.perf_counter() - self.started
+        left = elapsed * (self.total - self.done) / self.done
+        self.progress(
+            f"{self.name}: {self.done} of {self.total} fits ({percent}%), "
+            f"{elapsed / 60:.1f} min so far, about {left / 60:.0f} min left"
+        )
+        self.next_mark = (percent // 10 + 1) * 10
 
 
 def _check_folds(

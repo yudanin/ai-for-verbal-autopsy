@@ -191,6 +191,12 @@ def test_va_run_p3_stores_the_run_its_picks_and_its_explanations(tmp_path, monke
     assert log["config"]["pipeline"] == "P3"
     assert {fit["chosen"]["name"] for fit in log["fits"]} == {"random_forest-00"}
     assert all(fit["features"] > 0 for fit in log["fits"])
+    # Each fit records what it cost: the selection and the refit, in seconds, and the fit count.
+    for fit in log["fits"]:
+        assert set(fit["seconds"]) == {"selection", "refit"}
+        assert fit["seconds"]["selection"] >= 0 and fit["seconds"]["refit"] >= 0
+        assert fit["selection_fits"] > 0
+        assert fit["selection_fits"] % len(log["config"]["candidates"]) == 0
 
     [importance_path] = results.glob("P3/*/*/importance.json")
     importance = json.loads(importance_path.read_text(encoding="utf-8"))

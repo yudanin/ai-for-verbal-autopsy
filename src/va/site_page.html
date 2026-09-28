@@ -164,6 +164,7 @@ const PICK_TIPS = {
   "Chosen": "The candidate the random search picked for this fit.",
   "Settings": "The chosen candidate's settings.",
   "Agreement": "Its agreement on this fit's selection folds — the inner folds used for choosing, never the records it is scored on. It cannot be compared with the numbers in the results table.",
+  "Minutes": "Wall-clock minutes this fit took: the selection over every candidate and selection fold, plus the refit of the chosen candidate. A dash means the run was made before this was recorded.",
   "Failed candidates": "How many candidates raised an error while fitting in this fit and were dropped from the choice.",
   "Warnings": "Candidates that warned while fitting, with the number of warnings. A warning does not drop a candidate.",
 };
@@ -527,16 +528,18 @@ function explanations(run) {
 }
 
 function picks(run) {
-  const headers = ["Fit", "Chosen", "Settings", "Agreement", "Failed candidates", "Warnings"];
+  const headers = ["Fit", "Chosen", "Settings", "Agreement", "Minutes", "Failed candidates", "Warnings"];
   const rows = run.fits.map((fit) => [
     fit.fold_id,
     el("td", { class: "chosen" }, fit.chosen.name),
     settingsText(fit.chosen),
     fmt(fit.chosen_agreement),
+    fit.seconds && fit.seconds.selection !== undefined
+      ? fmt(((fit.seconds.selection || 0) + (fit.seconds.refit || 0)) / 60, 1) : "—",
     Object.keys(fit.failures || {}).length,
     Object.entries(fit.warnings || {}).map(([name, n]) => `${name} (${n})`).join(", ") || "—",
   ]);
-  return section("Selection in each fit", table(headers, rows, new Set([3, 4]), PICK_TIPS));
+  return section("Selection in each fit", table(headers, rows, new Set([3, 4, 5]), PICK_TIPS));
 }
 
 function candidates(run) {

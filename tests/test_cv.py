@@ -106,6 +106,63 @@ def test_each_set_covers_exactly_its_fold_and_carries_the_fold_file_hash(arm, da
     assert all(s.provenance.abstention_policy is None for s in run.sets())
 
 
+def test_progress_lines_mark_each_fold_and_reach_the_fit(dataset, assignment):
+    """A run of hours must say where it is. Each outer fold's fit, scoring, out-of-fold set and
+    end are announced with minutes; an arm without its own out-of-fold set has every inner fit
+    announced; the hook reaches each outer fit's context. No line carries a record id."""
+    from va.pipelines.base import PROGRESS
+
+    lines: list[str] = []
+    hooks: list = []
+    say = lines.append
+
+    class Watching(Prior):
+        id = "T_prior_watch"
+
+        def _fit(self, data, labels, context):
+            hooks.append(context.extras.get(PROGRESS))
+            super()._fit(data, labels, context)
+
+    run_arm(lambda: Watching(SPACE), dataset, assignment, progress=say)
+    n_outer, n_inner = assignment.config.n_outer, assignment.config.n_inner
+    for k in range(n_outer):
+        fold = outer_fold_id(k)
+        assert any(
+            line.startswith(f"{fold}: fitting on ") and f"fold {k + 1} of {n_outer}" in line
+            for line in lines
+        )
+        assert any(line.startswith(f"{fold}: fitted in ") for line in lines)
+        assert any(line.startswith(f"{fold}: out-of-fold set built in ") for line in lines)
+        assert any(line.startswith(f"{fold}: done in ") for line in lines)
+        inner = [line for line in lines if line.startswith(f"{fold}/inner-")]
+        assert sum("fitting on" in line for line in inner) == n_inner
+        assert sum("done in" in line for line in inner) == n_inner
+    assert any(line.startswith("holdout-model: fitting on ") for line in lines)
+    assert any(line.startswith("holdout-model: done in ") for line in lines)
+    # The outer fits and the holdout fit carry the hook; the inner fits, which select nothing,
+    # do not.
+    assert hooks.count(say) == n_outer + 1
+    assert hooks.count(None) == n_outer * n_inner
+    ids = set(dataset.labelled_ids)
+    assert not any(token in ids for line in lines for token in line.replace(",", " ").split())
+
+
+def test_without_a_progress_hook_no_fit_sees_one(dataset, assignment):
+    from va.pipelines.base import PROGRESS
+
+    seen: list = []
+
+    class Watching(Prior):
+        id = "T_prior_quiet"
+
+        def _fit(self, data, labels, context):
+            seen.append(PROGRESS in context.extras)
+            super()._fit(data, labels, context)
+
+    run_arm(lambda: Watching(SPACE), dataset, assignment)
+    assert seen and not any(seen)
+
+
 def test_no_fit_is_asked_to_predict_a_record_it_trained_on(dataset, assignment):
     run_arm(lambda: Prior(SPACE), dataset, assignment)
     holdout = set(assignment.holdout_ids)

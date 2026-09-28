@@ -16,7 +16,7 @@ For each run:
 | Metadata | Model, version, config hash, fold scheme, label space, data file, labelled and holdout counts, folds, and the arm's configuration (for P4.1: the embedder, the search, and what a record with no narrative gets). |
 | Results against the physician cause | Agreement, coverage, agreement on answered records, CSMF accuracy and CCCSMF (on 500 resampled cause compositions, the H5 figure), the same two on the records' natural composition (descriptive only: any calibrated model scores near 1 there on a stratified fold), CCC and ECE. One row per policy (answer always, anchor cutoff 0.4), for the pooled outer folds and the holdout. |
 | Classifier families | For an arm that selects a classifier (P4.1): the best agreement of each family in each fit, with a mark on the family that was chosen, and a chart of the mean. |
-| Selection in each fit | The chosen candidate, its agreement, and any failures or warnings. |
+| Selection in each fit | The chosen candidate, its agreement, the minutes the fit took (selection plus refit; a dash for runs made before this was recorded), and any failures or warnings. |
 | Candidates | Every candidate with its agreement in each fit and the mean. |
 | What each fit leaned on | For an arm whose features have names (P3): each fold's pseudo-R² and baseline agreement, the smoothing the pseudo-R² used and what it covered, then one row per question with its drop in each fold, the mean and how many folds listed it. Coefficients follow when the chosen family is penalised regression. |
 

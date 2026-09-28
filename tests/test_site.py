@@ -35,7 +35,7 @@ RESULT_COLUMNS = [
     "CCC (causes)",
     "ECE",
 ]
-PICK_COLUMNS = ["Fit", "Chosen", "Settings", "Failed candidates", "Warnings"]
+PICK_COLUMNS = ["Fit", "Chosen", "Settings", "Minutes", "Failed candidates", "Warnings"]
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js encrypts the site")
 
 
