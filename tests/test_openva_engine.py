@@ -120,7 +120,7 @@ def test_the_not_converged_message_names_the_test_each_cause_failed(tmp_path):
     convergence = {
         "causes_tested": 3,
         "conv_csmf": 0.02,
-        "causes_failed": ["Malaria", "Stroke", "TB"],
+        "causes_failed": ["Malaria", "Stroke", "TB", "Falls"],
         "causes": [
             {
                 "cause": "Malaria",
@@ -137,12 +137,14 @@ def test_the_not_converged_message_names_the_test_each_cause_failed(tmp_path):
                 "mean": 0.02,
                 "halfwidth": 0.005,
             },
+            {"cause": "Falls", "stationary": True, "halfwidth_passed": False},
         ],
     }
     message = openva._not_converged_message({"r_session": {"convergence": convergence}}, tmp_path)
-    assert "3 of 3 causes" in message
+    assert "4 of 3 causes" in message  # the counts are the record's, not recomputed
     assert "Malaria: not stationary, p=0.012 (Holm-adjusted 0.036)" in message
     assert "Stroke: half-width too wide, 25% of the mean" in message
+    assert "Falls: no half-width result" in message
     assert "TB" in message  # no row for it: the name alone, as older runs record
 
     older = {"causes_tested": 2, "conv_csmf": 0.02, "causes_failed": ["Malaria"]}
@@ -397,7 +399,8 @@ def test_the_r_runner_passes_the_seed_to_codeva_and_checks_convergence():
     assert "auto_length <- isTRUE(settings$auto_length)" in code
     assert openva.InSilicoVASettings().auto_length is False
     assert "auto_length" not in openva.EngineConfig.for_insilicova().as_dict()["insilicova"]
-    assert 'test = "heidel"' in code
+    assert "coda::heidel.diag(one)" in code and "csmf.diag" not in code
+    assert "coda::spectrum0.ar(y)$spec" in code  # the half-width of a rescued cause, as coda's
     # Stationarity after Holm across the causes tested in the fit; half-width as heidel.diag
     # decides it (docs/decisions.md, insilicova-convergence, addendum of 2026-09-28).
     assert 'stats::p.adjust(pvalues, method = "holm")' in code
@@ -405,8 +408,7 @@ def test_the_r_runner_passes_the_seed_to_codeva_and_checks_convergence():
     assert "passed <- stationary & halfwidth_ok" in code
     # csmf.diag returns the per-cause table only when verbose is TRUE; with FALSE it returns
     # one number, and reading its columns fails.
-    assert "verbose = TRUE" in code
-    assert "verbose = FALSE" not in code
+    assert "halfwidth_eps <- 0.1" in code
 
 
 def test_the_image_copies_every_script_the_hash_covers():

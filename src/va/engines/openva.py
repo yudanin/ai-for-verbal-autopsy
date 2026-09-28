@@ -709,7 +709,9 @@ def _failure_details(convergence: dict[str, Any], failed: Sequence[str]) -> list
             parts.append(text)
         if not row.get("halfwidth_passed", True):
             mean, halfwidth = row.get("mean"), row.get("halfwidth")
-            ratio = "" if not mean or halfwidth is None else f", {halfwidth / mean:.0%} of the mean"
-            parts.append("half-width too wide" + ratio)
+            if not mean or halfwidth is None:
+                parts.append("no half-width result")
+            else:
+                parts.append(f"half-width too wide, {halfwidth / mean:.0%} of the mean")
         details.append(f"{cause}: {'; '.join(parts) or 'no test result'}")
     return details

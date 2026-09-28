@@ -218,10 +218,16 @@ must be within 10% of the mean. **The stationarity p-values are Holm-corrected a
 tested in the fit, at 0.05** (since 2026-09-28; docs/decisions.md, `insilicova-convergence`,
 addendum): `csmf.diag`'s own verdict tests every cause at 0.05 and fails the fit on any one, which
 over ~18 causes and 31 fits is an uncorrected multiple test. A cause `csmf.diag` passes still
-passes; the half-width test is unchanged. `convergence.causes` in `r_session.json` lists every
-tested cause with `stationary`, `stationary_uncorrected`, `start`, `pvalue`, `pvalue_adjusted`,
-`halfwidth_passed`, `mean` and `halfwidth`, and `convergence.stationarity` names the rule; runs
-before 2026-09-28 record only the names of the failed causes. The error message names the test each
+passes; the half-width test is unchanged. One consequence of doing the correction on
+`heidel.diag`'s output: it withholds the half-width (NA) for a cause whose own stationarity test
+failed, so for a cause the correction keeps the script judges the half-width itself, on the last
+window `heidel.diag` tried (the one its p-value comes from), with coda's spectral estimate — the
+same arithmetic, and `halfwidth_rescued` marks the row. The script therefore selects and tests the
+causes as `csmf.diag(test = "heidel")` does rather than calling it. `convergence.causes` in
+`r_session.json` lists every tested cause with `stationary`, `stationary_uncorrected`, `start`,
+`pvalue`, `pvalue_adjusted`, `halfwidth_passed`, `halfwidth_rescued`, `mean` and `halfwidth`, and
+`convergence.stationarity` and `convergence.halfwidth` name the rule; runs before 2026-09-28 record
+only the names of the failed causes. The error message names the test each
 failed cause failed, because the two call for different remedies: a chain that wanders needs a
 longer burn-in or a different diagnostic, one that is merely imprecise needs more draws. Cause
 names only — no record is in the table.

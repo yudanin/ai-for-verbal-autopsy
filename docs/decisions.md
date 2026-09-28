@@ -204,8 +204,13 @@ changed: Heidelberger-Welch is two tests per cause — stationarity, a p-value, 
 half-width test is unchanged. The stationarity p-values that `csmf.diag` reports are Holm-corrected
 across the causes tested in that fit, at 0.05; a cause fails stationarity only if its adjusted
 p-value is below 0.05. A cause `csmf.diag` passes still passes (its p-value is at least 0.05 and
-Holm never lowers one); a cause with no p-value fails. The rule, the raw and adjusted p-values and
-the uncorrected verdict are all in the run's record, so a reader can see what the correction did.
+Holm never lowers one); a cause with no p-value fails. `heidel.diag` withholds the half-width for a
+cause whose own stationarity test failed, so for a cause the correction keeps, the script judges
+the half-width itself on the last window `heidel.diag` tried, with coda's own arithmetic (the first
+launch under this rule was refused for exactly that gap: Pneumonia, raw p 0.006, adjusted 0.118,
+half-width NA). The rule, the raw and adjusted p-values, the uncorrected verdict and whether the
+half-width was judged this way are all in the run's record, so a reader can see what the
+correction did.
 
 *Why.* The uncorrected rule tests 16–22 causes per fit at 0.05 and fails the fit on any one; over
 31 fits that is about 560 tests with no correction, so false failures are expected from converged

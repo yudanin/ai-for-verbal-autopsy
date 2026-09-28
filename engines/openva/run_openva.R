@@ -217,16 +217,21 @@ if (is.null(rownames(probabilities))) {
 
 convergence <- NULL
 if (config$model == "InSilicoVA") {
-  # Heidelberger-Welch on each cause whose mean CSMF is above conv_csmf. A cause passes when both
-  # the stationarity test (column 1) and the half-width test (column 4) pass. NA is a failure.
-  # verbose = TRUE is what returns the per-cause table: csmf.diag ends with
-  # `if (!verbose && test == "heidel") return(conv) else return(testout)`, so verbose = FALSE
-  # returns one number and the columns below do not exist.
-  diag <- as.matrix(InSilicoVA::csmf.diag(
-    fit, conv.csmf = as.numeric(settings$conv_csmf), test = "heidel", verbose = TRUE
-  ))
-  if (ncol(diag) < 4) {
-    message("ERROR: csmf.diag returned ", paste(dim(diag), collapse = "x"), ", not a cause table")
+  # Heidelberger-Welch on each cause whose mean CSMF is above conv_csmf, exactly as
+  # InSilicoVA::csmf.diag(test = "heidel") selects and tests them — the chain is fit$csmf with the
+  # external causes dropped, the causes are those whose mean is above the threshold, and the test
+  # is coda::heidel.diag at its defaults (p-value 0.05, half-width within 10% of the mean). It is
+  # written out here rather than called, because the correction below needs one thing csmf.diag
+  # does not return: heidel.diag withholds the half-width (NA) for a cause whose own stationarity
+  # test failed, and a cause the correction rescues still needs its half-width judged.
+  conv_csmf <- as.numeric(settings$conv_csmf)
+  chain <- fit$csmf
+  if (isTRUE(fit$external)) chain <- chain[, -fit$external.causes, drop = FALSE]
+  tested <- which(colMeans(chain) > conv_csmf)
+  one <- coda::mcmc(chain[, tested, drop = FALSE])
+  diag <- as.matrix(coda::heidel.diag(one))
+  if (ncol(diag) < 6) {
+    message("ERROR: heidel.diag returned ", paste(dim(diag), collapse = "x"), ", not a cause table")
     quit(save = "no", status = 1)
   }
   # heidel.diag's columns are stest, start, pvalue, htest, mean, halfwidth.
@@ -239,17 +244,33 @@ if (config$model == "InSilicoVA") {
   # cause that heidel.diag passes still passes here (its p-value is at least 0.05, and Holm never
   # lowers one). A cause with no p-value fails. The half-width test is unchanged.
   stationarity_alpha <- 0.05
+  halfwidth_eps <- 0.1
   pvalues <- suppressWarnings(as.numeric(diag[, 3]))
   adjusted <- stats::p.adjust(pvalues, method = "holm")
   stationary <- !is.na(adjusted) & adjusted >= stationarity_alpha
+  means <- suppressWarnings(as.numeric(diag[, 5]))
+  halfwidths <- suppressWarnings(as.numeric(diag[, 6]))
   halfwidth_ok <- diag[, 4] %in% 1
+  # For a cause heidel.diag gave up on (stest 0) but the correction keeps, judge the half-width
+  # as heidel.diag would have: on the last window it tried, which starts at the last of
+  # seq(start, end / 2, by = niter / 10), with coda's own spectral estimate. Its p-value in the
+  # table is from that same window, so the two tests read the same draws.
+  rescued <- which(!(diag[, 1] %in% 1) & stationary)
+  if (length(rescued) > 0) {
+    starts <- seq(from = stats::start(one), to = stats::end(one) / 2, by = coda::niter(one) / 10)
+    for (j in rescued) {
+      y <- stats::window(one[, j, drop = TRUE], start = starts[length(starts)])
+      s0 <- coda::spectrum0.ar(y)$spec
+      means[j] <- mean(y)
+      halfwidths[j] <- 1.96 * sqrt(s0 / coda::niter(y))
+      halfwidth_ok[j] <- !is.na(halfwidths[j]) && abs(halfwidths[j] / means[j]) <= halfwidth_eps
+    }
+  }
   passed <- stationary & halfwidth_ok
   # The whole table, per cause, so a failure says which of the two tests failed and by how much.
   # Cause names only — no record is in it.
   column <- function(values) lapply(values, function(v) if (is.na(v)) NULL else v)
   start <- column(suppressWarnings(as.numeric(diag[, 2])))
-  means <- column(suppressWarnings(as.numeric(diag[, 5])))
-  halfwidths <- column(suppressWarnings(as.numeric(diag[, 6])))
   causes <- lapply(seq_len(nrow(diag)), function(i) list(
     cause = rownames(diag)[i],
     stationary = stationary[[i]],
@@ -258,12 +279,14 @@ if (config$model == "InSilicoVA") {
     pvalue = column(pvalues)[[i]],
     pvalue_adjusted = column(adjusted)[[i]],
     halfwidth_passed = halfwidth_ok[[i]],
-    mean = means[[i]],
-    halfwidth = halfwidths[[i]]
+    halfwidth_rescued = i %in% rescued,
+    mean = column(means)[[i]],
+    halfwidth = column(halfwidths)[[i]]
   ))
   convergence <- list(
     test = "heidel",
     stationarity = list(correction = "holm", alpha = stationarity_alpha),
+    halfwidth = list(eps = halfwidth_eps),
     conv_csmf = as.numeric(settings$conv_csmf),
     causes_tested = nrow(diag),
     causes_failed = as.list(rownames(diag)[!passed]),
