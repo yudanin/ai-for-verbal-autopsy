@@ -198,23 +198,55 @@ data by `phmrc-conventional-arms-train`.
 `--allow-unconverged` is given, and is then marked as not a result. A longer chain is a new
 configuration, not a repair of the old one.
 
+**Addendum, 2026-09-28: stationarity is decided after Holm across the causes tested in a fit.**
+Michael's choice among three, after P2 on PHMRC was refused twice at fold outer-0/inner-3. What
+changed: Heidelberger-Welch is two tests per cause — stationarity, a p-value, and half-width. The
+half-width test is unchanged. The stationarity p-values that `csmf.diag` reports are Holm-corrected
+across the causes tested in that fit, at 0.05; a cause fails stationarity only if its adjusted
+p-value is below 0.05. A cause `csmf.diag` passes still passes (its p-value is at least 0.05 and
+Holm never lowers one); a cause with no p-value fails. The rule, the raw and adjusted p-values and
+the uncorrected verdict are all in the run's record, so a reader can see what the correction did.
+
+*Why.* The uncorrected rule tests 16–22 causes per fit at 0.05 and fails the fit on any one; over
+31 fits that is about 560 tests with no correction, so false failures are expected from converged
+chains. The evidence: the same fold failed on a different cause each time (Renal Failure and Falls;
+Other Cardiovascular Diseases) with a pass between; when the fit was rerun with the table recorded,
+every half-width was within 5.5% of its mean against a limit of 10%, and the p-values ranged from
+0.07 to 0.97 — the shape of stationary chains under an 18-way test. (Those three attempts were
+also three different chains, because the seed did not reach R: `insilicova-seed`, addendum.)
+
+*This is a change made after seeing failures*, and is recorded as such. It changes no stored result:
+P2 has no stored run on PHMRC, and none on WHO-instrument data, where the same rule now applies.
+
+*Not chosen.* A 40,000-draw base chain (would only move which seed-fixed folds fail); Gelman–Rubin
+over two chains (the more rigorous diagnostic, at twice the compute and more code — still open if
+the corrected rule proves inadequate); allowing unconverged folds, seed retries, or a higher
+`--conv-csmf` (ruled out earlier).
+
 ### `insilicova-seed` — the seed is passed to `codeVA()`
 
 **2026-09-16.** Cited as decision 3 in the P1/P2 handoff. InSilicoVA's sampler runs in Java, so
 R's `set.seed()` does not reach it. The smoke test checks that the same seed repeats exactly and a
 different seed does not.
 
-**Addendum, 2026-09-28: the seed must also go to R.** The Java sampler is seeded, but
-InSilicoVA's R code draws from R's own generator before the sampler starts, on the trained (PHMRC)
-path at least, and nothing seeded that. Found when P2's failing fit, rerun with nothing changed,
-converged: the two runs differed on every record and 42 of 723 top causes, and a controlled test
-(same fit twice, fixed 2,000-draw chain, seed 1) differed on every record without `set.seed` and
-was identical with it. `run_openva.R` now calls `set.seed(seed)` as well. Consequences: every
-InSilicoVA run on PHMRC before this date was one unrepeatable draw — none is stored as a result;
-the three attempts at fold outer-0/inner-3 (failed, passed, failed) were three different chains,
-not one chain judged three ways; and from now on whether a fold passes the check is fixed by the
-seed, which makes the noise repeatable, not smaller. The smoke test did not catch this because it
-runs the untrained path, where the R-side draw does not occur.
+**Addendum, 2026-09-28: the seed must also go to R — for both models.** The Java sampler is
+seeded, but on PHMRC input both models' R code draws from R's own generator, and nothing seeded
+that. Found when P2's failing fit, rerun with nothing changed, converged: the two runs differed on
+every record and 42 of 723 top causes, and a controlled test (same fit twice, fixed 2,000-draw
+chain, seed 1) differed on every record without `set.seed` and was identical with it. Then P1,
+rerun to refresh its script hash, differed from its stored run on 818 of 904 records of one fold
+(21 top causes), and the same InterVA fit twice differed on 897 of 904. The draw is in openVA's
+`extract.prob`, which `interVA_train` calls: every conditional probability that is exactly 0 or 1
+is replaced by a `runif` jitter before the quantile binning that builds InterVA's letter-grade
+probbase, so the jitter can move cells across bins. `run_openva.R` now calls `set.seed(seed)`
+before `codeVA()` for either model; InterVA-5's settings gain `seed` (default 1), inert on WHO
+2016 input, where InterVA draws nothing. Consequences: every P1 and P2 run on PHMRC before this
+date was one unrepeatable draw — the two stored P1 runs (666fe98a, d5995c33) are archived and
+superseded by the seeded run; no P2 run was stored; the three attempts at fold outer-0/inner-3
+(failed, passed, failed) were three different chains, not one chain judged three ways; and from
+now on whether a fold passes the check is fixed by the seed, which makes the noise repeatable, not
+smaller. The smoke test did not catch this because it runs the untrained path, where neither
+R-side draw occurs.
 
 ### `engine-drop-fallback` — a record the engine cannot answer gets the run's cause fractions
 

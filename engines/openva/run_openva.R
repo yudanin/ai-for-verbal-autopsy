@@ -20,10 +20,10 @@
 #                  `convert.type` never reaches ConvertData.phmrc — that function's parameter is
 #                  `cutoff`, so convert.type falls into `...` — which is why this is passed by name
 #     output_dir   folder for the files below
-#     interva5     {"hiv": "h"|"l"|"v", "malaria": "h"|"l"|"v"}
+#     interva5     {"hiv": "h"|"l"|"v", "malaria": "h"|"l"|"v", "seed"}
 #     insilicova   {"nsim", "burnin", "thin", "seed", "conv_csmf", "auto_length"}
-#                  `seed` is given to InSilicoVA's Java sampler and, as set.seed(), to R, because
-#                  InSilicoVA's R code draws from R's generator too (see below)
+#                  `seed` seeds R's generator for either model, and is also given to InSilicoVA's
+#                  Java sampler; on PHMRC input both models draw from R's generator (see below)
 #
 # auto_length is openVA's own default and is used on PHMRC input, where no fixed chain length
 # converges on every fold. InSilicoVA then doubles the chain at most twice, continuing from the
@@ -42,6 +42,8 @@
 #
 # Exit status 0 on success, 2 on an input or configuration error, 1 on an engine error.
 # Convergence is reported, not enforced here: the Python side decides what a failed check means.
+# The check is Heidelberger-Welch per cause above conv_csmf, with the stationarity p-values
+# Holm-corrected across the causes tested in the fit (see the convergence block below).
 
 suppressPackageStartupMessages({
   library(jsonlite)
@@ -174,14 +176,14 @@ if (config$model == "InterVA5") {
   ))
 }
 
-if (config$model == "InSilicoVA") {
-  # Two generators, two seeds. `seed` reaches the Java sampler (insilico.fit passes it to
-  # InsilicoSampler2.Fit), but InSilicoVA's R code also draws from R's generator before the
-  # sampler starts, and nothing seeds that. Measured 2026-09-28: the same fit twice, same inputs,
-  # same seed, fixed chain — every record's probabilities differed and 53 of 723 top causes
-  # changed; with set.seed() first, identical. So the run seeds R with the same number.
-  set.seed(as.integer(settings$seed))
-}
+# R's generator is seeded for both models. InSilicoVA's `seed` reaches the Java sampler
+# (insilico.fit passes it to InsilicoSampler2.Fit), but on PHMRC input both models' R code draws
+# from R's generator too — InSilicoVA before the sampler starts, InterVA inside interVA_train — and
+# nothing seeds that. Measured 2026-09-28: the same fit twice, same inputs, same settings — every
+# record's probabilities differed (InSilicoVA: 53 of 723 top causes changed; InterVA: 16 of 904);
+# with set.seed() first, identical. On WHO 2016 input InterVA draws nothing and the seed is inert.
+if (is.null(settings$seed)) fail(config$model, " settings need a seed")
+set.seed(as.integer(settings$seed))
 warnings_seen <- 0L
 extensions <- 0L
 started <- Sys.time()
@@ -227,28 +229,45 @@ if (config$model == "InSilicoVA") {
     message("ERROR: csmf.diag returned ", paste(dim(diag), collapse = "x"), ", not a cause table")
     quit(save = "no", status = 1)
   }
-  passed <- diag[, 1] %in% 1 & diag[, 4] %in% 1
-  # The whole table, per cause, so a failure says which of the two tests failed and by how much:
-  # heidel.diag's columns are stest, start, pvalue, htest, mean, halfwidth. Cause names only —
-  # no record is in it.
-  column <- function(j) {
-    values <- suppressWarnings(as.numeric(diag[, j]))
-    lapply(values, function(v) if (is.na(v)) NULL else v)
-  }
+  # heidel.diag's columns are stest, start, pvalue, htest, mean, halfwidth.
+  #
+  # Stationarity is decided after Holm across the causes tested in this fit, on the p-values
+  # heidel.diag reports (docs/decisions.md, insilicova-convergence, addendum of 2026-09-28).
+  # heidel.diag's own verdict (stest) tests every cause at 0.05 and a fit fails on any one, which
+  # over 16-22 causes and 31 fits is an uncorrected multiple test: measured on PHMRC, the half-width
+  # test never came near its limit while the same fold failed on a different cause each time. A
+  # cause that heidel.diag passes still passes here (its p-value is at least 0.05, and Holm never
+  # lowers one). A cause with no p-value fails. The half-width test is unchanged.
+  stationarity_alpha <- 0.05
+  pvalues <- suppressWarnings(as.numeric(diag[, 3]))
+  adjusted <- stats::p.adjust(pvalues, method = "holm")
+  stationary <- !is.na(adjusted) & adjusted >= stationarity_alpha
+  halfwidth_ok <- diag[, 4] %in% 1
+  passed <- stationary & halfwidth_ok
+  # The whole table, per cause, so a failure says which of the two tests failed and by how much.
+  # Cause names only — no record is in it.
+  column <- function(values) lapply(values, function(v) if (is.na(v)) NULL else v)
+  start <- column(suppressWarnings(as.numeric(diag[, 2])))
+  means <- column(suppressWarnings(as.numeric(diag[, 5])))
+  halfwidths <- column(suppressWarnings(as.numeric(diag[, 6])))
   causes <- lapply(seq_len(nrow(diag)), function(i) list(
     cause = rownames(diag)[i],
-    stationary = diag[i, 1] %in% 1,
-    start = column(2)[[i]],
-    pvalue = column(3)[[i]],
-    halfwidth_passed = diag[i, 4] %in% 1,
-    mean = column(5)[[i]],
-    halfwidth = column(6)[[i]]
+    stationary = stationary[[i]],
+    stationary_uncorrected = diag[i, 1] %in% 1,
+    start = start[[i]],
+    pvalue = column(pvalues)[[i]],
+    pvalue_adjusted = column(adjusted)[[i]],
+    halfwidth_passed = halfwidth_ok[[i]],
+    mean = means[[i]],
+    halfwidth = halfwidths[[i]]
   ))
   convergence <- list(
     test = "heidel",
+    stationarity = list(correction = "holm", alpha = stationarity_alpha),
     conv_csmf = as.numeric(settings$conv_csmf),
     causes_tested = nrow(diag),
     causes_failed = as.list(rownames(diag)[!passed]),
+    causes_failed_uncorrected = as.list(rownames(diag)[!(diag[, 1] %in% 1 & halfwidth_ok)]),
     causes = causes,
     converged = nrow(diag) > 0 && all(passed),
     auto_length = auto_length,

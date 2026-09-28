@@ -15,13 +15,14 @@ The engine writes every record's probabilities over its own causes (``getIndivPr
 here maps them to the study's label space or applies a cutoff; that belongs to the P1 and P2
 pipelines and the policy layer (HARNESS.md §4).
 
-**Seed.** Two generators, one number. InSilicoVA's sampler runs in Java and takes ``seed`` through
-``codeVA()``; but its R code also draws from R's generator before the sampler starts, at least on
-the trained (PHMRC) path, and nothing seeds that. So ``run_openva.R`` calls ``set.seed(seed)`` as
-well. Measured 2026-09-28 on one PHMRC fit: without it, two runs with the same seed and a fixed
-chain differed on every record and 53 of 723 top causes; with it, they were identical, chain
-extensions included. The smoke test's seed check runs the untrained path, which is why it never
-caught this.
+**Seed.** Both models take a ``seed``, and ``run_openva.R`` seeds R's generator with it before
+``codeVA()``; InSilicoVA's also goes to its Java sampler. On PHMRC input both models' R code draws
+from R's generator — InSilicoVA before the sampler starts, InterVA inside ``interVA_train`` — and
+nothing seeded that. Measured 2026-09-28 on one PHMRC fit each: without ``set.seed``, two runs
+with the same settings differed on every record (InSilicoVA: 53 of 723 top causes changed;
+InterVA: 16 of 904); with it, identical, chain extensions included. On WHO 2016 input InterVA
+draws nothing and its seed is inert. The smoke test's seed check runs the untrained path, which is
+why it never caught this.
 
 **Convergence.** InSilicoVA's draws are checked with its Heidelberger-Welch diagnostic
 (``csmf.diag``). A run that has not converged raises :class:`EngineNotConverged` **after** its
@@ -120,15 +121,23 @@ class EngineNotConverged(EngineError):
 
 @dataclass(frozen=True)
 class InterVA5Settings:
-    """InterVA-5's settings. The defaults are openVA's until the anchor study's are known."""
+    """InterVA-5's settings. The defaults are openVA's until the anchor study's are known.
+
+    ``seed`` seeds R's generator before ``codeVA()``. On WHO 2016 input InterVA-5 draws nothing
+    and it is inert; on PHMRC input ``interVA_train`` draws from R's generator, and without it the
+    same fit gives different answers (2026-09-28; docs/decisions.md, ``insilicova-seed``).
+    """
 
     hiv: str = "h"
     malaria: str = "h"
+    seed: int = 1
 
     def __post_init__(self) -> None:
         for name in ("hiv", "malaria"):
             if getattr(self, name) not in PRIOR_LEVELS:
                 raise EngineError(f"InterVA-5 {name} must be one of {PRIOR_LEVELS}")
+        if isinstance(self.seed, bool) or not isinstance(self.seed, int):
+            raise EngineError("InterVA-5 seed must be an integer")
 
 
 @dataclass(frozen=True)
@@ -691,8 +700,13 @@ def _failure_details(convergence: dict[str, Any], failed: Sequence[str]) -> list
             continue
         parts = []
         if not row.get("stationary", True):
-            p = row.get("pvalue")
-            parts.append("not stationary" + ("" if p is None else f", p={p:.3f}"))
+            p, adjusted = row.get("pvalue"), row.get("pvalue_adjusted")
+            text = "not stationary"
+            if p is not None:
+                text += f", p={p:.3f}"
+                if adjusted is not None:
+                    text += f" (Holm-adjusted {adjusted:.3f})"
+            parts.append(text)
         if not row.get("halfwidth_passed", True):
             mean, halfwidth = row.get("mean"), row.get("halfwidth")
             ratio = "" if not mean or halfwidth is None else f", {halfwidth / mean:.0%} of the mean"

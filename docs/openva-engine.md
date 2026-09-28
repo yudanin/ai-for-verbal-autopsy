@@ -179,21 +179,26 @@ every pair. A run over an unverified map prints a warning.
 
 Each item answers a problem found in Nilesh's openVA fork (2026-09-16).
 
-### Seed (InSilicoVA)
+### Seed (both models)
 
-Two generators take the one seed. InSilicoVA's sampler runs in Java; `run_openva.R` passes `seed`
-to `codeVA()`, which passes it to `insilico()` and on to `InsilicoSampler2.Fit`. `codeVA()` stores
-its arguments as expressions and evaluates them later, so the script calls it through `do.call()`
-with plain values. **That alone is not enough.** InSilicoVA's R code also draws from R's own
-generator before the sampler starts — on the trained (PHMRC) path at least — and nothing seeds
-that, so the script also calls `set.seed(seed)` (added 2026-09-28). Measured on one PHMRC fit
-(2,892 training records, 723 scored): without `set.seed`, two runs with the same seed and a fixed
-2,000-draw chain differed on every record and changed 53 of 723 top causes; with it they were
-identical to the last digit, chain extensions included, and seed 2 differed. Every InSilicoVA run
-made before this date on PHMRC data was therefore one unrepeatable draw — which is also why the
-same fold could fail the convergence check in one run and pass in the next with nothing changed.
-The seed is part of the config hash. The smoke test checks that the seed works on the untrained
-path (RandomVA5), which is why it never caught this.
+One `seed` per model, and `run_openva.R` seeds R's generator with it before `codeVA()`.
+InSilicoVA's is also passed to `codeVA()`, which passes it to `insilico()` and on to the Java
+sampler `InsilicoSampler2.Fit`. `codeVA()` stores its arguments as expressions and evaluates them
+later, so the script calls it through `do.call()` with plain values.
+
+**Seeding R is required on PHMRC input, for both models** (added 2026-09-28). Nothing in openVA
+seeds R, and on the trained path both models draw from R's generator: InSilicoVA's R code before
+the sampler starts, and InterVA inside `interVA_train` — openVA's `extract.prob` replaces every
+conditional probability that is exactly 0 or 1 with a `runif` jitter before the quantile binning
+that builds the letter-grade probbase, so the jitter can move cells across bins. Measured on one
+PHMRC fit each: without `set.seed`, two InSilicoVA runs with the same seed and a fixed 2,000-draw
+chain differed on every record and changed 53 of 723 top causes; two InterVA runs differed on 897
+of 904 records and 16 top causes. With `set.seed`, identical to the last digit, chain extensions
+included; another seed differed. Every P1 and P2 run made before this date on PHMRC data was
+therefore one unrepeatable draw — which is also why the same fold could fail the convergence check
+in one run and pass in the next with nothing changed. On WHO 2016 input InterVA draws nothing and
+its seed is inert. Each seed is part of the config hash. The smoke test checks that the seed works
+on the untrained path (RandomVA5), which is why it never caught this.
 
 ### Convergence (InSilicoVA)
 
@@ -208,13 +213,22 @@ says `converged: false`, and `load_engine_output()` refuses to read that output 
 longer chain; that is a new configuration with a new hash.
 
 The check is **two tests per cause**, and the record keeps both. Heidelberger-Welch tests
-stationarity (a Cramér-von Mises p-value, failing below 0.05) and then the half-width: the 95%
-interval of the mean must be within 10% of the mean. `convergence.causes` in `r_session.json` lists
-every tested cause with `stationary`, `start`, `pvalue`, `halfwidth_passed`, `mean` and
-`halfwidth` (added 2026-09-28; earlier runs record only the names of the failed causes). The error
-message names the test each failed cause failed, because the two call for different remedies: a
-chain that wanders needs a longer burn-in or a different diagnostic, one that is merely imprecise
-needs more draws. Cause names only — no record is in the table.
+stationarity (a Cramér-von Mises p-value) and then the half-width: the 95% interval of the mean
+must be within 10% of the mean. **The stationarity p-values are Holm-corrected across the causes
+tested in the fit, at 0.05** (since 2026-09-28; docs/decisions.md, `insilicova-convergence`,
+addendum): `csmf.diag`'s own verdict tests every cause at 0.05 and fails the fit on any one, which
+over ~18 causes and 31 fits is an uncorrected multiple test. A cause `csmf.diag` passes still
+passes; the half-width test is unchanged. `convergence.causes` in `r_session.json` lists every
+tested cause with `stationary`, `stationary_uncorrected`, `start`, `pvalue`, `pvalue_adjusted`,
+`halfwidth_passed`, `mean` and `halfwidth`, and `convergence.stationarity` names the rule; runs
+before 2026-09-28 record only the names of the failed causes. The error message names the test each
+failed cause failed, because the two call for different remedies: a chain that wanders needs a
+longer burn-in or a different diagnostic, one that is merely imprecise needs more draws. Cause
+names only — no record is in the table.
+
+Note that openVA's `auto.length` decides its own extensions with the uncorrected check, so a chain
+may be doubled for a cause the corrected rule would have passed. That costs time, not correctness:
+the corrected check runs once, on the chain as it finished.
 
 **`auto.length` is off on WHO-instrument data and on for PHMRC.** Off, InSilicoVA never lengthens a
 chain on its own, so a run has one stated chain length. On, it doubles the chain **at most twice**,

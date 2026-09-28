@@ -122,7 +122,13 @@ def test_the_not_converged_message_names_the_test_each_cause_failed(tmp_path):
         "conv_csmf": 0.02,
         "causes_failed": ["Malaria", "Stroke", "TB"],
         "causes": [
-            {"cause": "Malaria", "stationary": False, "pvalue": 0.012, "halfwidth_passed": True},
+            {
+                "cause": "Malaria",
+                "stationary": False,
+                "pvalue": 0.012,
+                "pvalue_adjusted": 0.036,
+                "halfwidth_passed": True,
+            },
             {
                 "cause": "Stroke",
                 "stationary": True,
@@ -135,7 +141,7 @@ def test_the_not_converged_message_names_the_test_each_cause_failed(tmp_path):
     }
     message = openva._not_converged_message({"r_session": {"convergence": convergence}}, tmp_path)
     assert "3 of 3 causes" in message
-    assert "Malaria: not stationary, p=0.012" in message
+    assert "Malaria: not stationary, p=0.012 (Holm-adjusted 0.036)" in message
     assert "Stroke: half-width too wide, 25% of the mean" in message
     assert "TB" in message  # no row for it: the name alone, as older runs record
 
@@ -256,7 +262,10 @@ def test_a_run_returns_every_record_and_records_what_ran(indicators, tmp_path):
     assert output.probs.shape == (4, 3)
     assert output.converged is None
     meta = output.meta
-    assert meta["config"] == {"model": "InterVA5", "interva5": {"hiv": "h", "malaria": "h"}}
+    assert meta["config"] == {
+        "model": "InterVA5",
+        "interva5": {"hiv": "h", "malaria": "h", "seed": 1},
+    }
     assert meta["config_hash"] == EngineConfig.for_interva5().hash(openva.scripts_sha256())
     assert meta["image"]["id"] == "sha256:fake"
     assert meta["r_session"]["versions"]["openVA"] == "1.2.0"
@@ -377,6 +386,9 @@ def test_the_r_runner_passes_the_seed_to_codeva_and_checks_convergence():
     # opposite, and the same seed gave different answers on PHMRC data.
     assert "set.seed(as.integer(settings$seed))" in code
     assert "seed = as.integer(settings$seed)" in code
+    assert openva.InterVA5Settings().seed == 1
+    with pytest.raises(openva.EngineError, match="seed"):
+        openva.InterVA5Settings(seed="1")  # type: ignore[arg-type]
     assert "do.call(codeVA, arguments)" in code
     # The chain is never extended behind the caller's back: the script passes what the
     # configuration says, and the configuration's default is off (PHMRC mode turns it on, see
@@ -386,6 +398,11 @@ def test_the_r_runner_passes_the_seed_to_codeva_and_checks_convergence():
     assert openva.InSilicoVASettings().auto_length is False
     assert "auto_length" not in openva.EngineConfig.for_insilicova().as_dict()["insilicova"]
     assert 'test = "heidel"' in code
+    # Stationarity after Holm across the causes tested in the fit; half-width as heidel.diag
+    # decides it (docs/decisions.md, insilicova-convergence, addendum of 2026-09-28).
+    assert 'stats::p.adjust(pvalues, method = "holm")' in code
+    assert "stationarity_alpha <- 0.05" in code
+    assert "passed <- stationary & halfwidth_ok" in code
     # csmf.diag returns the per-cause table only when verbose is TRUE; with FALSE it returns
     # one number, and reading its columns fails.
     assert "verbose = TRUE" in code

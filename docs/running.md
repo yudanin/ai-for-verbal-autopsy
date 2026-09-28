@@ -92,9 +92,12 @@ cd "$WT" && ./.venv/bin/python -m va.cli run p2 --data "$DATA" --label-space phm
 
 On PHMRC the base chain is 20,000 draws, with openVA's `auto.length`, so a fold that has not
 converged doubles its own chain, at most twice, to 80,000 (`insilicova-phmrc-chain` in
-[decisions.md](decisions.md)). At the 10,000 default the run was refused at its fifth fit. `p2.json` beside the stored run records which folds did, and
-the chain each ended up running. A fold that still fails fails the run; `--allow-unconverged` stores
-it marked as not a result.
+[decisions.md](decisions.md)). At the 10,000 default the run was refused at its fifth fit. `p2.json`
+beside the stored run records which folds did, and the chain each ended up running. The convergence
+check is Heidelberger–Welch per cause with the stationarity p-values Holm-corrected across the
+causes tested in each fit (`insilicova-convergence`, addendum of 2026-09-28); the per-cause table
+is in each fit's `r_session.json`. A fold that still fails fails the run; `--allow-unconverged`
+stores it marked as not a result.
 
 ### P4.1 — frozen narrative embeddings
 

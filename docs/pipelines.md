@@ -512,7 +512,9 @@ does with it:
 - **P2's convergence is checked per fold**, and a fold that fails fails the run unless
   `--allow-unconverged`. Since no fixed chain length passes every fold, the sampler runs with
   openVA's `auto.length`: it doubles the chain at most twice, from the last state, and each fold's
-  effective length is logged.
+  effective length is logged. The check's stationarity p-values are Holm-corrected across the
+  causes tested in the fit (`insilicova-convergence`, addendum of 2026-09-28), because the
+  uncorrected rule — every cause at 0.05, any one fails the fit — refused converged chains.
 
 `p1.json` beside the stored run records every fit: its fold, how many records trained it, how many
 it scored, how many of those it could not answer, and its seconds.
@@ -546,11 +548,13 @@ records the chain it ran (docs/openva-engine.md, docs/decisions.md
   `2012WHO_to_InterVA5` mapping: `va convert who2016` (docs/who2016-conversion.md). 107 of the
   353 indicators have no WHO 2012 source and are always missing. The anchor study ran
   InterVA-5 on this data, so it had a conversion; confirm with RHSP that it is this one.
-- InSilicoVA's sampler runs in Java and takes its own `seed` (default 1) through `codeVA()`;
-  but its R code draws from R's generator as well before the sampler starts, so the engine also
-  calls `set.seed(seed)` — without both, the same seed gave different answers on PHMRC data
-  (found 2026-09-28). The engine fails a run whose chain has not converged — an unconverged run
-  writes the same shape of output as a converged one (docs/openva-engine.md).
+- On PHMRC input both conventional arms draw random numbers in R: InSilicoVA's R code before
+  its Java sampler starts (which takes its own `seed`), and InterVA inside `interVA_train`, where
+  openVA jitters exact 0/1 conditional probabilities before binning them. Nothing in openVA seeds
+  R, so the engine calls `set.seed(seed)` for either model — without it the same fit gave
+  different answers on PHMRC data (found 2026-09-28; docs/openva-engine.md). The engine fails a
+  run whose chain has not converged — an unconverged run writes the same shape of output as a
+  converged one.
 - Java/rJava is the most common openVA install failure; the JDK architecture must match the
   R build. The engine image installs R, the JDK and rJava together. Package and JDK versions
   are not pinned (accepted, 2026-09-16); every run records them in `engine.json`.
