@@ -46,6 +46,7 @@ from va.engines.openva import (
     EngineConfig,
     EngineError,
     Runner,
+    reusable_run,
     run_engine,
     scripts_sha256,
 )
@@ -162,6 +163,9 @@ class FoldRun:
     #: Causes accepted as imprecise by name for this fit: their half-width alone failed, and the
     #: caller allowed them (``--allow-imprecise``). Empty when the fit converged outright.
     imprecise_causes: tuple[str, ...] = ()
+    #: True when the fit was not run again but read back from an earlier run of exactly this
+    #: configuration on exactly these records (``--reuse``).
+    reused: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         out = {
@@ -179,6 +183,8 @@ class FoldRun:
             out["nsim_effective"] = self.nsim_effective
         if self.imprecise_causes:
             out["imprecise_causes"] = list(self.imprecise_causes)
+        if self.reused:
+            out["reused"] = True
         return out
 
 
@@ -201,6 +207,7 @@ class PhmrcOpenVAArm(Pipeline):
         require_convergence: bool = True,
         allow_imprecise: Sequence[str] = (),
         overwrite: bool = False,
+        reuse: bool = False,
     ) -> None:
         if not config.trains:
             raise PipelineError(
@@ -215,6 +222,7 @@ class PhmrcOpenVAArm(Pipeline):
         self._require_convergence = require_convergence
         self._allow_imprecise = tuple(sorted(set(allow_imprecise)))
         self._overwrite = overwrite
+        self._reuse = reuse
         self._train_ids: tuple[str, ...] = ()
         self._train_labels: tuple[str, ...] = ()
         self._prior = np.full(len(label_space), 1.0 / len(label_space))
@@ -321,6 +329,7 @@ class PhmrcOpenVAArm(Pipeline):
         kwargs: dict[str, Any] = {
             "image": self._image,
             "overwrite": self._overwrite,
+            "reuse": self._reuse,
             "require_convergence": self._require_convergence,
             "allow_imprecise": self._allow_imprecise,
             "train": train_file,
@@ -328,6 +337,9 @@ class PhmrcOpenVAArm(Pipeline):
         }
         if self._runner is not None:
             kwargs["runner"] = self._runner
+        reused = self._reuse and (
+            reusable_run(work, self._config, test_file, train_file) is not None
+        )
         output = run_engine(test_file, self._config, work, **kwargs)
         rows = self._align(output)
         # A fit accepted as imprecise by name counts as converged for the run: every cause the
@@ -351,6 +363,7 @@ class PhmrcOpenVAArm(Pipeline):
             chain_extensions=convergence.get("chain_extensions"),
             nsim_effective=convergence.get("nsim_effective"),
             imprecise_causes=output.accepted_imprecise,
+            reused=reused,
         )
 
     def _write_frame(self, path: Path, ids: Sequence[str], labels: Sequence[str] | None) -> Path:

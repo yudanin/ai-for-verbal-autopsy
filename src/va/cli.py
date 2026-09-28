@@ -313,6 +313,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     p1.add_argument(
         "--overwrite", action="store_true", help="replace a stored run and the work folder"
     )
+    p1.add_argument(
+        "--reuse",
+        action="store_true",
+        help=(
+            "read back a finished fit in the work folder whose configuration and inputs match "
+            "instead of running it again (fits are seeded, so it would come out identical)"
+        ),
+    )
 
     p2 = run_sub.add_parser("p2", help="P2: InSilicoVA through the openVA engine")
     p2.add_argument("--data", required=True, help="the data file")
@@ -381,6 +389,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     p2.add_argument(
         "--overwrite", action="store_true", help="replace a stored run and the work folder"
+    )
+    p2.add_argument(
+        "--reuse",
+        action="store_true",
+        help=(
+            "read back a finished fit in the work folder whose configuration and inputs match "
+            "instead of running it again (fits are seeded, so it would come out identical)"
+        ),
     )
 
     p3 = run_sub.add_parser("p3", help="P3: the supervised baseline on the coded responses")
@@ -1340,6 +1356,7 @@ def _run_openva_phmrc_arm(
                 require_convergence=require_convergence,
                 allow_imprecise=allow_imprecise,
                 overwrite=args.overwrite,
+                reuse=bool(getattr(args, "reuse", False)),
             )
             arms.append(arm)
             return arm
@@ -1363,6 +1380,7 @@ def _run_openva_phmrc_arm(
             "converged": (all(converged) if converged else None),
             "allow_imprecise": list(allow_imprecise),
             "imprecise_fits": imprecise,
+            "reused_fits": sum(1 for f in folds if f.get("reused")),
         }
         (directory / f"{arm_class.id.lower()}.json").write_text(
             json.dumps(log, indent=2) + "\n", encoding="utf-8"

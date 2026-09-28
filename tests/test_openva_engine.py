@@ -520,3 +520,42 @@ def test_imprecise_only_accepts_exactly_a_named_half_width_failure():
     assert openva.imprecise_only(two, ["Pneumonia", "Falls"]) == ["Pneumonia", "Falls"]
     # Runs recorded before the per-cause table existed are never accepted this way.
     assert openva.imprecise_only({"causes_failed": ["Pneumonia"]}, ["Pneumonia"]) is None
+
+
+def test_reuse_reads_a_matching_finished_run_back_instead_of_running(indicators, tmp_path):
+    """Fits are seeded, so a finished run of the same configuration on the same inputs would come
+    out identical: with reuse it is read back and Docker is not called. Any change to the
+    configuration or the inputs runs again."""
+    first, _ = _run(indicators, tmp_path)
+    fake = FakeDocker()
+    again = run_engine(
+        indicators, EngineConfig.for_interva5(), tmp_path / "run", runner=fake, reuse=True
+    )
+    assert fake.calls == []
+    assert again.record_ids == first.record_ids and (again.probs == first.probs).all()
+
+    other = FakeDocker()
+    run_engine(
+        indicators,
+        EngineConfig.for_interva5(malaria="l"),
+        tmp_path / "run",
+        runner=other,
+        reuse=True,
+        overwrite=True,
+    )
+    assert any(call[:2] == ["docker", "run"] for call in other.calls)
+
+    changed = tmp_path / "changed.csv"
+    changed.write_text(
+        indicators.read_text(encoding="utf-8").replace("y", "n", 1), encoding="utf-8"
+    )
+    third = FakeDocker()
+    run_engine(
+        changed,
+        EngineConfig.for_interva5(),
+        tmp_path / "run",
+        runner=third,
+        reuse=True,
+        overwrite=True,
+    )
+    assert any(call[:2] == ["docker", "run"] for call in third.calls)

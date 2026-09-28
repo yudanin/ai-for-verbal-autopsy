@@ -533,3 +533,36 @@ def test_the_allowance_does_not_cover_a_stationarity_failure(questionnaire, tmp_
     )
     with pytest.raises(EngineNotConverged, match="not stationary"):
         _fit_and_predict(arm)
+
+
+def test_a_refused_fit_is_accepted_under_a_later_allowance_without_sampling_again(
+    questionnaire, tmp_path
+):
+    """--reuse after a refusal: the fit's record is judged afresh under the allowance, and the
+    engine is not run again for it."""
+    from va.engines.openva import EngineNotConverged
+
+    fake = FakePhmrcEngine(converged=False, imprecise=True)
+
+    def make(allow, reuse):
+        return InSilicoVAPhmrcPipeline(
+            SPACE,
+            questionnaire=questionnaire,
+            config=openva.EngineConfig.for_phmrc("InSilicoVA", nsim=200),
+            work_root=tmp_path / "work",
+            runner=fake,
+            allow_imprecise=("Malaria",) if allow else (),
+            overwrite=True,
+            reuse=reuse,
+        )
+
+    with pytest.raises(EngineNotConverged):
+        _fit_and_predict(make(False, False))
+    runs_before = sum(1 for c in fake.configs)
+
+    arm = make(True, True)
+    _fit_and_predict(arm)
+    assert sum(1 for c in fake.configs) == runs_before  # nothing sampled again
+    [fold_run] = arm.fold_runs
+    assert fold_run.reused is True and fold_run.imprecise_causes == ("Malaria",)
+    assert fold_run.as_dict()["reused"] is True

@@ -421,6 +421,7 @@ def run_engine(
     image: str = DEFAULT_IMAGE,
     runner: Runner = subprocess.run,
     overwrite: bool = False,
+    reuse: bool = False,
     require_convergence: bool = True,
     allow_imprecise: Sequence[str] = (),
     platform_name: str = sys.platform,
@@ -435,6 +436,12 @@ def run_engine(
     the training records and ``cause_column`` names their cause, and the engine **fits a model** to
     them: keep ``train`` inside one fold's training records, or the run has seen the test set.
     """
+    if reuse:
+        finished = reusable_run(work_dir, config, indicators, train, engine_dir=engine_dir)
+        if finished is not None:
+            return load_engine_output(
+                finished, require_convergence=require_convergence, allow_imprecise=allow_imprecise
+            )
     work = _prepare_work_dir(work_dir, overwrite)
     scripts = scripts_sha256(engine_dir)
     info = image_info(image, runner=runner)
@@ -598,9 +605,14 @@ def load_engine_output(
     probabilities = work / PROBABILITIES_FILE
     if sha256_file(probabilities) != meta["output"]["probabilities_sha256"]:
         raise EngineError(f"{probabilities} changed after the run; its hash no longer matches")
-    if require_convergence and meta.get("converged") is False:
+    if meta.get("converged") is False:
+        # Acceptance is judged afresh from the record under the caller's allowance, which may
+        # differ from the one in force when the run was written; the file itself is not changed.
         convergence = (meta.get("r_session") or {}).get("convergence") or {}
-        if imprecise_only(convergence, allow_imprecise) is None:
+        accepted = imprecise_only(convergence, allow_imprecise)
+        if accepted is not None:
+            meta = {**meta, "accepted_imprecise": accepted}
+        elif require_convergence:
             raise EngineNotConverged(_not_converged_message(meta, work))
     ids, causes, probs = _read_probabilities(probabilities)
     return EngineOutput(
@@ -636,6 +648,49 @@ def export_sample(
     if result.returncode != 0 or not path.exists():
         raise EngineError(f"exporting RandomVA5 failed:\n{result.stderr or result.stdout}")
     return path
+
+
+def reusable_run(
+    work_dir: str | Path,
+    config: EngineConfig,
+    indicators: str | Path,
+    train: str | Path | None = None,
+    *,
+    engine_dir: Path = ENGINE_DIR,
+) -> Path | None:
+    """The work folder, if it holds a finished run of exactly this configuration on exactly these
+    inputs; else ``None``.
+
+    Runs are repeatable (both models are seeded, docs/decisions.md ``insilicova-seed``), so a
+    finished fit whose configuration hash — scripts included — and input and training file hashes
+    all match would come out identical if run again. ``va run p2 --reuse`` uses this so that a
+    run refused at its sixteenth fit does not repeat the fifteen before it. A run that was refused
+    is reusable too: whether it is accepted is decided afresh from its record, so a fit refused
+    before an allowance was named is accepted under the allowance without sampling again.
+    """
+    work = Path(work_dir)
+    meta_path = work / META_FILE
+    if not meta_path.exists():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if meta.get("format") != ENGINE_FORMAT:
+        return None
+    if meta.get("config_hash") != config.hash(scripts_sha256(engine_dir)):
+        return None
+    if (meta.get("input") or {}).get("sha256") != sha256_file(Path(indicators)):
+        return None
+    recorded_train = (meta.get("training") or {}).get("sha256")
+    if train is None:
+        if recorded_train is not None:
+            return None
+    elif recorded_train != sha256_file(Path(train)):
+        return None
+    if not (work / PROBABILITIES_FILE).exists():
+        return None
+    return work
 
 
 def _prepare_work_dir(work_dir: str | Path, overwrite: bool) -> Path:
