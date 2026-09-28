@@ -198,6 +198,15 @@ If any cause fails, `va openva run` exits with an error after writing its output
 says `converged: false`, and `load_engine_output()` refuses to read that output back. Rerun with a
 longer chain; that is a new configuration with a new hash.
 
+The check is **two tests per cause**, and the record keeps both. Heidelberger-Welch tests
+stationarity (a Cramér-von Mises p-value, failing below 0.05) and then the half-width: the 95%
+interval of the mean must be within 10% of the mean. `convergence.causes` in `r_session.json` lists
+every tested cause with `stationary`, `start`, `pvalue`, `halfwidth_passed`, `mean` and
+`halfwidth` (added 2026-09-28; earlier runs record only the names of the failed causes). The error
+message names the test each failed cause failed, because the two call for different remedies: a
+chain that wanders needs a longer burn-in or a different diagnostic, one that is merely imprecise
+needs more draws. Cause names only — no record is in the table.
+
 **`auto.length` is off on WHO-instrument data and on for PHMRC.** Off, InSilicoVA never lengthens a
 chain on its own, so a run has one stated chain length. On, it doubles the chain **at most twice**,
 continuing from the last state, and if it still has not converged it only prints a message — so the

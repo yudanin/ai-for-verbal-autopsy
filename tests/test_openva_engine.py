@@ -116,6 +116,35 @@ class FakeDocker:
         return subprocess.CompletedProcess(command, 0, "done", "")
 
 
+def test_the_not_converged_message_names_the_test_each_cause_failed(tmp_path):
+    convergence = {
+        "causes_tested": 3,
+        "conv_csmf": 0.02,
+        "causes_failed": ["Malaria", "Stroke", "TB"],
+        "causes": [
+            {"cause": "Malaria", "stationary": False, "pvalue": 0.012, "halfwidth_passed": True},
+            {
+                "cause": "Stroke",
+                "stationary": True,
+                "pvalue": 0.4,
+                "halfwidth_passed": False,
+                "mean": 0.02,
+                "halfwidth": 0.005,
+            },
+        ],
+    }
+    message = openva._not_converged_message({"r_session": {"convergence": convergence}}, tmp_path)
+    assert "3 of 3 causes" in message
+    assert "Malaria: not stationary, p=0.012" in message
+    assert "Stroke: half-width too wide, 25% of the mean" in message
+    assert "TB" in message  # no row for it: the name alone, as older runs record
+
+    older = {"causes_tested": 2, "conv_csmf": 0.02, "causes_failed": ["Malaria"]}
+    assert "(Malaria)" in openva._not_converged_message(
+        {"r_session": {"convergence": older}}, tmp_path
+    )
+
+
 @pytest.fixture
 def indicators(tmp_path) -> Path:
     path = tmp_path / "who2016_indicators.csv"

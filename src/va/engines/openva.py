@@ -665,6 +665,32 @@ def _not_converged_message(meta: dict[str, Any], work: Path) -> str:
     return (
         f"InSilicoVA did not converge: {len(failed)} of {convergence.get('causes_tested')} causes "
         f"with CSMF above {convergence.get('conv_csmf')} failed the Heidelberger-Welch test "
-        f"({', '.join(map(str, failed[:5]))}). Do not use {work}. Rerun with a longer chain "
-        "(a new configuration)."
+        f"({', '.join(_failure_details(convergence, failed[:5]))}). Do not use {work}. Rerun with "
+        "a longer chain (a new configuration)."
     )
+
+
+def _failure_details(convergence: dict[str, Any], failed: Sequence[str]) -> list[str]:
+    """Each failed cause with which of the two tests it failed, when the run recorded the table.
+
+    Heidelberger-Welch is two tests per cause: stationarity (a p-value) and half-width (the 95%
+    interval of the mean within 10% of the mean). Which one failed says whether the chain wanders
+    or is merely imprecise, and those call for different remedies.
+    """
+    rows = {row.get("cause"): row for row in convergence.get("causes") or [] if row.get("cause")}
+    details = []
+    for cause in failed:
+        row = rows.get(cause)
+        if row is None:
+            details.append(str(cause))
+            continue
+        parts = []
+        if not row.get("stationary", True):
+            p = row.get("pvalue")
+            parts.append("not stationary" + ("" if p is None else f", p={p:.3f}"))
+        if not row.get("halfwidth_passed", True):
+            mean, halfwidth = row.get("mean"), row.get("halfwidth")
+            ratio = "" if not mean or halfwidth is None else f", {halfwidth / mean:.0%} of the mean"
+            parts.append("half-width too wide" + ratio)
+        details.append(f"{cause}: {'; '.join(parts) or 'no test result'}")
+    return details

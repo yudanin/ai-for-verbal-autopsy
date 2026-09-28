@@ -218,11 +218,28 @@ if (config$model == "InSilicoVA") {
     quit(save = "no", status = 1)
   }
   passed <- diag[, 1] %in% 1 & diag[, 4] %in% 1
+  # The whole table, per cause, so a failure says which of the two tests failed and by how much:
+  # heidel.diag's columns are stest, start, pvalue, htest, mean, halfwidth. Cause names only —
+  # no record is in it.
+  column <- function(j) {
+    values <- suppressWarnings(as.numeric(diag[, j]))
+    lapply(values, function(v) if (is.na(v)) NULL else v)
+  }
+  causes <- lapply(seq_len(nrow(diag)), function(i) list(
+    cause = rownames(diag)[i],
+    stationary = diag[i, 1] %in% 1,
+    start = column(2)[[i]],
+    pvalue = column(3)[[i]],
+    halfwidth_passed = diag[i, 4] %in% 1,
+    mean = column(5)[[i]],
+    halfwidth = column(6)[[i]]
+  ))
   convergence <- list(
     test = "heidel",
     conv_csmf = as.numeric(settings$conv_csmf),
     causes_tested = nrow(diag),
     causes_failed = as.list(rownames(diag)[!passed]),
+    causes = causes,
     converged = nrow(diag) > 0 && all(passed),
     auto_length = auto_length,
     # InSilicoVA doubles the chain each time, from the last state, at most twice.
