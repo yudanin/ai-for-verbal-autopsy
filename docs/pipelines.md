@@ -565,7 +565,8 @@ records the chain it ran (docs/openva-engine.md, docs/decisions.md
 
 ## Free acceptance tests (before real data)
 
-- **openVA toolkit paper's PHMRC example** — adult, Andhra Pradesh held out (1,554 test /
+- **openVA toolkit paper's PHMRC example** (Li, Thomas, Choi, McCormick & Clark 2023, *The R Journal*,
+  <https://journal.r-project.org/articles/RJ-2023-020/>) — adult, Andhra Pradesh held out (1,554 test /
   6,287 train), `gs_text34`: CSMF accuracy InterVA 0.53, InSilicoVA 0.74, NBC 0.77,
   Tariff 0.68. **Reproduced 2026-09-28** in the engine image on our copy of the file, with the
   paper's calls (`convert.type = "quantile"`, InSilicoVA `Nsim = 10000`, no extension; `set.seed(1)`):
