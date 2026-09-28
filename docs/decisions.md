@@ -183,6 +183,32 @@ Every failure so far has been an inner-sized fit; every outer- and holdout-sized
 fewer causes are tested (narrowing the check after seeing it fail); retrying a failed fold with
 another seed (choosing the chain that happens to pass).
 
+**Addendum, 2026-09-28: base chain 40,000, one draw in five kept.** The 20,000 base under the
+corrected check (`insilicova-convergence`, addendum) was refused at fit 11, outer-1/inner-3:
+Pneumonia's half-width was 11.7% of its mean at 80,000 draws — a precision failure, not a
+stationarity one — and across the eleven fits the widest cause sat between 8.2% and 9.8% of its
+mean in eight of them, against a 10% limit. Probes on that fold, same seed and so the same chain:
+
+| Kept draws | Extensions | Ended at | Widest half-width |
+|---|---|---|---|
+| 1 in 20 (openVA's rule at this length) | 2 | 80,000 | Pneumonia 11.7%, refused |
+| 1 in 5 | 1 | 40,000 | Road Traffic 9.4% |
+| 1 in 1 | 1 | 40,000 | Road Traffic 9.3% |
+
+Thinning is storage, not statistics: the sampler runs every iteration whatever `thin` is, and the
+half-width, the CSMF summary and the per-record probabilities are all computed from the kept draws
+(measured: the per-record probabilities of the same chain differ by up to 0.013 between 1-in-10 and
+1-in-1), so keeping more of the same run can only reduce Monte Carlo noise. Below 1 in 5 the
+chain's own autocorrelation sets the width and nothing more is gained. openVA thins by 20 at this
+length only because its Java heap was 1 GB — in fact 512 MB, see docs/openva-engine.md — and the
+heap is now set to 4 GB before openVA loads, outside the configuration hash.
+
+Michael chose, over a 20,000 base with 1 in 5 (about 2 h, a refusal on some fold likely): **base
+40,000, extended by `auto.length` to at most 160,000, 1 draw in 5 kept** (`--nsim 40000 --thin 5`;
+burn-in 20,000), about 3–4 h. Half-widths shrink with the square root of the draws, so the hard
+fold's 9.4% becomes about 6.6%, and the kept draws stay within the heap at every length. Everything
+else is as above: seed 1, threshold 0.02, all 31 fits, every fit must pass.
+
 ### `openva-interva5-who-format` — P1 runs InterVA-5 on WHO 2016 indicators
 
 **2026-09-16.** Cited as decision 4. `codeVA` refuses WHO 2012 input to InterVA-5 with a hard
