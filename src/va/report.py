@@ -174,6 +174,8 @@ def _report(report: ArmReport | None) -> dict[str, Any] | None:
         "answered_agreement": agreement.conditional_agreement,
         "csmf_accuracy": report.csmf_accuracy,
         "cccsmf": report.cccsmf,
+        "csmf_accuracy_resampled": report.csmf_accuracy_resampled,
+        "cccsmf_resampled": report.cccsmf_resampled,
         "ccc": report.ccc,
         "ccc_n_causes": report.ccc_n_causes,
         "ece": report.calibration.ece,

@@ -32,10 +32,47 @@ they are touched; nothing is restated from memory.
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
+| `a6-csmf-constraint-figure` | Whether the 5-point CSMF constraint in selection (`a6-selection-rule`) uses the resampled-composition figure, as H5 now does (`h5-resampled-composition`) | Nothing selects on CSMF until P6.1 and P6.2 are built. The consistent choice is the resampled figure — the natural one admits any calibrated configuration. To confirm before P6.1 is built |
 
 ---
 
 ## Taken
+
+### `h5-resampled-composition` — CSMF accuracy that carries evidence is scored on resampled cause compositions
+
+**2026-09-27.** CSMF accuracy keeps Murray's formula, `1 − Σ|pred − truth| / (2 (1 − min truth))`,
+but is reported twice, and only one of the two is evidence:
+
+- **Resampled composition** (`csmf_accuracy_resampled`, the H5 figure, `H5_COMPOSITION`). The test
+  records are reweighted by true cause to 500 compositions drawn from a flat Dirichlet over the
+  causes present (`N_COMPOSITIONS`, `COMPOSITION_SEED = 0`, so every arm meets the same 500), the
+  formula is applied against each composition, and the mean is reported. Murray et al. (2011)
+  resampled records to random compositions for the same reason; reweighting is that procedure's
+  expectation, without its sampling noise. Inside the H5 bootstrap each resample of records is
+  scored on the same 500 compositions for both arms.
+- **Natural composition** (`csmf_accuracy`): the records' own cause frequencies. Reported beside
+  the first, in the viewer, the score table and the summary line, labelled as descriptive. It is
+  never cited as evidence and no decision reads it.
+
+*Why.* P3 on PHMRC scored CSMF accuracy 0.989 (CCCSMF +0.971) on the pooled outer folds, which
+looked too good. It was: a prediction that ignores every record and emits the training cause
+frequencies scores **1.000** on the same folds. The folds are stratified, so every test fold's
+true composition is the training composition, and a model fitted by likelihood is calibrated to
+that composition — its mean predicted vector converges on it whether or not a single record is
+read. So on the natural composition the probability-aggregated CSMF accuracy of any calibrated
+model saturates, and an H5 difference measured on it could not fail. Under resampling the
+base-rate prediction falls to chance, because its predicted CSMF does not move with the
+composition, while a model that reads records follows it.
+
+*What changed.* `paired_csmf_difference` takes `composition` (default `RESAMPLED`); `h5_decision`
+passes `H5_COMPOSITION`; `ArmReport` gains `csmf_accuracy_resampled` and `cccsmf_resampled`;
+the viewer's "CSMF accuracy" and "CCCSMF" columns now show the resampled figure, with
+"(natural)" columns beside them. Recorded before any H5 verdict exists: no A6 arm has been built.
+
+*Not chosen.* Replacing Murray's formula (it is the field's measure; the fault was the
+composition, not the formula). Making the assignment-based CSMF the primary figure (it drifts
+less with calibration but still tracks the base rate; it remains available as `method`).
+Reporting the natural figure alone with a caveat (a caveat does not stop a number being cited).
 
 ### `phmrc-conventional-arms-train` — P1 and P2 on PHMRC run openVA's PHMRC mode, trained per fold
 

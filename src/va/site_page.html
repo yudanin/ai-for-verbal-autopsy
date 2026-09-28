@@ -152,8 +152,10 @@ const RESULT_TIPS = {
   "Agreement": "The share of records whose top cause is the physician's cause. An abstention counts as a disagreement. It is never called accuracy: physician coding is the reference, not a gold standard.",
   "Coverage": "The share of records the model answered. It is 1.000 when nothing abstains.",
   "Agreement when answering": "Agreement among the answered records only. Coverage beside it says how many records that is.",
-  "CSMF accuracy": "How close the predicted cause-specific mortality fractions are to the physician's, for the group as a whole. It is built from the full probability vectors, so abstention does not change it.",
+  "CSMF accuracy": "How close the predicted cause-specific mortality fractions are to the physician's, averaged over 500 random cause mixes of the same records (Murray et al. 2011). A model that only repeats the training cause frequencies scores badly here, because its answer does not move with the mix. This is the figure the H5 constraint is decided on. It is built from the full probability vectors, so abstention does not change it.",
   "CCCSMF": "CSMF accuracy after chance correction, with a chance constant of 0.632. A model that knows nothing averages about 0.",
+  "CSMF accuracy (natural)": "The same closeness, on the records' own cause mix. Descriptive only: the folds are stratified, so any model whose average prediction matches the training cause frequencies scores near 1.000 here whether or not it reads a single record. A high value is not evidence.",
+  "CCCSMF (natural)": "The natural-composition CSMF accuracy after the same chance correction.",
   "CCC (causes)": "Chance-corrected concordance: the per-cause hit rates, each corrected for chance, averaged over the causes with at least 10 answered records. The number of such causes is in brackets. It is conditional on answering.",
   "ECE": "Expected calibration error: the gap between the probability the model states for its top cause and how often that cause is right. Lower is better. The 0.4 cutoff only means something if this is small.",
 };
@@ -389,18 +391,19 @@ function runNote() {
 
 function results(run) {
   const headers = ["Scoring", "Records", "n", "Agreement", "Coverage", "Agreement when answering",
-    "CSMF accuracy", "CCCSMF", "CCC (causes)", "ECE"];
+    "CSMF accuracy", "CCCSMF", "CSMF accuracy (natural)", "CCCSMF (natural)", "CCC (causes)", "ECE"];
   const rows = [];
   for (const result of run.results) {
     for (const [where, m] of [["pooled outer folds", result.outer], ["holdout", result.holdout]]) {
       if (!m) continue;
       rows.push([result.policy, where, m.n, fmt(m.agreement), fmt(m.coverage), fmt(m.answered_agreement),
-        fmt(m.csmf_accuracy), fmt(m.cccsmf), m.ccc === null ? "—" : `${fmt(m.ccc)} (${m.ccc_n_causes})`, fmt(m.ece)]);
+        fmt(m.csmf_accuracy_resampled), fmt(m.cccsmf_resampled), fmt(m.csmf_accuracy), fmt(m.cccsmf),
+        m.ccc === null ? "—" : `${fmt(m.ccc)} (${m.ccc_n_causes})`, fmt(m.ece)]);
     }
   }
   return section("Results against the physician cause",
     runNote(),
-    table(headers, rows, new Set([2, 3, 4, 5, 6, 7, 8, 9]), RESULT_TIPS));
+    table(headers, rows, new Set([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), RESULT_TIPS));
 }
 
 function families(run) {

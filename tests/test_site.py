@@ -30,6 +30,8 @@ RESULT_COLUMNS = [
     "Agreement when answering",
     "CSMF accuracy",
     "CCCSMF",
+    "CSMF accuracy (natural)",
+    "CCCSMF (natural)",
     "CCC (causes)",
     "ECE",
 ]

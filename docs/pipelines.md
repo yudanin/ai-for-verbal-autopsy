@@ -190,14 +190,20 @@ Application differs between selection and test:
   accuracy, and the report names the fold. The holdout model's configuration is selected the
   same way once more, on all non-holdout records (HARNESS.md §2).
 * **H5** uses the interval, on the same pooled outer-fold predictions as H1: the lower bound of
-  the two-sided 97.5% CI on the CSMF difference must sit strictly above −5 points. The holdout
-  reports the difference and its interval as a confirmation, without a second test. Each
+  the two-sided 97.5% CI on the CSMF difference must sit strictly above −5 points. The CSMF
+  accuracy in that difference is scored on 500 resampled Dirichlet compositions of the test
+  records (Murray et al. 2011), not on their natural composition: the folds are stratified, so
+  any calibrated model matches the natural composition without reading a record, and a
+  difference measured on it could not fail (HARNESS.md §5; `h5-resampled-composition` in
+  [decisions.md](decisions.md)). The natural figure is reported beside it, as description. The
+  holdout reports the difference and its interval as a confirmation, without a second test. Each
   primary variant is tested on its own, with no multiplicity correction, because H5 is a
   constraint every variant must meet rather than a claim made across them.
 
 CSMF accuracy is one number per population, so 5 outer folds give 5 numbers — too thin for
 an interval. Compute it by bootstrapping records within the pooled outer-fold predictions,
-resampling the same records for both arms so the comparison stays paired. Report **CCCSMF
+resampling the same records for both arms so the comparison stays paired, and scoring every
+resample on the same fixed compositions. Report **CCCSMF
 alongside**: an uninformative arm's CSMF accuracy averages about 0.632 over random true CSMFs
 (HARNESS.md §5), so 5 points near the top of the scale is a larger real difference than it
 looks.

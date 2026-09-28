@@ -14,7 +14,7 @@ For each run:
 |---|---|
 | Stand-in banner | Only for a run on stand-in data, such as the format twin. Its numbers are not results and must never be reported. |
 | Metadata | Model, version, config hash, fold scheme, label space, data file, labelled and holdout counts, folds, and the arm's configuration (for P4.1: the embedder, the search, and what a record with no narrative gets). |
-| Results against the physician cause | Agreement, coverage, agreement on answered records, CSMF accuracy, CCCSMF, CCC and ECE. One row per policy (answer always, anchor cutoff 0.4), for the pooled outer folds and the holdout. |
+| Results against the physician cause | Agreement, coverage, agreement on answered records, CSMF accuracy and CCCSMF (on 500 resampled cause compositions, the H5 figure), the same two on the records' natural composition (descriptive only: any calibrated model scores near 1 there on a stratified fold), CCC and ECE. One row per policy (answer always, anchor cutoff 0.4), for the pooled outer folds and the holdout. |
 | Classifier families | For an arm that selects a classifier (P4.1): the best agreement of each family in each fit, with a mark on the family that was chosen, and a chart of the mean. |
 | Selection in each fit | The chosen candidate, its agreement, and any failures or warnings. |
 | Candidates | Every candidate with its agreement in each fit and the mean. |

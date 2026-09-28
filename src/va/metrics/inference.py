@@ -39,7 +39,15 @@ import numpy as np
 
 from va.contract import PredictionSet, Stage, validate
 from va.labels import LabelSpace
-from va.metrics.csmf import PROBABILITY, MetricError, csmf_accuracy, csmf_from_probs
+from va.metrics.csmf import (
+    NATURAL,
+    PROBABILITY,
+    RESAMPLED,
+    MetricError,
+    csmf_accuracy,
+    csmf_accuracy_resampled,
+    csmf_from_probs,
+)
 from va.policy import ANSWER_ALWAYS_NAME
 
 #: Bootstrap replicates for a paired difference interval.
@@ -77,6 +85,13 @@ H5_LEVEL = 0.975
 
 #: Pre-registered H5 non-inferiority margin, in points of CSMF accuracy.
 H5_CSMF_MARGIN = 0.05
+
+#: The true composition H5's CSMF accuracy is scored against: :data:`va.metrics.csmf.RESAMPLED`,
+#: Murray's random Dirichlet compositions, averaged over :data:`~va.metrics.csmf.N_COMPOSITIONS`
+#: draws at :data:`~va.metrics.csmf.COMPOSITION_SEED`. On stratified folds the natural composition
+#: is matched by any calibrated model, records read or not, so a difference measured on it cannot
+#: fail (docs/decisions.md, ``h5-resampled-composition``).
+H5_COMPOSITION = RESAMPLED
 
 
 class Outcome(StrEnum):
@@ -221,6 +236,7 @@ def paired_csmf_difference(
     label_space: LabelSpace,
     *,
     method: str = PROBABILITY,
+    composition: str = H5_COMPOSITION,
     level: float = H5_LEVEL,
     n_bootstrap: int = N_BOOTSTRAP,
     seed: int = 0,
@@ -232,6 +248,14 @@ def paired_csmf_difference(
     reference CSMF is estimated from the same records as the predictions, so it must be
     **recomputed on every resample**. Holding it fixed at the full sample treats the true
     cause distribution as known and misstates the interval.
+
+    ``composition`` says which true composition each resample is scored against.
+    :data:`~va.metrics.csmf.RESAMPLED`, the default and the H5 setting, scores each bootstrap
+    resample with :func:`~va.metrics.csmf.csmf_accuracy_resampled`: the resample's records are
+    reweighted to the same fixed 500 Dirichlet compositions for both arms, so the bootstrap
+    carries the record sampling and the compositions carry Murray's population variation.
+    :data:`~va.metrics.csmf.NATURAL` scores against the resample's own cause frequencies, which is
+    the descriptive figure and saturates on stratified folds for any calibrated model.
 
     Both sets are checked against the contract first, as :func:`va.metrics.evaluate` does:
     this feeds the H5 decision, and a set scored against a reordered cause list would
@@ -259,12 +283,24 @@ def paired_csmf_difference(
     )
     n_causes = len(label_space)
 
-    def difference(idx: np.ndarray) -> float:
-        counts = np.bincount(truth_index[idx], minlength=n_causes).astype(np.float64)
-        reference = counts / counts.sum()
-        return csmf_accuracy(csmf_from_probs(probs_a[idx], method=method), reference) - (
-            csmf_accuracy(csmf_from_probs(probs_b[idx], method=method), reference)
-        )
+    if composition == RESAMPLED:
+
+        def difference(idx: np.ndarray) -> float:
+            return csmf_accuracy_resampled(
+                probs_a[idx], truth_index[idx], n_causes, method=method
+            ) - csmf_accuracy_resampled(probs_b[idx], truth_index[idx], n_causes, method=method)
+
+    elif composition == NATURAL:
+
+        def difference(idx: np.ndarray) -> float:
+            counts = np.bincount(truth_index[idx], minlength=n_causes).astype(np.float64)
+            reference = counts / counts.sum()
+            return csmf_accuracy(csmf_from_probs(probs_a[idx], method=method), reference) - (
+                csmf_accuracy(csmf_from_probs(probs_b[idx], method=method), reference)
+            )
+
+    else:
+        raise MetricError(f"unknown composition {composition!r}; use {RESAMPLED!r} or {NATURAL!r}")
 
     return paired_bootstrap_statistic(
         difference, len(predictions_a), level=level, n_bootstrap=n_bootstrap, seed=seed
@@ -340,12 +376,15 @@ def h5_decision(
 
     Takes the same sets as :func:`h1_decision` and applies the same checks. For each A6 variant
     it computes the paired CSMF-accuracy difference with :func:`paired_csmf_difference`, using
-    probability-aggregated CSMF, the :data:`H5_LEVEL` interval, :data:`N_BOOTSTRAP` replicates
-    and :data:`BOOTSTRAP_SEED`. A variant passes when the lower bound sits strictly above
-    -:data:`H5_CSMF_MARGIN`: a bound exactly on -5 points fails. Each variant is tested on its
-    own, with no multiplicity correction, because H5 is a constraint every variant must meet,
-    not a claim made across them. None of these is an argument. Development-fold selection is
-    looser on purpose: it uses point estimates and admits a configuration exactly 5 points below.
+    probability-aggregated CSMF scored against :data:`H5_COMPOSITION` — the resampled Dirichlet
+    compositions, :data:`~va.metrics.csmf.N_COMPOSITIONS` of them at
+    :data:`~va.metrics.csmf.COMPOSITION_SEED` — the :data:`H5_LEVEL` interval,
+    :data:`N_BOOTSTRAP` replicates and :data:`BOOTSTRAP_SEED`. A variant passes when the lower
+    bound sits strictly above -:data:`H5_CSMF_MARGIN`: a bound exactly on -5 points fails. Each
+    variant is tested on its own, with no multiplicity correction, because H5 is a constraint
+    every variant must meet, not a claim made across them. None of these is an argument.
+    Development-fold selection is looser on purpose: it uses point estimates and admits a
+    configuration exactly 5 points below.
     """
     _check_family(predictions, "H5")
     _, arms = _decision_sets({**predictions, "comparator": comparator}, truth, label_space, "H5")
@@ -357,6 +396,7 @@ def h5_decision(
             truth,
             label_space,
             method=PROBABILITY,
+            composition=H5_COMPOSITION,
             level=H5_LEVEL,
             n_bootstrap=N_BOOTSTRAP,
             seed=BOOTSTRAP_SEED,

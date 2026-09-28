@@ -6,6 +6,9 @@ docstrings and in HARNESS.md §4-§6:
 
 * CSMF is probability-aggregated by default — close to, but not identical to, what openVA
   reports (see :mod:`va.metrics.csmf`);
+* CSMF accuracy is reported twice: on the test set's natural composition, which any calibrated
+  model matches on a stratified fold, and averaged over 500 resampled Dirichlet compositions
+  (Murray et al. 2011), which is the figure that carries evidence and the one H5 is decided on;
 * abstention counts as disagreement in the all-records agreement number, and per-cause rates
   and CCC are conditional on answering, with coverage shown beside them;
 * per-cause rates below 10 answered records are withheld, with the denominators shown;
@@ -20,6 +23,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+
+import numpy as np
 
 from va.contract import PredictionSet, validate
 from va.labels import LabelSpace
@@ -44,11 +49,17 @@ from va.metrics.calibration import (
 from va.metrics.csmf import (
     ASSIGNMENT,
     CHANCE_CSMF_ACCURACY,
+    COMPOSITION_SEED,
+    N_COMPOSITIONS,
+    NATURAL,
     PROBABILITY,
+    RESAMPLED,
     MetricError,
     cccsmf,
+    compositions,
     csmf,
     csmf_accuracy,
+    csmf_accuracy_resampled,
     csmf_from_causes,
     csmf_from_probs,
     truth_vector,
@@ -61,6 +72,7 @@ from va.metrics.inference import (
     H1_LEVEL,
     H1_MARGIN,
     H1_ONE_SIDED_ALPHA,
+    H5_COMPOSITION,
     H5_CSMF_MARGIN,
     H5_LEVEL,
     N_BOOTSTRAP,
@@ -86,18 +98,23 @@ __all__ = [
     "ASSIGNMENT",
     "BOOTSTRAP_SEED",
     "CHANCE_CSMF_ACCURACY",
+    "COMPOSITION_SEED",
     "H1_ALPHA",
     "H1_FAMILY",
     "H1_FIRST_STEP_ALPHA",
     "H1_LEVEL",
     "H1_MARGIN",
     "H1_ONE_SIDED_ALPHA",
+    "H5_COMPOSITION",
     "H5_CSMF_MARGIN",
     "H5_LEVEL",
     "MIN_CAUSE_SUPPORT",
     "N_BINS",
     "N_BOOTSTRAP",
+    "N_COMPOSITIONS",
+    "NATURAL",
     "PROBABILITY",
+    "RESAMPLED",
     "Agreement",
     "ArmReport",
     "Bin",
@@ -114,8 +131,10 @@ __all__ = [
     "bootstrap_p_above_margin",
     "cccsmf",
     "chance_corrected_concordance",
+    "compositions",
     "csmf",
     "csmf_accuracy",
+    "csmf_accuracy_resampled",
     "csmf_from_causes",
     "csmf_from_probs",
     "discordance",
@@ -159,8 +178,15 @@ class ArmReport:
     #: How many causes :attr:`ccc` averages over. A CCC over 3 causes and one over 30 are
     #: different numbers, so the count travels with the value. 0 when ``ccc`` is ``None``.
     ccc_n_causes: int
+    #: CSMF accuracy against the records' own cause composition. Descriptive only: on a
+    #: stratified fold a calibrated model matches that composition whether or not it reads a
+    #: single record, so a high value here is not evidence (:mod:`va.metrics.csmf`).
     csmf_accuracy: float
     cccsmf: float
+    #: CSMF accuracy averaged over 500 resampled Dirichlet compositions (Murray et al. 2011),
+    #: fixed by seed so every arm meets the same compositions. The H5 figure.
+    csmf_accuracy_resampled: float
+    cccsmf_resampled: float
     calibration: Reliability
     per_cause: tuple[CauseRate, ...]
 
@@ -172,7 +198,8 @@ class ArmReport:
             f"{self.model_id} [{self.stage}] policy={policy} "
             f"agreement={self.agreement.agreement:.3f} "
             f"(coverage={self.agreement.coverage:.3f}, answered={conditional_text}) "
-            f"CSMFacc={self.csmf_accuracy:.3f} CCCSMF={self.cccsmf:+.3f} "
+            f"CSMFacc={self.csmf_accuracy_resampled:.3f} CCCSMF={self.cccsmf_resampled:+.3f} "
+            f"(natural composition {self.csmf_accuracy:.3f}/{self.cccsmf:+.3f}) "
             f"ECE={self.calibration.ece:.3f}"
         )
 
@@ -209,6 +236,12 @@ def evaluate(
     predicted_csmf = csmf(predictions, method=csmf_method)
     reference_csmf = truth_vector(predictions.record_ids, truth, label_space)
     accuracy = csmf_accuracy(predicted_csmf, reference_csmf)
+    truth_index = np.array(
+        [label_space.index(truth[r]) for r in predictions.record_ids], dtype=np.int64
+    )
+    resampled = csmf_accuracy_resampled(
+        predictions.probs, truth_index, len(label_space), method=csmf_method
+    )
 
     confidence = top_label_confidence(predictions.probs)
     matched = [p == r for p, r in zip(predicted, reference, strict=True)]
@@ -244,6 +277,8 @@ def evaluate(
         ccc_n_causes=0 if ccc is None else sum(rate.reportable for rate in per_cause),
         csmf_accuracy=accuracy,
         cccsmf=cccsmf(accuracy),
+        csmf_accuracy_resampled=resampled,
+        cccsmf_resampled=cccsmf(resampled),
         # Calibration deliberately ignores abstention: it measures the raw probability the
         # policy acts on, so thresholding its input would be circular.
         calibration=reliability_curve(confidence, matched),
