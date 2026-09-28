@@ -87,8 +87,13 @@ fits run in. Each fit is single-threaded, so N workers means N busy cores; leave
 ### P2 — InSilicoVA through openVA
 
 ```bash
-cd "$WT" && ./.venv/bin/python -m va.cli run p2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --work "$HOME/va-tmp/p2-phmrc" --phmrc-questionnaire "$QUEST" --nsim 40000 --thin 5
+cd "$WT" && ./.venv/bin/python -m va.cli run p2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --work "$HOME/va-tmp/p2-phmrc" --phmrc-questionnaire "$QUEST" --nsim 40000 --thin 5 --allow-imprecise Pneumonia
 ```
+
+`--allow-imprecise Pneumonia` accepts a fit in which Pneumonia alone fails the half-width test while
+its stationarity passes — InSilicoVA cannot pin Pneumonia's CSMF on PHMRC adults at any affordable
+chain length, and the run says so in `p2.json` and at the end (`insilicova-phmrc-chain`, last
+addendum, with the reporting obligation that comes with it). Any other failure still refuses the run.
 
 On PHMRC the base chain is 40,000 draws with 1 draw in 5 kept, with openVA's `auto.length`, so a
 fold that has not converged doubles its own chain, at most twice, to 160,000

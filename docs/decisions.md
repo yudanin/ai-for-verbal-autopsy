@@ -209,6 +209,33 @@ burn-in 20,000), about 3–4 h. Half-widths shrink with the square root of the d
 fold's 9.4% becomes about 6.6%, and the kept draws stay within the heap at every length. Everything
 else is as above: seed 1, threshold 0.02, all 31 fits, every fit must pass.
 
+**Addendum, 2026-09-28, later: Pneumonia is accepted as imprecise, by name.** The 40,000 base was
+refused at its first fit: Pneumonia's half-width 11.2% of its mean after 160,000 draws, with every
+other cause at 3.5% or less. This is not a chain-length problem. Pneumonia's CSMF chain does not
+settle: two chains of the same fit with the same seed disagreed on its level by 1.4 percentage
+points (1.5% against 2.9%), more than four times the half-width; across fits its estimate ranged
+from under 2% to 4.6% against a true share of 7.5% in every fold. Nothing on our side is at fault
+— checked after Michael asked: the converter finds its columns by name and codes blanks and
+don't-knows as the raw file does; the frames match the raw file column for column; the seed
+repeats bit for bit; and openVA's own published PHMRC example reproduces in our image (InSilicoVA
+CSMF accuracy 0.732 against the paper's 0.74). In that example Pneumonia's chain mixes just as
+slowly (lag-50 autocorrelation 0.55) and its CSMF is estimated at 0.8% against a true 3.5% — it
+escapes the check there only by sitting below the 2% testing threshold — and the paper's own
+settings fail the half-width test on 4 of 18 causes. InSilicoVA underestimates and cannot pin
+Pneumonia on PHMRC adults; that is the model on this data.
+
+Michael chose, over an absolute half-width criterion (would pass a cause whose chains disagree by
+1.4 points) and Gelman–Rubin over chains (twice the cost for a refusal we can predict): **complete
+the run with Pneumonia's precision failure allowed by name.** `--allow-imprecise Pneumonia`
+accepts a fit only when the named cause's stationarity passes and its half-width alone fails; any
+stationarity failure, any other cause's half-width failure, or a missing test result still refuses
+the run. This is not `--allow-unconverged`: every cause the model can identify is checked and
+passes. The allowance is part of the arm's configuration (and so of the stored run's hash), each
+accepted fit lists the cause in `p2.json`, and the command says so at the end. **Reporting
+obligation:** wherever P2's PHMRC results appear, Pneumonia's CSMF is reported as not identified
+by the model on this data, and P2's per-record answers carry a Monte Carlo floor of about 2% of
+top causes between chains (16 of 904 changed between the two chains above).
+
 ### `openva-interva5-who-format` — P1 runs InterVA-5 on WHO 2016 indicators
 
 **2026-09-16.** Cited as decision 4. `codeVA` refuses WHO 2012 input to InterVA-5 with a hard

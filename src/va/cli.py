@@ -343,6 +343,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="store a run that fails the convergence check (never for a result)",
     )
     p2.add_argument(
+        "--allow-imprecise",
+        action="append",
+        default=[],
+        metavar="CAUSE",
+        help=(
+            "accept a fit in which this cause alone fails the half-width test while its "
+            "stationarity passes; recorded in the run (insilicova-convergence). Repeatable"
+        ),
+    )
+    p2.add_argument(
         "--phmrc-questionnaire",
         default=None,
         help="run openVA's PHMRC mode on this questionnaire file instead of WHO 2016 indicators. "
@@ -1312,6 +1322,12 @@ def _run_openva_phmrc_arm(
                 "records the engine cannot answer."
             )
         work = Path(args.work)
+        allow_imprecise = tuple(getattr(args, "allow_imprecise", None) or ())
+        unknown = sorted(set(allow_imprecise) - set(space.causes))
+        if unknown:
+            raise RunError(
+                f"--allow-imprecise names cause(s) not in label space {space.id!r}: {unknown}"
+            )
         arms: list[object] = []
 
         def make():
@@ -1322,6 +1338,7 @@ def _run_openva_phmrc_arm(
                 work_root=work / f"fit-{len(arms):02d}",
                 image=args.image or openva.DEFAULT_IMAGE,
                 require_convergence=require_convergence,
+                allow_imprecise=allow_imprecise,
                 overwrite=args.overwrite,
             )
             arms.append(arm)
@@ -1333,12 +1350,19 @@ def _run_openva_phmrc_arm(
         directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
         folds = [run.as_dict() for arm in arms for run in arm.fold_runs]
         converged = [arm.converged for arm in arms if arm.converged is not None]
+        imprecise = [
+            {"fold_id": f["fold_id"], "stage": f["stage"], "causes": f["imprecise_causes"]}
+            for f in folds
+            if f.get("imprecise_causes")
+        ]
         log = {
             "config": arms[0].config(),
             "engine_fits": len(folds),
             "seconds": round(seconds, 1),
             "folds": folds,
             "converged": (all(converged) if converged else None),
+            "allow_imprecise": list(allow_imprecise),
+            "imprecise_fits": imprecise,
         }
         (directory / f"{arm_class.id.lower()}.json").write_text(
             json.dumps(log, indent=2) + "\n", encoding="utf-8"
@@ -1358,6 +1382,14 @@ def _run_openva_phmrc_arm(
     )
     if converged and not all(converged):
         print("STORED WITHOUT CONVERGENCE: this run is not a result (insilicova-convergence).")
+    if imprecise:
+        named = sorted({c for fit in imprecise for c in fit["causes"]})
+        print(
+            f"ACCEPTED AS IMPRECISE: {', '.join(named)} in {len(imprecise)} of {len(folds)} fits — "
+            "the half-width test failed for those causes alone, with stationarity passing; every "
+            "other cause converged. Report their CSMF as not identified by the model on this data "
+            "(insilicova-convergence, addendum of 2026-09-28)."
+        )
     return 0
 
 

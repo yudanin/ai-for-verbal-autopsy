@@ -159,6 +159,9 @@ class FoldRun:
     #: up running. None for a model that draws nothing.
     chain_extensions: int | None = None
     nsim_effective: int | None = None
+    #: Causes accepted as imprecise by name for this fit: their half-width alone failed, and the
+    #: caller allowed them (``--allow-imprecise``). Empty when the fit converged outright.
+    imprecise_causes: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         out = {
@@ -174,6 +177,8 @@ class FoldRun:
         if self.chain_extensions is not None:
             out["chain_extensions"] = self.chain_extensions
             out["nsim_effective"] = self.nsim_effective
+        if self.imprecise_causes:
+            out["imprecise_causes"] = list(self.imprecise_causes)
         return out
 
 
@@ -194,6 +199,7 @@ class PhmrcOpenVAArm(Pipeline):
         image: str = DEFAULT_IMAGE,
         runner: Runner | None = None,
         require_convergence: bool = True,
+        allow_imprecise: Sequence[str] = (),
         overwrite: bool = False,
     ) -> None:
         if not config.trains:
@@ -207,6 +213,7 @@ class PhmrcOpenVAArm(Pipeline):
         self._image = image
         self._runner = runner
         self._require_convergence = require_convergence
+        self._allow_imprecise = tuple(sorted(set(allow_imprecise)))
         self._overwrite = overwrite
         self._train_ids: tuple[str, ...] = ()
         self._train_labels: tuple[str, ...] = ()
@@ -226,6 +233,13 @@ class PhmrcOpenVAArm(Pipeline):
                 "engine_config": self._config.hash(scripts_sha256()),
                 "questionnaire": self._questionnaire.sha256,
                 "label_space": self.label_space.hash if hasattr(self, "label_space") else None,
+                # Only when a cause is named, so every run stored without an allowance keeps
+                # the hash it was stored under.
+                **(
+                    {"allow_imprecise": list(self._allow_imprecise)}
+                    if self._allow_imprecise
+                    else {}
+                ),
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -241,6 +255,9 @@ class PhmrcOpenVAArm(Pipeline):
             "engine_config_hash": self._config.hash(scripts_sha256()),
             "questionnaire": self._questionnaire.as_dict(),
             "trains": True,
+            # Causes accepted as imprecise by name (--allow-imprecise): part of the identity of a
+            # run, because a run accepted under an allowance is not the same run as one without.
+            "allow_imprecise": list(self._allow_imprecise),
             "no_row": "training-cause-frequencies",
             "cause_map": "none: the engine answers in the label space's own causes",
         }
@@ -305,6 +322,7 @@ class PhmrcOpenVAArm(Pipeline):
             "image": self._image,
             "overwrite": self._overwrite,
             "require_convergence": self._require_convergence,
+            "allow_imprecise": self._allow_imprecise,
             "train": train_file,
             "cause_column": CAUSE_COLUMN,
         }
@@ -312,9 +330,12 @@ class PhmrcOpenVAArm(Pipeline):
             kwargs["runner"] = self._runner
         output = run_engine(test_file, self._config, work, **kwargs)
         rows = self._align(output)
-        if output.converged is False:
+        # A fit accepted as imprecise by name counts as converged for the run: every cause the
+        # model can pin down passed, and the named ones are declared in the fold record.
+        settled = output.converged is True or bool(output.accepted_imprecise)
+        if output.converged is False and not settled:
             self.converged = False
-        elif output.converged is True and self.converged is None:
+        elif settled and self.converged is None:
             self.converged = True
         convergence = (output.meta.get("r_session") or {}).get("convergence") or {}
         return rows, FoldRun(
@@ -329,6 +350,7 @@ class PhmrcOpenVAArm(Pipeline):
             work_dir=str(work),
             chain_extensions=convergence.get("chain_extensions"),
             nsim_effective=convergence.get("nsim_effective"),
+            imprecise_causes=output.accepted_imprecise,
         )
 
     def _write_frame(self, path: Path, ids: Sequence[str], labels: Sequence[str] | None) -> Path:

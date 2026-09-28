@@ -254,6 +254,15 @@ Note that openVA's `auto.length` decides its own extensions with the uncorrected
 may be doubled for a cause the corrected rule would have passed. That costs time, not correctness:
 the corrected check runs once, on the chain as it finished.
 
+**A cause the model cannot pin down can be accepted as imprecise, by name.** `run_engine(...,
+allow_imprecise=("Pneumonia",))` — `va run p2 --allow-imprecise Pneumonia` — accepts a run in which
+the named causes alone fail the half-width test with their stationarity passing; a stationarity
+failure, another cause's half-width failure, or a cause with no test result still refuses it, and
+runs recorded before the per-cause table existed are never accepted this way. `engine.json` keeps
+`converged: false` (the check's verdict) and lists the causes under `accepted_imprecise`;
+`load_engine_output` needs the same allowance to read the run back. Why this exists, and what a
+report must then say, is in docs/decisions.md under `insilicova-phmrc-chain`.
+
 **`auto.length` is off on WHO-instrument data and on for PHMRC.** Off, InSilicoVA never lengthens a
 chain on its own, so a run has one stated chain length. On, it doubles the chain **at most twice**,
 continuing from the last state, and if it still has not converged it only prints a message — so the

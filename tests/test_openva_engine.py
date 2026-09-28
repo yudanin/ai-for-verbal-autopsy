@@ -500,3 +500,23 @@ def test_the_real_image_passes_the_smoke_test(tmp_path):
     if info["script_sha256"] != openva.scripts_sha256():
         pytest.skip("the engine image is older than the scripts; run `va openva build`")
     assert main(["openva", "smoke", "--out", str(tmp_path / "smoke")]) == 0
+
+
+def test_imprecise_only_accepts_exactly_a_named_half_width_failure():
+    """The allowance behind --allow-imprecise: every failed cause must be named, stationary,
+    and failing the half-width test with a recorded half-width."""
+    row = {"cause": "Pneumonia", "stationary": True, "halfwidth_passed": False, "halfwidth": 0.003}
+    good = {"causes_failed": ["Pneumonia"], "causes": [row]}
+    assert openva.imprecise_only(good, ["Pneumonia"]) == ["Pneumonia"]
+    assert openva.imprecise_only(good, []) is None
+    assert openva.imprecise_only(good, ["Malaria"]) is None
+    assert openva.imprecise_only({"causes_failed": [], "causes": [row]}, ["Pneumonia"]) is None
+    unstable = {**good, "causes": [{**row, "stationary": False}]}
+    assert openva.imprecise_only(unstable, ["Pneumonia"]) is None
+    no_width = {**good, "causes": [{**row, "halfwidth": None}]}
+    assert openva.imprecise_only(no_width, ["Pneumonia"]) is None
+    two = {"causes_failed": ["Pneumonia", "Falls"], "causes": [row, {**row, "cause": "Falls"}]}
+    assert openva.imprecise_only(two, ["Pneumonia"]) is None
+    assert openva.imprecise_only(two, ["Pneumonia", "Falls"]) == ["Pneumonia", "Falls"]
+    # Runs recorded before the per-cause table existed are never accepted this way.
+    assert openva.imprecise_only({"causes_failed": ["Pneumonia"]}, ["Pneumonia"]) is None

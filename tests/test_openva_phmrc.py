@@ -48,10 +48,18 @@ class FakePhmrcEngine:
     """Stands in for the image: answers with the training frame's causes, a row per test record."""
 
     def __init__(
-        self, *, converged: bool = True, drop: tuple[str, ...] = (), extensions: int = 0
+        self,
+        *,
+        converged: bool = True,
+        drop: tuple[str, ...] = (),
+        extensions: int = 0,
+        imprecise: bool = False,
     ) -> None:
         self.label = openva.scripts_sha256()
         self.converged = converged
+        #: When not converged: Malaria fails the half-width test alone (stationarity passes),
+        #: which is what --allow-imprecise may accept; otherwise it fails stationarity.
+        self.imprecise = imprecise
         self.extensions = extensions
         self.drop = drop
         self.configs: list[dict] = []
@@ -118,6 +126,17 @@ class FakePhmrcEngine:
                     "conv_csmf": 0.02,
                     "causes_tested": len(causes),
                     "causes_failed": [] if self.converged else ["Malaria"],
+                    "causes": [
+                        {
+                            "cause": "Malaria",
+                            "stationary": self.converged or self.imprecise,
+                            "pvalue": 0.4 if (self.converged or self.imprecise) else 0.01,
+                            "pvalue_adjusted": 1.0 if (self.converged or self.imprecise) else 0.03,
+                            "halfwidth_passed": self.converged,
+                            "mean": 0.03,
+                            "halfwidth": 0.004,
+                        }
+                    ],
                     "converged": self.converged,
                     "auto_length": config["insilicova"].get("auto_length", False),
                     "chain_extensions": self.extensions,
@@ -452,3 +471,65 @@ def test_a_fold_reports_the_chain_the_sampler_actually_ran(questionnaire, tmp_pa
     logged = arm.fold_runs[-1].as_dict()
     assert logged["chain_extensions"] == 2
     assert logged["nsim_effective"] == 40000  # doubled twice, which is openVA's limit
+
+
+def _fit_and_predict(arm):
+    ids = [f"r{i:03d}" for i in range(20)]
+    arm.fit(Records(ids), [CAUSES[i % 4] for i in range(20)], context=FitContext(fold_id="outer-0"))
+    return arm.predict(
+        Records([f"r{i:03d}" for i in range(20, 25)]), stage=Stage.OUTER, fold_id="outer-0"
+    )
+
+
+def test_a_named_imprecise_cause_is_accepted_and_recorded(questionnaire, tmp_path):
+    """--allow-imprecise: a fit in which the named cause alone fails the half-width test, with
+    its stationarity passing, is accepted and says so in its fold record; the arm counts as
+    converged. Without the allowance the same fit refuses the run."""
+    from va.engines.openva import EngineNotConverged
+
+    def make(allow, where):
+        return InSilicoVAPhmrcPipeline(
+            SPACE,
+            questionnaire=questionnaire,
+            config=openva.EngineConfig.for_phmrc("InSilicoVA", nsim=200),
+            work_root=tmp_path / where,
+            runner=FakePhmrcEngine(converged=False, imprecise=True),
+            allow_imprecise=("Malaria",) if allow else (),
+        )
+
+    with pytest.raises(EngineNotConverged, match="Malaria: half-width too wide"):
+        _fit_and_predict(make(False, "refused"))
+
+    arm = make(True, "allowed")
+    _fit_and_predict(arm)
+    assert arm.converged is True
+    [fold_run] = arm.fold_runs
+    assert fold_run.converged is False  # the check's own verdict is kept
+    assert fold_run.imprecise_causes == ("Malaria",)
+    assert fold_run.as_dict()["imprecise_causes"] == ["Malaria"]
+    assert arm.config()["allow_imprecise"] == ["Malaria"]
+    # The allowance is part of the arm's identity: a run accepted under it has its own hash.
+    assert make(True, "a").config_hash != make(False, "b").config_hash
+    # And the record reads back only under the same allowance.
+    from va.engines.openva import load_engine_output
+
+    with pytest.raises(EngineNotConverged):
+        load_engine_output(fold_run.work_dir)
+    assert load_engine_output(
+        fold_run.work_dir, allow_imprecise=("Malaria",)
+    ).accepted_imprecise == ("Malaria",)
+
+
+def test_the_allowance_does_not_cover_a_stationarity_failure(questionnaire, tmp_path):
+    from va.engines.openva import EngineNotConverged
+
+    arm = InSilicoVAPhmrcPipeline(
+        SPACE,
+        questionnaire=questionnaire,
+        config=openva.EngineConfig.for_phmrc("InSilicoVA", nsim=200),
+        work_root=tmp_path / "work",
+        runner=FakePhmrcEngine(converged=False, imprecise=False),
+        allow_imprecise=("Malaria",),
+    )
+    with pytest.raises(EngineNotConverged, match="not stationary"):
+        _fit_and_predict(arm)

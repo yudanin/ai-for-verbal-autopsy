@@ -306,6 +306,11 @@ class EngineOutput:
         """``None`` for InterVA-5, which draws no samples."""
         return self.meta["converged"]
 
+    @property
+    def accepted_imprecise(self) -> tuple[str, ...]:
+        """Causes accepted as imprecise by name (:func:`imprecise_only`); empty when none."""
+        return tuple(self.meta.get("accepted_imprecise") or ())
+
 
 def scripts_sha256(engine_dir: Path = ENGINE_DIR) -> str:
     """One hash over the image's recipe: the R scripts it copies and the Dockerfile itself.
@@ -417,6 +422,7 @@ def run_engine(
     runner: Runner = subprocess.run,
     overwrite: bool = False,
     require_convergence: bool = True,
+    allow_imprecise: Sequence[str] = (),
     platform_name: str = sys.platform,
     engine_dir: Path = ENGINE_DIR,
     train: str | Path | None = None,
@@ -502,8 +508,11 @@ def run_engine(
     _check_ids(input_ids, ids, dropped)
     session = _read_session(work / SESSION_FILE, config)
     converged = None
+    accepted_imprecise: list[str] | None = None
     if config.model == INSILICOVA:
         converged = bool((session.get("convergence") or {}).get("converged"))
+        if not converged:
+            accepted_imprecise = imprecise_only(session.get("convergence") or {}, allow_imprecise)
 
     sums = probs.sum(axis=1)
     meta = {
@@ -531,6 +540,9 @@ def run_engine(
         },
         "r_session": session,
         "converged": converged,
+        # The named causes whose half-width alone failed, when that is all that failed and the
+        # caller allowed those causes: the run is then accepted as converged on every other cause.
+        "accepted_imprecise": accepted_imprecise,
     }
     (work / META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
@@ -543,12 +555,38 @@ def run_engine(
     output = EngineOutput(
         work_dir=work, record_ids=ids, causes=causes, probs=probs, dropped=dropped, meta=meta
     )
-    if require_convergence and converged is False:
+    if require_convergence and converged is False and accepted_imprecise is None:
         raise EngineNotConverged(_not_converged_message(meta, work))
     return output
 
 
-def load_engine_output(work_dir: str | Path, *, require_convergence: bool = True) -> EngineOutput:
+def imprecise_only(convergence: dict[str, Any], allowed: Sequence[str]) -> list[str] | None:
+    """The failed causes, if every one of them is in ``allowed`` and failed the half-width test
+    alone — its stationarity passed — else ``None``.
+
+    This is the allowance behind ``--allow-imprecise`` (docs/decisions.md,
+    ``insilicova-convergence``, addendum of 2026-09-28): a cause the model cannot pin down on
+    this data — measured for Pneumonia on PHMRC adults — may be accepted as imprecise by name,
+    while any stationarity failure, any half-width failure of another cause, or a cause with no
+    test result still refuses the run. Runs recorded before the per-cause table existed have no
+    rows and are never accepted this way.
+    """
+    failed = [str(cause) for cause in convergence.get("causes_failed") or []]
+    if not failed or not allowed:
+        return None
+    rows = {row.get("cause"): row for row in convergence.get("causes") or []}
+    for cause in failed:
+        row = rows.get(cause)
+        if cause not in allowed or row is None:
+            return None
+        if not row.get("stationary") or row.get("halfwidth_passed") or row.get("halfwidth") is None:
+            return None
+    return failed
+
+
+def load_engine_output(
+    work_dir: str | Path, *, require_convergence: bool = True, allow_imprecise: Sequence[str] = ()
+) -> EngineOutput:
     """Read a finished run back, checking its probabilities against the hash in engine.json."""
     work = Path(work_dir)
     meta_path = work / META_FILE
@@ -561,7 +599,9 @@ def load_engine_output(work_dir: str | Path, *, require_convergence: bool = True
     if sha256_file(probabilities) != meta["output"]["probabilities_sha256"]:
         raise EngineError(f"{probabilities} changed after the run; its hash no longer matches")
     if require_convergence and meta.get("converged") is False:
-        raise EngineNotConverged(_not_converged_message(meta, work))
+        convergence = (meta.get("r_session") or {}).get("convergence") or {}
+        if imprecise_only(convergence, allow_imprecise) is None:
+            raise EngineNotConverged(_not_converged_message(meta, work))
     ids, causes, probs = _read_probabilities(probabilities)
     return EngineOutput(
         work_dir=work,
