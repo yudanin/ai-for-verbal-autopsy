@@ -30,7 +30,7 @@ they are touched; nothing is restated from memory.
 | Slug | Question | Where it stands |
 |---|---|---|
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
-| `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
+| `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
 
 ---
@@ -118,6 +118,33 @@ considered and rejected: it would narrow the check after seeing it fail.
 *What it costs in reproducibility.* A fold's chain length is no longer a single stated number. Each
 fold therefore records `chain_extensions` and `nsim_effective`, in `r_session.json` and in the
 arm's per-fold log, so what ran is recoverable from the stored run.
+
+### `insilicova-phmrc-chain` — on PHMRC, P2 runs a 20,000-draw base chain, all 31 fits
+
+**2026-09-27.** P2 on PHMRC data runs `--nsim 20000` (burn-in 10,000, thinning 20, seed 1,
+convergence threshold 0.02) with `auto.length` on, so a fold may reach 80,000 draws. All 31 fits
+are run — the 5 outer, the 25 inner that make the out-of-fold matrix, and the holdout — and every
+one must pass the Heidelberger–Welch check for the run to be stored.
+
+*Why 20,000.* At a 10,000 base the run was refused at its fifth fit, `outer-0/inner-3` (2,892
+training records), where Renal Failure and Falls failed even after two doublings to 40,000. At a
+20,000 base the same fold converges after one doubling — also 40,000 effective, but with a longer
+burn-in and a different trajectory, which is further evidence that the check is noisy at this
+training size rather than that the chain is short.
+
+*Why all 31 fits, and not the outer folds and holdout only.* The 25 inner fits exist only to
+produce P2's out-of-fold matrix, and only P7 — the secondary conventional-plus-narrative ensemble —
+consumes it: P6.1 bars conventional arms by construction, and P6.2 consumes no other arm's output.
+Skipping them would have given a converged P2 in about twenty minutes. Michael chose to pay for
+the matrix now rather than rerun P2 when P7 is built.
+
+*What it risks.* Any one of the 25 inner checks failing refuses the whole run, after 3 to 5 hours.
+Every failure so far has been an inner-sized fit; every outer- and holdout-sized fit has converged
+— four passes, which is consistent but not many.
+
+*Not chosen.* Allowing unconverged folds (a run that is not a result); raising `--conv-csmf` so
+fewer causes are tested (narrowing the check after seeing it fail); retrying a failed fold with
+another seed (choosing the chain that happens to pass).
 
 ### `openva-interva5-who-format` — P1 runs InterVA-5 on WHO 2016 indicators
 

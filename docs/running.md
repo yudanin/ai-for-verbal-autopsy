@@ -58,7 +58,7 @@ Times are on the 5,650-record PHMRC file, on a 12-core Mac. ✅ means measured e
 |---|---|---|---|
 | P1 | **1.6 min** ✅ | worktree | 31 engine fits |
 | P3 | ~1–1.5 h with `--jobs 8` (~8 h at `--jobs 1`) | main + PYTHONPATH | 2,000 fits; XGBoost is most of it |
-| P2 | ~1.5–2.5 h | worktree | 31 engine fits, each extending its own chain |
+| P2 | ~3–5 h | worktree | 31 engine fits at a 20,000 base chain, each extending its own chain; one inner fold failing refuses the run |
 | P4.1 | ~2–4 h with `--jobs 8`, **estimated, not measured** | main + PYTHONPATH | an embedding pass first, then 2,000 fits |
 
 Run them in that order: the cheap and certain ones first. **Do not run P2 at the same time as P3 or
@@ -87,11 +87,12 @@ fits run in. Each fit is single-threaded, so N workers means N busy cores; leave
 ### P2 — InSilicoVA through openVA
 
 ```bash
-cd "$WT" && ./.venv/bin/python -m va.cli run p2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --work "$HOME/va-tmp/p2-phmrc" --phmrc-questionnaire "$QUEST"
+cd "$WT" && ./.venv/bin/python -m va.cli run p2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --work "$HOME/va-tmp/p2-phmrc" --phmrc-questionnaire "$QUEST" --nsim 20000
 ```
 
-The PHMRC default is 10,000 draws with openVA's `auto.length`, so a fold that has not converged
-doubles its own chain, at most twice. `p2.json` beside the stored run records which folds did, and
+On PHMRC the base chain is 20,000 draws, with openVA's `auto.length`, so a fold that has not
+converged doubles its own chain, at most twice, to 80,000 (`insilicova-phmrc-chain` in
+[decisions.md](decisions.md)). At the 10,000 default the run was refused at its fifth fit. `p2.json` beside the stored run records which folds did, and
 the chain each ended up running. A fold that still fails fails the run; `--allow-unconverged` stores
 it marked as not a result.
 
