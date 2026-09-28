@@ -39,6 +39,23 @@ SELECTION_LOG = "selection.json"
 #: The explanation log the runner's hook produces, one entry per outer fold.
 IMPORTANCE_LOG = "importance.json"
 
+#: What the summary keeps of an engine arm's per-fit record (``p1.json`` / ``p2.json``): counts,
+#: seconds, chain lengths and verdicts — never a record.
+_ENGINE_FOLD_KEYS = (
+    "fold_id",
+    "stage",
+    "training_records",
+    "training_causes",
+    "scored_records",
+    "records_without_a_row",
+    "seconds",
+    "converged",
+    "chain_extensions",
+    "nsim_effective",
+    "imprecise_causes",
+    "reused",
+)
+
 #: Generators whose data files are stand-ins: their numbers are never results.
 STAND_IN_GENERATORS = frozenset({"format-twin"})
 
@@ -130,6 +147,7 @@ def summarize_run(
         if explained.exists()
         else []
     )
+    engine = _engine_record(Path(directory) / f"{run.model_id.lower()}.json")
     return {
         "model_id": run.model_id,
         "model_version": provenance.model_version,
@@ -159,6 +177,39 @@ def summarize_run(
         "fits": [{key: fit.get(key) for key in _FIT_KEYS} for fit in log.get("fits", [])],
         "explanations": [
             {key: fold[key] for key in _EXPLANATION_KEYS if key in fold} for fold in folds
+        ],
+        "engine": engine,
+    }
+
+
+def _engine_record(path: Path) -> dict[str, Any] | None:
+    """An engine arm's per-fit record, reduced to aggregates: what P1 and P2 write beside a run.
+
+    ``None`` when the arm wrote none (the learned arms, and engine runs made in WHO mode before
+    the record existed).
+    """
+    if not path.exists():
+        return None
+    log = json.loads(path.read_text(encoding="utf-8"))
+    config = log.get("config") or {}
+    return {
+        "settings": (config.get("engine") or {}),
+        "fits": log.get("engine_fits"),
+        "seconds": log.get("seconds"),
+        "converged": log.get("converged"),
+        "allow_imprecise": list(log.get("allow_imprecise") or []),
+        "imprecise_fits": [
+            {
+                "fold_id": f.get("fold_id"),
+                "stage": f.get("stage"),
+                "causes": list(f.get("causes") or []),
+            }
+            for f in log.get("imprecise_fits") or []
+        ],
+        "reused_fits": log.get("reused_fits", 0),
+        "folds": [
+            {key: fold.get(key) for key in _ENGINE_FOLD_KEYS if key in fold}
+            for fold in log.get("folds") or []
         ],
     }
 

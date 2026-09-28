@@ -36,6 +36,18 @@ RESULT_COLUMNS = [
     "ECE",
 ]
 PICK_COLUMNS = ["Fit", "Chosen", "Settings", "Minutes", "Failed candidates", "Warnings"]
+ENGINE_COLUMNS = [
+    "Fit",
+    "Stage",
+    "Training records",
+    "Scored",
+    "Minutes",
+    "Chain draws",
+    "Extensions",
+    "Converged",
+    "Accepted imprecise",
+    "Reused",
+]
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js encrypts the site")
 
 
@@ -89,6 +101,60 @@ def store(tmp_path):
         ]
     }
     (directory / "importance.json").write_text(json.dumps(explained), encoding="utf-8")
+    # An engine record, as P2 writes beside a run (named after the arm), with one fit accepted as
+    # imprecise. The summary keeps its aggregates and never a record.
+    engine = {
+        "config": {
+            "engine": {
+                "model": "InSilicoVA",
+                "insilicova": {
+                    "nsim": 40000,
+                    "burnin": 20000,
+                    "thin": 5,
+                    "seed": 1,
+                    "conv_csmf": 0.02,
+                    "auto_length": True,
+                },
+            }
+        },
+        "engine_fits": 2,
+        "seconds": 600.0,
+        "folds": [
+            {
+                "fold_id": "outer-0",
+                "stage": "outer",
+                "training_records": 20,
+                "training_causes": 4,
+                "scored_records": 7,
+                "records_without_a_row": 0,
+                "seconds": 300.0,
+                "converged": False,
+                "chain_extensions": 2,
+                "nsim_effective": 160000,
+                "imprecise_causes": ["Pneumonia"],
+                "work_dir": "/secret/path",
+            },
+            {
+                "fold_id": "outer-1",
+                "stage": "outer",
+                "training_records": 20,
+                "training_causes": 4,
+                "scored_records": 7,
+                "records_without_a_row": 0,
+                "seconds": 300.0,
+                "converged": True,
+                "chain_extensions": 0,
+                "nsim_effective": 40000,
+                "reused": True,
+                "work_dir": "/secret/path",
+            },
+        ],
+        "converged": True,
+        "allow_imprecise": ["Pneumonia"],
+        "imprecise_fits": [{"fold_id": "outer-0", "stage": "outer", "causes": ["Pneumonia"]}],
+        "reused_fits": 1,
+    }
+    (directory / "p0_null_uniform.json").write_text(json.dumps(engine), encoding="utf-8")
     return data, dataset, assignment, tmp_path / "results"
 
 
@@ -206,8 +272,9 @@ def test_the_page_explains_the_pipeline_the_columns_and_the_empty_narrative_rule
     assert '"P4.1": { title: "Frozen embedding + classifier"' in page
     assert "Embeddings of the narrative unchanged during training + classifier" in page
     assert "function info(text)" in page and 'role: "tooltip"' in page
-    for column in RESULT_COLUMNS + PICK_COLUMNS:
+    for column in RESULT_COLUMNS + PICK_COLUMNS + ENGINE_COLUMNS:
         assert f'"{column}": "' in page, column
+    assert "function engineRecord(run)" in page and "const ENGINE_TIPS" in page
     for name in ("FOLD_TIP", "NO_NARRATIVE_TIP", "NO_NARRATIVE_RULES", "ANCHOR_STUDY_URL"):
         assert f"const {name}" in page, name
     assert "https://doi.org/10.1371/journal.pgph.0006223" in page
@@ -268,3 +335,21 @@ def test_the_pages_script_parses(tmp_path):
         [shutil.which("node"), "--check", str(module)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_a_summary_carries_the_engine_record_as_aggregates_only(summary):
+    [run] = summary["runs"]
+    engine = run["engine"]
+    assert engine["fits"] == 2 and engine["converged"] is True and engine["reused_fits"] == 1
+    assert engine["allow_imprecise"] == ["Pneumonia"]
+    assert engine["imprecise_fits"] == [
+        {"fold_id": "outer-0", "stage": "outer", "causes": ["Pneumonia"]}
+    ]
+    assert engine["settings"]["insilicova"]["nsim"] == 40000
+    assert [f["nsim_effective"] for f in engine["folds"]] == [160000, 40000]
+    assert (
+        engine["folds"][0]["imprecise_causes"] == ["Pneumonia"]
+        and engine["folds"][1]["reused"] is True
+    )
+    assert "work_dir" not in engine["folds"][0]
+    assert "secret" not in json.dumps(summary)

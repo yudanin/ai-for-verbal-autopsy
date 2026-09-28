@@ -108,7 +108,7 @@ const FAMILY_NAMES = {
 // What each pipeline is, from docs/pipelines.md.
 const PIPELINES = {
   "P1": { title: "InterVA", text: "InterVA through openVA, emitting full probability vectors. On WHO-instrument data it uses InterVA-5's built-in knowledge base and trains on nothing. On PHMRC data openVA has no such mode: it fits interVA_train on each fold's training records, so there the arm trains, while still selecting no configuration." },
-  "P2": { title: "InSilicoVA", text: "InSilicoVA-v1.4 through openVA, also emitting full probability vectors, with the same two modes as P1: untrained on WHO-instrument data, fitted per fold on PHMRC data." },
+  "P2": { title: "InSilicoVA", text: "InSilicoVA-v1.4 through openVA, also emitting full probability vectors, with the same two modes as P1: untrained on WHO-instrument data, fitted per fold on PHMRC data.", after: "InSilicoVA samples its answers, so every fit is checked for convergence and the run's engine record below says what each chain did." },
   "P3": { title: "Structured supervised", text: "A classifier on the coded responses. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P4.1": { title: "Frozen embedding + classifier", text: "Embeddings of the narrative unchanged during training + classifier. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P4.2": { title: "LoRA-tuned LLM classifier", text: "A QLoRA fine-tune of the pinned local model, with the output held to the cause list." },
@@ -158,6 +158,18 @@ const RESULT_TIPS = {
   "CCCSMF (natural)": "The natural-composition CSMF accuracy after the same chance correction.",
   "CCC (causes)": "Chance-corrected concordance: the per-cause hit rates, each corrected for chance, averaged over the causes with at least 10 answered records. The number of such causes is in brackets. It is conditional on answering.",
   "ECE": "Expected calibration error: the gap between the probability the model states for its top cause and how often that cause is right. Lower is better. The 0.4 cutoff only means something if this is small.",
+};
+const ENGINE_TIPS = {
+  "Fit": "Which model this row describes: the model for one outer fold, an inner fit that produced part of the out-of-fold set, or the model refitted on all non-holdout records to predict the holdout.",
+  "Stage": "outer: predicts an outer fold's test records. oof: predicts an inner fold, for the out-of-fold set. holdout: predicts the holdout.",
+  "Training records": "Records the engine was trained on for this fit. On PHMRC data openVA trains per fit.",
+  "Scored": "Records this fit predicted.",
+  "Minutes": "Wall-clock minutes of this fit inside the engine.",
+  "Chain draws": "The sampler's chain length as it ended, after any extension. InterVA-5 draws nothing.",
+  "Extensions": "How many times openVA doubled the chain because its own check had not passed, at most twice.",
+  "Converged": "The convergence check's own verdict for this fit: Heidelberger–Welch per cause above 2%, stationarity p-values Holm-corrected across the causes tested, half-width within 10% of the mean.",
+  "Accepted imprecise": "Causes named by --allow-imprecise that alone failed the half-width test in this fit, with stationarity passing; the fit is accepted on that basis and every other cause converged.",
+  "Reused": "The fit was read back from an earlier run of exactly this configuration on exactly these records rather than sampled again.",
 };
 const PICK_TIPS = {
   "Fit": "Which model the row describes: the model for one outer fold, or the model refitted on all non-holdout records to predict the holdout.",
@@ -327,6 +339,7 @@ function render() {
       "Stand-in data (format twin): a plumbing check. These numbers are not results and must never be reported."));
   }
   parts.push(metadata(run), results(run));
+  if (run.engine) parts.push(engineRecord(run));
   if (run.fits.length) parts.push(families(run), picks(run), candidates(run));
   else parts.push(section("Selection", el("p", { class: "muted" }, "This run has no selection log.")));
   parts.push(explanations(run));
@@ -525,6 +538,46 @@ function explanations(run) {
   }
   // Spread: section() takes children one by one, and el() flattens only one level.
   return section("What each fit leaned on", ...parts);
+}
+
+function engineRecord(run) {
+  const e = run.engine;
+  const s = e.settings || {};
+  const sampler = s.insilicova;
+  const parts = [];
+  const lines = [];
+  if (sampler) {
+    lines.push(`Sampler: ${sampler.nsim} draws, burn-in ${sampler.burnin}, 1 draw in ${sampler.thin} kept, seed ${sampler.seed}, convergence threshold ${sampler.conv_csmf}${sampler.auto_length ? ", chain extended by openVA when its own check fails, at most twice" : ""}.`);
+  } else if (s.interva5) {
+    lines.push(`InterVA-5: HIV ${s.interva5.hiv}, malaria ${s.interva5.malaria}, seed ${s.interva5.seed}. Draws nothing, so nothing converges or fails to.`);
+  }
+  const minutes = (e.folds || []).reduce((sum, f) => sum + (f.seconds || 0), 0) / 60;
+  lines.push(`${e.fits} engine fits, ${fmt(minutes, 0)} minutes inside the engine${e.reused_fits ? `, ${e.reused_fits} of them read back from an earlier run` : ""}.`);
+  if (e.converged !== null && e.converged !== undefined) {
+    lines.push(e.converged ? "Every fit passed the convergence check" + (e.imprecise_fits.length ? ", or was accepted as imprecise by name (below)." : ".") : "Not every fit converged: this run is not a result.");
+  }
+  parts.push(el("p", { class: "muted" }, lines.join(" ")));
+  if (e.allow_imprecise.length) {
+    const named = e.allow_imprecise.join(" and ");
+    const counts = {};
+    for (const fit of e.imprecise_fits) for (const c of fit.causes) counts[c] = (counts[c] || 0) + 1;
+    parts.push(el("div", { class: "note" },
+      el("p", {}, `Accepted as imprecise, by name: ${named}. `,
+        `InSilicoVA estimates cause fractions by sampling, and a chain that has not converged gives numbers that depend on where it stopped rather than on the data, so a fit that fails the check is refused. On this data the fractions of ${named} never settle: their chains fail the precision half of the check at any affordable length while every other cause converges — openVA's own published PHMRC example shows the same slow mixing. A fit in which one of them alone fails, with its stationarity passing, is accepted on that basis and listed here: `,
+        Object.entries(counts).map(([c, n]) => `${c} in ${n} of ${e.fits} fits`).join(", "),
+        `. Their fractions are reported as not identified by the model on this data, and the per-record answers carry a Monte Carlo floor of about 2% of top causes between chains (docs/decisions.md, insilicova-phmrc-chain).`)));
+  }
+  const headers = ["Fit", "Stage", "Training records", "Scored", "Minutes", "Chain draws", "Extensions", "Converged", "Accepted imprecise", "Reused"];
+  const rows = (e.folds || []).map((f) => [
+    f.fold_id, f.stage, f.training_records, f.scored_records, fmt((f.seconds || 0) / 60, 1),
+    f.nsim_effective === null || f.nsim_effective === undefined ? "—" : f.nsim_effective,
+    f.chain_extensions === null || f.chain_extensions === undefined ? "—" : f.chain_extensions,
+    f.converged === null || f.converged === undefined ? "—" : (f.converged ? "yes" : (f.imprecise_causes && f.imprecise_causes.length ? "no: accepted" : "no")),
+    (f.imprecise_causes || []).join(", ") || "—",
+    f.reused ? "yes" : "—",
+  ]);
+  parts.push(table(headers, rows, new Set([2, 3, 4, 5, 6]), ENGINE_TIPS));
+  return section("Engine fits", ...parts);
 }
 
 function picks(run) {
