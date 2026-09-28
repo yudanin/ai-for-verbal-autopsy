@@ -106,8 +106,11 @@ What the adapter enforces, because openVA does not:
 - **`cutoff = "default"`**, PHMRC's published thresholds. `adapt` picks thresholds from the causes
   of every record passed in, test records included, so it cannot be used inside a fold.
 - **`cutoff` is passed by name through `codeVA`'s `...`.** `codeVA`'s own `convert.type` argument
-  never reaches `ConvertData.phmrc`, whose parameter is `cutoff`; `convert.type` falls into `...`
-  and is silently ignored on this path.
+  does not reach `ConvertData.phmrc`, whose parameter is `cutoff`; `convert.type` falls into `...`
+  on this path. It is not dead (corrected 2026-09-28): `codeVA` hands it to `insilico.train` and
+  `interVA_train` as `type`, the letter-grade conversion of the learned probbase, so the script pins
+  it to `"quantile"` — openVA's default and the choice in its published PHMRC example — and records
+  it (`convert_type` in `r_session.json`).
 
 What openVA itself requires, and the frames therefore look like:
 

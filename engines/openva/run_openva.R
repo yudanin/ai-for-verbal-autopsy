@@ -17,8 +17,10 @@
 #     cause_column PHMRC only: the name of the cause column in `train`
 #     phmrc_type   PHMRC only: "adult", "child" or "neonate"
 #     cutoff       PHMRC only: "default", PHMRC's published thresholds. codeVA's own
-#                  `convert.type` never reaches ConvertData.phmrc — that function's parameter is
-#                  `cutoff`, so convert.type falls into `...` — which is why this is passed by name
+#                  `convert.type` does not reach ConvertData.phmrc — that function's parameter is
+#                  `cutoff`, so convert.type falls into `...` — which is why this is passed by name.
+#                  convert.type itself goes to insilico.train / interVA_train as `type`, the
+#                  letter-grade conversion of the learned probbase; pinned below to "quantile"
 #     output_dir   folder for the files below
 #     java_heap    InSilicoVA's Java heap, e.g. "4g"; applied before the JVM starts (see below)
 #     interva5     {"hiv": "h"|"l"|"v", "malaria": "h"|"l"|"v", "seed"}
@@ -154,7 +156,9 @@ if (data_type == "PHMRC") {
     causes.train = config$cause_column,
     phmrc.type = config$phmrc_type,
     # Through codeVA's `...` into ConvertData.phmrc, whose parameter this is.
-    cutoff = config$cutoff
+    cutoff = config$cutoff,
+    # To insilico.train / interVA_train as `type`: openVA's default and its published example.
+    convert.type = "quantile"
   ))
 }
 settings <- NULL
@@ -329,6 +333,7 @@ session <- list(
   phmrc = if (data_type == "PHMRC") list(
     phmrc_type = config$phmrc_type,
     cutoff = config$cutoff,
+    convert_type = "quantile",
     cause_column = config$cause_column,
     training_records = nrow(train),
     training_causes = length(unique(train[[config$cause_column]]))

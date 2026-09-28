@@ -249,7 +249,7 @@ and found degenerate (`phmrc-conventional-arms-train` in [decisions.md](decision
 [who2016-conversion.md](who2016-conversion.md)). On PHMRC the arms therefore declare
 `trains=True`, are fitted per fold, and get out-of-fold treatment before they feed P7; reports
 must say the PHMRC number is a trained conventional baseline, not the label-free one. Note that
-`codeVA`'s `convert.type` never reaches the PHMRC converter — its parameter is `cutoff`, which the
+`codeVA`'s `convert.type` does not reach the PHMRC converter — its parameter is `cutoff`, which the
 adapter pins to `"default"` (see "On PHMRC data" below).
 
 **Recorded secondary sensitivity analysis**, if compute allows: one trained-KB run, so that
@@ -504,9 +504,11 @@ does with it:
 - **The thresholds are PHMRC's published ones.** `cutoff = "default"`. openVA's other option,
   `adapt`, picks thresholds from the causes of every record it is given — the test records
   included — so it cannot be used inside a fold and the adapter refuses it. Note that `codeVA`'s
-  own `convert.type` argument never reaches the PHMRC converter: that function's parameter is
-  `cutoff`, so `convert.type` falls into `...` and is silently ignored. The adapter passes `cutoff`
-  by name.
+  own `convert.type` argument does not reach the PHMRC converter: that function's parameter is
+  `cutoff`, so `convert.type` falls into `...` there. It is not dead, though (corrected 2026-09-28):
+  `codeVA` also hands it to `insilico.train` and `interVA_train` as `type`, the letter-grade
+  conversion of the learned probbase. The adapter passes `cutoff` by name and pins `convert.type`
+  to `"quantile"`, openVA's default and the choice in its published PHMRC example.
 - **A record the engine returns nothing for** gets its fit's training cause frequencies, as every
   trained arm here does, rather than the whole run's fractions.
 - **P2's convergence is checked per fold**, and a fold that fails fails the run unless
@@ -565,7 +567,16 @@ records the chain it ran (docs/openva-engine.md, docs/decisions.md
 
 - **openVA toolkit paper's PHMRC example** — adult, Andhra Pradesh held out (1,554 test /
   6,287 train), `gs_text34`: CSMF accuracy InterVA 0.53, InSilicoVA 0.74, NBC 0.77,
-  Tariff 0.68. We have this dataset; reproducing it is the M2/M3 gate.
+  Tariff 0.68. **Reproduced 2026-09-28** in the engine image on our copy of the file, with the
+  paper's calls (`convert.type = "quantile"`, InSilicoVA `Nsim = 10000`, no extension; `set.seed(1)`):
+  InSilicoVA CSMF accuracy **0.732** (mean of the probability vectors), top-1 agreement 0.330;
+  InterVA CSMF accuracy 0.61, top-1 0.27. Two things the paper does not say: its InSilicoVA settings
+  fail the Heidelberger–Welch half-width test on 4 of 18 causes (Falls at 13.6% of its mean), and
+  Pneumonia's chain mixes very slowly there too (lag-50 autocorrelation 0.55 at our settings) with
+  its CSMF estimated at 0.8% against a true 3.5% — below the 2% testing threshold, so untested. In
+  our stratified folds Pneumonia is 7.5% of the truth, estimated at 2–4.6%, so it is tested and its
+  half-width fails (docs/decisions.md, `insilicova-phmrc-chain`). The reproduction script is
+  outside the repository (`~/va-tmp/phmrc-check/paper2.R`), because it reads the raw file.
 - **`RandomVA5`**, the synthetic WHO-2016 dataset shipped with openVA — exercises P1/P2 plus
   the contract and metric layers before any real data.
 - **Null pipelines** (M0, done) — the arms that must lose. Mean CCCSMF ≈ 0 over many simulated

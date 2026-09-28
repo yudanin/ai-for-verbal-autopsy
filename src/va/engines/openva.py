@@ -93,10 +93,17 @@ PHMRC_MODULES = ("adult", "child", "neonate")
 #: records too, so it cannot be used across a fold boundary.
 #:
 #: Note that `codeVA`'s own `convert.type` argument does **not** reach this function — its
-#: parameter is `cutoff`, so `convert.type` falls into `...` and is silently ignored on PHMRC
-#: input. The adapter passes `cutoff` itself.
+#: parameter is `cutoff`, so `convert.type` falls into `...` here. `convert.type` is not dead,
+#: though: `codeVA` also hands it to `insilico.train` and `interVA_train` as `type`, which chooses
+#: how the learned conditional probabilities become InterVA letter grades ("quantile", "fixed" or
+#: "empirical"). The adapter passes `cutoff` for the converter and pins `convert.type` for the
+#: probbase (:data:`CONVERT_TYPE`).
 CUTOFF = "default"
 CUTOFFS = (CUTOFF,)
+#: How the conditional probabilities learned from PHMRC training records become InterVA letter
+#: grades in the probbase: openVA's default, and the choice in its published PHMRC example. Pinned
+#: in the R script rather than configurable, so it is a stated setting, not an inherited default.
+CONVERT_TYPE = "quantile"
 CONFIG_FILE = "config.json"
 #: The Java heap InSilicoVA's sampler may use. The sampler keeps a probbase-sized block per kept
 #: draw, about 35 KB, so a chain of 80,000 draws kept unthinned needs about 2.5 GB; openVA's own
