@@ -60,7 +60,7 @@ Times are on the 5,650-record PHMRC file, on a 12-core Mac. ✅ means measured e
 | P3 | ~1–1.5 h with `--jobs 8` (~8 h at `--jobs 1`) | main + PYTHONPATH | 2,000 fits; XGBoost is most of it |
 | P2 | ~3–4 h | worktree | 31 engine fits at a 40,000 base chain, 1 draw in 5 kept, each extending its own chain; one inner fold failing refuses the run |
 | P4.1 | ~2–4 h with `--jobs 8`, **estimated, not measured** | main + PYTHONPATH | an embedding pass first, then 2,000 fits |
-| P5 | ~30 min per pass, **estimated, not measured**; under a dollar of GPU | worktree | one request per narrated record, on a rented GPU; a second pass costs nothing (cache) |
+| P5 | 87 min for the whole run (measured 2026-09-30, prompt v1, 16 requests in flight on one A100; about $2.50 of GPU) | worktree | one request per narrated record, on a rented GPU; the OOF pass costs nothing (cache); more requests in flight should cut the time |
 
 Run them in that order: the cheap and certain ones first. **Do not run P2 at the same time as P3 or
 P4.1** — P2 is a Java sampler, the others would be holding 8 cores, and both sides would suffer.
