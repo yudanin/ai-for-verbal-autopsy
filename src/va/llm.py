@@ -50,7 +50,7 @@ DEFAULT_REVISION = "3cea74c1ebaf5ce5f5a2553de470e2ceab825142"
 #: RHSP's de-identification tokens are mapped onto the same five, so every model sees one set.
 REDACTION_TOKENS = ("[PERSON]", "[HOSPITAL]", "[DOCTOR]", "[PLACE]", "[DATE]")
 
-#: Most causes an answer may list. Chu et al. (2025, LAVA) ask for up to five.
+#: Most causes an answer may list. Chen et al. (2025, LAVA) ask for up to five.
 MAX_CAUSES = 5
 
 #: Where answers are cached unless the caller says otherwise: outside every repository.
