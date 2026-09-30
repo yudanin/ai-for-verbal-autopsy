@@ -38,6 +38,8 @@ input, select, button {
 }
 select { min-width: 12rem; }
 button { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); cursor: pointer; }
+pre.prompt { white-space: pre-wrap; font-size: 0.85em; line-height: 1.4; background: var(--card, #fff); padding: 0.75em; border-radius: 6px; }
+
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
@@ -112,7 +114,7 @@ const PIPELINES = {
   "P3": { title: "Structured supervised", text: "A classifier on the coded responses. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P4.1": { title: "Frozen embedding + classifier", text: "Embeddings of the narrative unchanged during training + classifier. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P4.2": { title: "LoRA-tuned LLM classifier", text: "A QLoRA fine-tune of the pinned local model, with the output held to the cause list." },
-  "P5": { title: "Prompted LLM", text: "A locked prompt on a pinned model with fixed decoding, reading the narrative. It does not train." },
+  "P5": { title: "Prompted LLM", text: "A locked prompt on a pinned open-weight model with fixed decoding, reading the narrative only. It does not train, so every record is asked once; the server enforces the cause list on the answer.", after: "The prompt, the model, the decoding and what the run asked and got back are under \"Prompted model\" below. Answers themselves are record-level data and are not on this site." },
   "P6.1": { title: "Learned fusion", text: "Out-of-fold probabilities into a meta-learner, or the embedding and the structured responses into one classifier." },
   "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
   "P7": { title: "Conventional + narrative ensemble", text: "The P1 and P2 probability vectors with the best narrative model, into a meta-learner." },
@@ -158,6 +160,17 @@ const RESULT_TIPS = {
   "CCCSMF (natural)": "The natural-composition CSMF accuracy after the same chance correction.",
   "CCC (causes)": "Chance-corrected concordance: the per-cause hit rates, each corrected for chance, averaged over the causes with at least 10 answered records. The number of such causes is in brackets. It is conditional on answering.",
   "ECE": "Expected calibration error: the gap between the probability the model states for its top cause and how often that cause is right. Lower is better. The 0.4 cutoff only means something if this is small.",
+};
+const LLM_TIPS = {
+  "Fit": "Which model instance this row describes: one per outer fold, and the holdout model. Nothing is trained, so the instances differ only in which records they were asked about.",
+  "Asked": "Records this instance needed an answer for. A record already answered under this configuration comes from the cache.",
+  "From cache": "Answers read back from the cache rather than asked of the model — the out-of-fold sets and the holdout re-use answers, so each record is asked once per configuration.",
+  "Retried": "Answers cut off at the first token budget and asked again with the larger one.",
+  "Failed": "Records with no complete answer after the retry: they got a uniform vector (docs/decisions.md, p5-prompt-v1).",
+  "No narrative": "Records with no narrative: nothing to ask, a uniform vector.",
+  "Prompt tokens": "Tokens sent, over the answers this instance asked of the model.",
+  "Completion tokens": "Tokens generated, over the answers this instance asked of the model.",
+  "Minutes in backend": "Time the model server spent on this instance's requests, summed over requests (16 run at once, so the wall-clock is shorter).",
 };
 const ENGINE_TIPS = {
   "Fit": "Which model this row describes: the model for one outer fold, an inner fit that produced part of the out-of-fold set, or the model refitted on all non-holdout records to predict the holdout.",
@@ -340,6 +353,7 @@ function render() {
   }
   parts.push(metadata(run), results(run));
   if (run.engine) parts.push(engineRecord(run));
+  if (run.llm) parts.push(promptedModel(run));
   if (run.fits.length) parts.push(families(run), picks(run), candidates(run));
   else parts.push(section("Selection", el("p", { class: "muted" }, "This run has no selection log.")));
   parts.push(explanations(run));
@@ -538,6 +552,40 @@ function explanations(run) {
   }
   // Spread: section() takes children one by one, and el() flattens only one level.
   return section("What each fit leaned on", ...parts);
+}
+
+function promptedModel(run) {
+  const l = run.llm;
+  const d = l.decoding || {};
+  const parts = [];
+  const rows = [
+    ["Prompt", l.prompt ? `${l.prompt.version} (${l.prompt.hash}), ${l.prompt.file}` : "—"],
+    ["Model", `${l.model || "—"} at revision ${l.revision || "—"}`],
+    ["Server", (l.backend && l.backend.fingerprints && l.backend.fingerprints.length) ? l.backend.fingerprints.join(", ") : "—"],
+    ["Decoding", `temperature ${d.temperature}, seed ${d.seed}, ${d.max_tokens} tokens, one retry at ${d.retry_max_tokens}`],
+    ["Answer", `up to ${l.max_causes} causes from the list with probabilities, enforced by the server (schema ${l.schema_hash})`],
+    ["Inputs", l.inputs || "—"],
+    ["No narrative", l.no_narrative || "—"],
+    ["Failed answer", l.failed_answer || "—"],
+  ];
+  parts.push(el("dl", {}, rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+  if (l.prompt_text) {
+    parts.push(el("details", {},
+      el("summary", {}, "The prompt, as the model saw it (the narrative goes where {narrative} is)"),
+      el("pre", { class: "prompt" }, `[system]\n${l.prompt_text.system}\n\n[user]\n${l.prompt_text.user}`)));
+  }
+  const t = l.totals || {};
+  parts.push(el("p", { class: "muted" },
+    `${t.asked || 0} answers in all: ${(t.asked || 0) - (t.cached || 0)} asked of the model, ${t.cached || 0} from the cache, ${t.retried || 0} retried, ${t.failed || 0} failed, ${t.no_narrative || 0} without narrative; ${(t.prompt_tokens || 0) + (t.completion_tokens || 0)} tokens; ${fmt((l.seconds || 0) / 60, 0)} minutes wall-clock.`));
+  const headers = ["Fit", "Asked", "From cache", "Retried", "Failed", "No narrative", "Prompt tokens", "Completion tokens", "Minutes in backend"];
+  const table_rows = (l.fits || []).map((f) => [f.fold_id, f.asked, f.cached, f.retried, f.failed, f.no_narrative, f.prompt_tokens, f.completion_tokens, fmt((f.backend_seconds || 0) / 60, 1)]);
+  parts.push(table(headers, table_rows, new Set([1, 2, 3, 4, 5, 6, 7, 8]), LLM_TIPS));
+  if (l.repeatability) {
+    const r = l.repeatability;
+    parts.push(el("p", { class: "muted" },
+      `Repeatability check: ${r.records} development records asked ${(r.passes || []).length} times at the same settings. The top cause agreed between any two passes on at least ${fmt(r.top_cause_same_min)} of records; at most ${fmt(r.mean_mass_moved_max)} of the probability mass moved on average.`));
+  }
+  return section("Prompted model", ...parts);
 }
 
 function engineRecord(run) {

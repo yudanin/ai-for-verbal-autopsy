@@ -36,6 +36,17 @@ RESULT_COLUMNS = [
     "ECE",
 ]
 PICK_COLUMNS = ["Fit", "Chosen", "Settings", "Minutes", "Failed candidates", "Warnings"]
+LLM_COLUMNS = [
+    "Fit",
+    "Asked",
+    "From cache",
+    "Retried",
+    "Failed",
+    "No narrative",
+    "Prompt tokens",
+    "Completion tokens",
+    "Minutes in backend",
+]
 ENGINE_COLUMNS = [
     "Fit",
     "Stage",
@@ -272,9 +283,10 @@ def test_the_page_explains_the_pipeline_the_columns_and_the_empty_narrative_rule
     assert '"P4.1": { title: "Frozen embedding + classifier"' in page
     assert "Embeddings of the narrative unchanged during training + classifier" in page
     assert "function info(text)" in page and 'role: "tooltip"' in page
-    for column in RESULT_COLUMNS + PICK_COLUMNS + ENGINE_COLUMNS:
+    for column in RESULT_COLUMNS + PICK_COLUMNS + ENGINE_COLUMNS + LLM_COLUMNS:
         assert f'"{column}": "' in page, column
     assert "function engineRecord(run)" in page and "const ENGINE_TIPS" in page
+    assert "function promptedModel(run)" in page and "const LLM_TIPS" in page
     for name in ("FOLD_TIP", "NO_NARRATIVE_TIP", "NO_NARRATIVE_RULES", "ANCHOR_STUDY_URL"):
         assert f"const {name}" in page, name
     assert "https://doi.org/10.1371/journal.pgph.0006223" in page
@@ -353,3 +365,84 @@ def test_a_summary_carries_the_engine_record_as_aggregates_only(summary):
     )
     assert "work_dir" not in engine["folds"][0]
     assert "secret" not in json.dumps(summary)
+
+
+def test_a_prompted_arm_record_is_summarised_as_aggregates_and_the_prompt_text(tmp_path):
+    from va.report import _llm_record
+
+    assert _llm_record(tmp_path) is None
+    (tmp_path / "p5.json").write_text(
+        json.dumps(
+            {
+                "config": {
+                    "prompt": {"file": "prompts/p5_v1.txt", "version": "p5_v1", "hash": "abc"},
+                    "model": "m",
+                    "revision": "rev",
+                    "decoding": {
+                        "temperature": 0.0,
+                        "seed": 0,
+                        "max_tokens": 1000,
+                        "retry_max_tokens": 2000,
+                    },
+                    "schema_hash": "s",
+                    "max_causes": 5,
+                    "no_narrative": "uniform",
+                    "failed_answer": "retry once at retry_max_tokens, then uniform",
+                    "inputs": "narrative only",
+                },
+                "prompt_text": {
+                    "system": "You are a physician.",
+                    "user": "Narrative:\n{narrative}",
+                },
+                "backend": {"served_models": ["m"], "fingerprints": ["vllm-0.29.0-x"]},
+                "fits": [
+                    {
+                        "fold_id": "outer-0",
+                        "asked": 40,
+                        "cached": 0,
+                        "retried": 1,
+                        "failed": 0,
+                        "no_narrative": 2,
+                        "prompt_tokens": 100,
+                        "completion_tokens": 50,
+                        "backend_seconds": 12.0,
+                        "fingerprints": ["vllm-0.29.0-x"],
+                        "served_models": ["m"],
+                    },
+                ],
+                "totals": {
+                    "asked": 40,
+                    "cached": 0,
+                    "retried": 1,
+                    "failed": 0,
+                    "no_narrative": 2,
+                    "prompt_tokens": 100,
+                    "completion_tokens": 50,
+                    "backend_seconds": 12.0,
+                    "fingerprints": ["vllm-0.29.0-x"],
+                    "served_models": ["m"],
+                },
+                "seconds": 30.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "repeatability.json").write_text(
+        json.dumps(
+            {
+                "records": 6,
+                "passes": [0, 1, 2],
+                "pairs": [],
+                "top_cause_same_min": 1.0,
+                "mean_mass_moved_max": 0.0,
+                "config": {"secret": "x"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    record = _llm_record(tmp_path)
+    assert record["prompt"]["version"] == "p5_v1" and record["model"] == "m"
+    assert record["prompt_text"]["system"] == "You are a physician."
+    assert record["fits"][0]["asked"] == 40 and "served_models" not in record["fits"][0]
+    assert record["totals"]["fingerprints"] == ["vllm-0.29.0-x"]
+    assert record["repeatability"]["records"] == 6 and "config" not in record["repeatability"]

@@ -44,7 +44,7 @@ from collections.abc import Sequence
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 
-from va import __version__
+from va import __version__, cli_llm
 from va.contract import Stage, validate
 from va.cv import RunError, check_fold_file
 from va.folds import (
@@ -231,6 +231,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     score.add_argument("--folds", required=True, help="the fold file the runs were produced under")
     score.add_argument("--results", required=True, help="the result store's root folder")
     score.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    score.add_argument(
+        "--stage",
+        choices=["outer", "oof"],
+        default="outer",
+        help=(
+            "outer (default): the pooled outer folds and the holdout, the reportable figures. "
+            "oof: each outer fold's out-of-fold set, the development records — for comparing "
+            "prompt or configuration versions without reading a test fold"
+        ),
+    )
     score.add_argument(
         "--family",
         action="append",
@@ -424,6 +434,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--overwrite", action="store_true", help="replace a stored run of the same configuration"
     )
 
+    cli_llm.add_parsers(run_sub, sub)
+
     site = sub.add_parser("site", help="the run viewer: stored runs in a site locked with a code")
     site_sub = site.add_subparsers(dest="site_command", required=True)
     site_build = site_sub.add_parser(
@@ -482,6 +494,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "openva":
         return _openva(args)
 
+    handled = cli_llm.dispatch(args, _progress)
+    if handled is not None:
+        return handled
+
     if args.command == "score":
         return _score(
             args.data,
@@ -491,6 +507,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.codebook,
             args.family,
             args.comparator,
+            stage=args.stage,
         )
 
     if args.command == "embed" and args.embed_command == "download":
@@ -939,6 +956,25 @@ def _show_folds(path: str) -> int:
     return 0
 
 
+def _oof_lines(run, truth, space) -> list[str]:
+    """One line per outer fold's out-of-fold set, in the answer-always run, and their mean."""
+    from va.metrics import evaluate
+    from va.policy import ANSWER_ALWAYS
+
+    lines = []
+    agreements = []
+    for oof in run.oof:
+        report = evaluate(ANSWER_ALWAYS.apply(oof), truth, space)
+        agreements.append(report.agreement.agreement)
+        lines.append(f"oof {oof.provenance.fold_id:<9} {report.summary()}")
+    if agreements:
+        lines.append(
+            f"oof mean     {run.model_id}: agreement {sum(agreements) / len(agreements):.3f} "
+            f"over {len(agreements)} folds (min {min(agreements):.3f}, max {max(agreements):.3f})"
+        )
+    return lines
+
+
 def _score(
     data: str,
     label_space_name: str,
@@ -947,6 +983,7 @@ def _score(
     codebook: str | None,
     family_args: Sequence[str],
     comparators: Sequence[str],
+    stage: str = "outer",
 ) -> int:
     """Score every stored arm run under the fold file, and the decisions when asked."""
     space = _load_label_space(label_space_name)
@@ -979,6 +1016,15 @@ def _score(
             f"fold scheme {assignment.hash}; reference: the physician cause of {len(truth)} "
             "labelled records"
         )
+        if stage == "oof":
+            print(
+                "DEVELOPMENT RECORDS: each outer fold's out-of-fold set. Not reportable; for "
+                "choosing between versions without reading a test fold."
+            )
+            for model in sorted(runs):
+                for line in _oof_lines(runs[model], truth, space):
+                    print(line)
+            return 0
         for model in sorted(runs):
             for scores in score_arm(runs[model], truth, space):
                 for line in scores.lines():

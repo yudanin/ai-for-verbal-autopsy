@@ -1,0 +1,461 @@
+"""Talking to a prompted language model: the backend, the prompt, the answer schema, the cache.
+
+P5 (and later P6.2) ask a model to read a narrative and return causes with probabilities. This
+module holds everything that is not the arm itself:
+
+* :class:`ChatBackend` speaks the OpenAI chat protocol to any server that offers it — vLLM on a
+  rented GPU today, another server or a hosted API later — through the standard library, so the
+  harness gains no dependency. The address and the key come from the environment
+  (:func:`backend_from_env`); the key is never written anywhere by this code.
+* :func:`load_prompt` reads a prompt file with ``[system]`` and ``[user]`` sections and fills its
+  placeholders — the cause list from the label space, the redaction tokens the data pack uses —
+  so the hash of the filled prompt (:func:`prompt_hash`) covers the exact names the model saw.
+* :func:`answer_schema` is the JSON schema the server enforces at decoding time (vLLM's structured
+  output), with the label space's causes as an enum: an answer outside the list cannot occur.
+* :class:`AnswerCache` keeps every answer outside the repository, keyed by model, revision, prompt
+  hash, decoding settings and record id, so a record is asked once per configuration, a
+  pre-empted pass resumes, and a repeated pass costs nothing. Answers are record-level data
+  (they reason about one death) and never enter the repository or a report.
+
+Decoding is pinned (:class:`Decoding`): temperature 0, seed 0, a token budget, and one retry with
+a larger budget when the answer was cut off (docs/decisions.md, ``p5-prompt-v1``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from va.paths import refuse_inside_repository
+
+#: Environment variables the backend is configured from. The key is read, never printed.
+BASE_URL_VAR = "VA_LLM_BASE_URL"
+API_KEY_VAR = "VA_LLM_API_KEY"
+
+#: The pinned checkpoint for P5: Mistral's Hugging Face-format copy of Ministral 3 14B Instruct
+#: (docs/decisions.md, ``p5-model-pinned``). The revision is the repository commit the pod loads.
+DEFAULT_MODEL = "mistralai/Ministral-3-14B-Instruct-2512-BF16"
+DEFAULT_REVISION = "3cea74c1ebaf5ce5f5a2553de470e2ceab825142"
+
+#: The data pack's canonical redaction tokens (harness_export/README.md, "Narrative tokens").
+#: RHSP's de-identification tokens are mapped onto the same five, so every model sees one set.
+REDACTION_TOKENS = ("[PERSON]", "[HOSPITAL]", "[DOCTOR]", "[PLACE]", "[DATE]")
+
+#: Most causes an answer may list. Chu et al. (2025, LAVA) ask for up to five.
+MAX_CAUSES = 5
+
+#: Where answers are cached unless the caller says otherwise: outside every repository.
+DEFAULT_CACHE_DIR = Path.home() / ".cache" / "va" / "llm"
+
+#: Attempts at one request on a connection error or a server error, with growing pauses.
+ATTEMPTS = 4
+BACKOFF_SECONDS = 2.0
+
+
+class LLMError(RuntimeError):
+    """The backend could not be reached, refused the request, or answered in a shape not ours."""
+
+
+@dataclass(frozen=True)
+class Decoding:
+    """The pinned decoding settings. Part of the cache key and of the arm's configuration."""
+
+    temperature: float = 0.0
+    seed: int = 0
+    max_tokens: int = 1000
+    #: The budget of the single retry when the first answer was cut off (``finish_reason``
+    #: ``length``). After that the record gets a uniform vector and is counted.
+    retry_max_tokens: int = 2000
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class Prompt:
+    """A prompt file, read and filled: the system message, and the user template with
+    ``{narrative}`` still to fill."""
+
+    path: str
+    version: str
+    system: str
+    user_template: str
+
+    def user(self, narrative: str) -> str:
+        return self.user_template.replace("{narrative}", narrative)
+
+    @property
+    def hash(self) -> str:
+        return prompt_hash(self.system, self.user_template)
+
+
+def prompt_hash(system: str, user_template: str) -> str:
+    """The hash a run records: over the filled system message and the user template."""
+    payload = json.dumps({"system": system, "user": user_template}, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def load_prompt(
+    path: str | Path,
+    causes: Sequence[str],
+    *,
+    redaction_tokens: Sequence[str] = REDACTION_TOKENS,
+) -> Prompt:
+    """Read a prompt file and fill ``{cause_list}`` and ``{redaction_tokens}``.
+
+    The file has ``[system]`` and ``[user]`` sections; lines starting with ``#`` are notes and are
+    not part of the prompt. The user section must contain ``{narrative}``; nothing else is filled
+    there, so no record enters the hash. The version is the file's stem (``p5_v1``).
+    """
+    path = Path(path)
+    if not path.exists():
+        raise LLMError(f"prompt file not found: {path}")
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            continue
+        header = re.fullmatch(r"\[(system|user)\]", line.strip())
+        if header:
+            current = header.group(1)
+            sections[current] = []
+            continue
+        if current is not None:
+            sections[current].append(line)
+    if "system" not in sections or "user" not in sections:
+        raise LLMError(f"{path} needs a [system] and a [user] section")
+    system = "\n".join(sections["system"]).strip()
+    user = "\n".join(sections["user"]).strip()
+    if "{narrative}" not in user:
+        raise LLMError(f"{path}: the [user] section must contain {{narrative}}")
+    if "{cause_list}" not in system:
+        raise LLMError(f"{path}: the [system] section must contain {{cause_list}}")
+    tokens = list(redaction_tokens)
+    token_text = ", ".join(tokens[:-1]) + f" and {tokens[-1]}" if len(tokens) > 1 else tokens[0]
+    system = system.replace("{cause_list}", "\n".join(causes)).replace(
+        "{redaction_tokens}", token_text
+    )
+    return Prompt(path=str(path), version=path.stem, system=system, user_template=user)
+
+
+def answer_schema(causes: Sequence[str]) -> dict[str, Any]:
+    """The JSON schema the server enforces: reasoning, a one-sentence rationale, and one to
+    :data:`MAX_CAUSES` causes from the list, each with a probability."""
+    return {
+        "type": "object",
+        "properties": {
+            "reasoning": {"type": "string"},
+            "rationale": {"type": "string"},
+            "causes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_CAUSES,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "cause": {"type": "string", "enum": list(causes)},
+                        "probability": {"type": "number", "minimum": 0, "maximum": 1},
+                    },
+                    "required": ["cause", "probability"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["reasoning", "rationale", "causes"],
+        "additionalProperties": False,
+    }
+
+
+def schema_hash(schema: Mapping[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(schema, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class Reply:
+    """One answer from the backend, as the arm needs it."""
+
+    content: str
+    finish_reason: str | None
+    model: str
+    system_fingerprint: str | None
+    prompt_tokens: int
+    completion_tokens: int
+    seconds: float
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+#: ``(url, headers, body, timeout) -> (status, body)``: the one thing the backend needs from HTTP.
+Transport = Callable[[str, Mapping[str, str], bytes, float], tuple[int, bytes]]
+
+
+def _urllib_transport(url: str, headers: Mapping[str, str], body: bytes, timeout: float):
+    request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
+
+
+class ChatBackend:
+    """An OpenAI-compatible chat server, spoken to with the standard library.
+
+    Retries connection errors and 5xx answers :data:`ATTEMPTS` times with a growing pause; a 4xx
+    answer is the caller's mistake and is raised at once, with the server's message and never
+    the key.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str | None,
+        *,
+        timeout: float = 180.0,
+        transport: Transport = _urllib_transport,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        if not base_url:
+            raise LLMError(f"no backend address; set {BASE_URL_VAR}")
+        self.base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self.timeout = timeout
+        self._transport = transport
+        self._sleep = sleep
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        return headers
+
+    def _post(self, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        body = json.dumps(payload).encode("utf-8")
+        url = f"{self.base_url}{path}"
+        last = "no attempt made"
+        for attempt in range(ATTEMPTS):
+            try:
+                status, raw = self._transport(url, self._headers(), body, self.timeout)
+            except OSError as exc:
+                last = f"{type(exc).__name__}: {exc}"
+                self._sleep(BACKOFF_SECONDS * (2**attempt))
+                continue
+            if 200 <= status < 300:
+                try:
+                    return json.loads(raw.decode("utf-8"))
+                except ValueError as exc:
+                    raise LLMError(
+                        f"the backend answered {status} with something not JSON: {exc}"
+                    ) from exc
+            text = raw.decode("utf-8", errors="replace")[:500]
+            if 400 <= status < 500:
+                raise LLMError(f"the backend refused the request ({status}): {text}")
+            last = f"HTTP {status}: {text}"
+            self._sleep(BACKOFF_SECONDS * (2**attempt))
+        raise LLMError(f"the backend did not answer after {ATTEMPTS} attempts; last: {last}")
+
+    def models(self) -> list[str]:
+        """The model ids the server offers (``GET /models``, sent as an empty POST-free call)."""
+        # A GET through the same transport: an empty body on the models endpoint is answered by
+        # vLLM the same way, and keeping one code path keeps one retry policy.
+        request = urllib.request.Request(
+            f"{self.base_url}/models", headers=self._headers(), method="GET"
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise LLMError(f"the backend refused the models request ({exc.code})") from exc
+        except OSError as exc:
+            raise LLMError(
+                f"the backend could not be reached: {type(exc).__name__}: {exc}"
+            ) from exc
+        return [item.get("id", "") for item in payload.get("data", [])]
+
+    def chat(
+        self,
+        model: str,
+        system: str,
+        user: str,
+        *,
+        decoding: Decoding,
+        max_tokens: int | None = None,
+        schema: Mapping[str, Any] | None = None,
+    ) -> Reply:
+        """One chat completion, with the schema enforced by the server when one is given."""
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": decoding.temperature,
+            "seed": decoding.seed,
+            "max_tokens": decoding.max_tokens if max_tokens is None else max_tokens,
+        }
+        if schema is not None:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "va_answer", "schema": dict(schema), "strict": True},
+            }
+        started = time.perf_counter()
+        answer = self._post("/chat/completions", payload)
+        seconds = time.perf_counter() - started
+        try:
+            choice = answer["choices"][0]
+            content = choice["message"]["content"] or ""
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMError(f"the backend's answer has no message: {exc}") from exc
+        usage = answer.get("usage") or {}
+        return Reply(
+            content=content,
+            finish_reason=choice.get("finish_reason"),
+            model=str(answer.get("model", model)),
+            system_fingerprint=answer.get("system_fingerprint"),
+            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+            completion_tokens=int(usage.get("completion_tokens") or 0),
+            seconds=seconds,
+        )
+
+
+def backend_from_env(environ: Mapping[str, str] | None = None, **kwargs: Any) -> ChatBackend:
+    """The backend the environment names. Fails clearly when the address is missing."""
+    env = os.environ if environ is None else environ
+    base_url = env.get(BASE_URL_VAR, "")
+    if not base_url:
+        raise LLMError(
+            f"{BASE_URL_VAR} is not set; it names the model server (for example "
+            "https://<pod>-8000.proxy.runpod.net/v1), and "
+            f"{API_KEY_VAR} its key. See docs/running.md."
+        )
+    return ChatBackend(base_url, env.get(API_KEY_VAR) or None, **kwargs)
+
+
+@dataclass(frozen=True)
+class CacheKey:
+    """What makes an answer reusable: the same model, revision, prompt, schema, decoding, record
+    — and pass, for the repeatability check, which asks the same question again on purpose."""
+
+    model: str
+    revision: str | None
+    prompt_hash: str
+    schema_hash: str
+    decoding: Decoding
+    record_id: str
+    repeat: int = 0
+
+    def digest(self) -> str:
+        payload = json.dumps(
+            {
+                "model": self.model,
+                "revision": self.revision,
+                "prompt": self.prompt_hash,
+                "schema": self.schema_hash,
+                "decoding": self.decoding.as_dict(),
+                "record": self.record_id,
+                "repeat": self.repeat,
+            },
+            sort_keys=True,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class CachedAnswer:
+    """What the cache keeps of one answer: the replies (first, and the retry if any), never the
+    narrative."""
+
+    key: dict[str, Any]
+    replies: list[dict[str, Any]] = field(default_factory=list)
+    created_at: str = ""
+
+    @property
+    def final(self) -> dict[str, Any] | None:
+        return self.replies[-1] if self.replies else None
+
+
+class AnswerCache:
+    """Answers on disk, outside the repository, one file per key."""
+
+    def __init__(self, directory: str | Path | None = None) -> None:
+        self.directory = Path(directory) if directory else DEFAULT_CACHE_DIR
+        refuse_inside_repository(self.directory, "The model-answer cache")
+
+    def path(self, key: CacheKey) -> Path:
+        digest = key.digest()
+        return self.directory / digest[:2] / f"{digest}.json"
+
+    def get(self, key: CacheKey) -> CachedAnswer | None:
+        path = self.path(key)
+        if not path.exists():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return CachedAnswer(
+            key=raw.get("key", {}),
+            replies=raw.get("replies", []),
+            created_at=raw.get("created_at", ""),
+        )
+
+    def put(self, key: CacheKey, replies: Sequence[Reply]) -> CachedAnswer:
+        path = self.path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        answer = CachedAnswer(
+            key={
+                "model": key.model,
+                "revision": key.revision,
+                "prompt_hash": key.prompt_hash,
+                "schema_hash": key.schema_hash,
+                "decoding": key.decoding.as_dict(),
+                "record_id": key.record_id,
+                "repeat": key.repeat,
+            },
+            replies=[reply.as_dict() for reply in replies],
+            created_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        )
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(asdict(answer), ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+        return answer
+
+
+def parse_answer(content: str, causes: Sequence[str]) -> dict[str, float] | None:
+    """The listed causes and their probabilities, or ``None`` when the content is not a complete
+    answer (not JSON, no causes, a cause outside the list, or no positive probability).
+
+    A cause listed twice has its probabilities added. The server's schema makes most of these
+    failures impossible; they remain checked because a truncated answer is not valid JSON, and
+    because a cached answer may predate the schema.
+    """
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("causes"), list):
+        return None
+    allowed = set(causes)
+    listed: dict[str, float] = {}
+    for item in data["causes"]:
+        if not isinstance(item, dict):
+            return None
+        cause, probability = item.get("cause"), item.get("probability")
+        if cause not in allowed or not isinstance(probability, (int, float)):
+            return None
+        if probability < 0:
+            return None
+        listed[cause] = listed.get(cause, 0.0) + float(probability)
+    if not listed or sum(listed.values()) <= 0:
+        return None
+    return listed

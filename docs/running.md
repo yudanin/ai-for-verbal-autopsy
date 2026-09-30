@@ -60,6 +60,7 @@ Times are on the 5,650-record PHMRC file, on a 12-core Mac. ✅ means measured e
 | P3 | ~1–1.5 h with `--jobs 8` (~8 h at `--jobs 1`) | main + PYTHONPATH | 2,000 fits; XGBoost is most of it |
 | P2 | ~3–4 h | worktree | 31 engine fits at a 40,000 base chain, 1 draw in 5 kept, each extending its own chain; one inner fold failing refuses the run |
 | P4.1 | ~2–4 h with `--jobs 8`, **estimated, not measured** | main + PYTHONPATH | an embedding pass first, then 2,000 fits |
+| P5 | ~30 min per pass, **estimated, not measured**; under a dollar of GPU | worktree | one request per narrated record, on a rented GPU; a second pass costs nothing (cache) |
 
 Run them in that order: the cheap and certain ones first. **Do not run P2 at the same time as P3 or
 P4.1** — P2 is a Java sampler, the others would be holding 8 cores, and both sides would suffer.
@@ -138,6 +139,45 @@ For P1 and P2 the inner lines read `outer-0/inner-3: fitting on 2892 records for
 set, inner fit 4 of 5`. A line names counts, times and fold ids, never a record. Each P3 and P4.1
 fit also records its own wall-clock in `selection.json` (`seconds`: the selection and the refit),
 and the viewer shows it as a "Minutes" column in the selection table.
+
+### P5 — the prompted model
+
+P5 needs a model server. The one it is built against is a RunPod pod running vLLM 0.29.0 with the
+pinned checkpoint on one A100 80 GB (about $1.59 an hour while it runs; stop it between sessions,
+the weights stay on the pod's network volume). The harness reads the server's address and key from
+two environment variables, `VA_LLM_BASE_URL` and `VA_LLM_API_KEY`, kept in `~/.config/va/llm.env`
+(owner-readable only, sourced by the shell profile, never in a repository or in Drive).
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli llm check
+```
+
+says whether the server answers and serves the pinned model. Then a smoke test on a few records,
+which prints record ids, top causes and token counts to the terminal only:
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --data "$DATA" --label-space phmrc_adult_gs34 --n 5
+```
+
+The run, the repeatability check, and development-fold scoring:
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli run p5 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS"
+```
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli llm repeat --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS"
+```
+
+```bash
+cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli score --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --stage oof
+```
+
+`--prompt` names another prompt file (the default is `prompts/p5_v1.txt`); `--max-tokens`,
+`--retry-max-tokens`, `--concurrency` and `--cache` have the pinned defaults. Every answer is
+cached outside the repository, so a pass interrupted by the pod being pre-empted resumes where it
+stopped, and a repeated pass asks nothing. While a prompt is being developed, read only the
+`--stage oof` figures; the outer and holdout figures are read once the prompt is frozen.
 
 ## Seeing the results
 

@@ -38,6 +38,47 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `p5-model-pinned` — P5 runs Ministral 3 14B Instruct in BF16 on a rented A100
+
+**2026-09-30.** The model: `mistralai/Ministral-3-14B-Instruct-2512-BF16` (Apache 2.0), Mistral's
+Hugging Face-format copy of Ministral 3 14B Instruct, revision
+`3cea74c1ebaf5ce5f5a2553de470e2ceab825142`, served by vLLM 0.29.0 (`vllm/vllm-openai:v0.29.0`) in
+BF16 on one A100 80 GB at RunPod, with a network volume for the weights. Chosen after Google Cloud
+refused GPU quota on a paid account with no recent spend (automatic denials, no recourse on Basic
+support), and over Cloud Run / Vertex detours and the Mac (a 4-bit model is a different model, and
+5–9 hours a pass). BF16 on an A100 is also what P4.2's LoRA will use, so the tuned and the untuned
+model are the same weights at the same precision. `:latest` of the vLLM image was refused on the
+first start (its transformers 5.17 broke Pixtral-based models, vllm-project/vllm#58755) — the tag
+is pinned for that reason too. The server's address and key live in the environment
+(`~/.config/va/llm.env`), outside every repository and outside Drive. Public PHMRC data only: the
+RHSP ruling on hosted processing (`rhsp-processing-environment`) is untouched.
+
+### `p5-prompt-v1` — the prompt, the answer, the budgets and the fallbacks
+
+**2026-09-30.** `prompts/p5_v1.txt`, hashed into every run with the cause list and the redaction
+tokens filled in (`4a7988e567a490fc` with the `phmrc_adult_gs34` causes). Its structure follows Chu et al. (2025, LAVA, arXiv:2509.09602, on PHMRC with the
+same 34 adult causes): step-by-step reasoning through the timeline, underlying cause against
+complications and immediate mechanism, comorbidities and injuries; up to five causes; a
+one-sentence rationale. Two deliberate differences: **narrative only** (LAVA's prompt also carries
+demographics and the symptom responses — that is P6.2's territory; Wen et al. 2025 is the
+narrative-only setting), and **numeric probabilities** rather than high/medium/low, because the
+harness needs a vector. Michael's choices on what the card left open:
+
+- **The server enforces the answer.** vLLM's structured output with the causes as an enum: no
+  mapping rule, no unmappable answer. The vector is the listed probabilities normalised, zero
+  elsewhere.
+- **Reasoning budget scales with the narrative**: "about as many words as the narrative itself,
+  at least 60". Measured on the joined file (5,798 records): narratives run 4 to 462 words, median
+  62, mean 82, 90th percentile 182; 120 words flat was too little for the long tail.
+- **Decoding** temperature 0, seed 0, `max_tokens` 1,000 (covers the 99th-percentile narrative with
+  room). **A cut-off answer is retried once at 2,000**, then the record gets a uniform vector and is
+  counted. **No narrative**: uniform, counted.
+- **Repeatability check**: the first 200 sorted development records of outer fold 0 that have a
+  narrative, three repeat passes, each with its own cache key; reported as top-cause agreement and
+  probability mass moved between passes.
+- **Prompt development on development records only** (`va score --stage oof`); the prompt is
+  frozen and its hash recorded here before the outer folds and the holdout are read.
+
 ### `h5-resampled-composition` — CSMF accuracy that carries evidence is scored on resampled cause compositions
 
 **2026-09-27.** CSMF accuracy keeps Murray's formula, `1 − Σ|pred − truth| / (2 (1 − min truth))`,

@@ -147,7 +147,8 @@ def summarize_run(
         if explained.exists()
         else []
     )
-    engine = _engine_record(Path(directory) / f"{run.model_id.lower()}.json")
+    llm = _llm_record(Path(directory)) if run.model_id == "P5" else None
+    engine = None if llm else _engine_record(Path(directory) / f"{run.model_id.lower()}.json")
     return {
         "model_id": run.model_id,
         "model_version": provenance.model_version,
@@ -179,6 +180,61 @@ def summarize_run(
             {key: fold[key] for key in _EXPLANATION_KEYS if key in fold} for fold in folds
         ],
         "engine": engine,
+        "llm": llm,
+    }
+
+
+#: What the summary keeps of a prompted arm's fit record: counts and tokens, never an answer.
+_LLM_FIT_KEYS = (
+    "fold_id",
+    "asked",
+    "cached",
+    "retried",
+    "failed",
+    "no_narrative",
+    "prompt_tokens",
+    "completion_tokens",
+    "backend_seconds",
+)
+
+
+def _llm_record(directory: Path) -> dict[str, Any] | None:
+    """A prompted arm's run record (``p5.json``) and, when present, its repeatability check,
+    reduced to what a page may show: the configuration, the prompt text (which holds no data),
+    the backend's fingerprints, per-fit counts and tokens. Never a narrative or an answer."""
+    path = directory / "p5.json"
+    if not path.exists():
+        return None
+    log = json.loads(path.read_text(encoding="utf-8"))
+    config = log.get("config") or {}
+    repeat_path = directory / "repeatability.json"
+    repeat = json.loads(repeat_path.read_text(encoding="utf-8")) if repeat_path.exists() else None
+    if repeat is not None:
+        repeat = {
+            key: repeat.get(key)
+            for key in ("records", "passes", "pairs", "top_cause_same_min", "mean_mass_moved_max")
+        }
+    return {
+        "prompt": config.get("prompt"),
+        "prompt_text": log.get("prompt_text"),
+        "model": config.get("model"),
+        "revision": config.get("revision"),
+        "decoding": config.get("decoding"),
+        "schema_hash": config.get("schema_hash"),
+        "max_causes": config.get("max_causes"),
+        "no_narrative": config.get("no_narrative"),
+        "failed_answer": config.get("failed_answer"),
+        "inputs": config.get("inputs"),
+        "backend": log.get("backend"),
+        "fits": [
+            {key: fit.get(key) for key in _LLM_FIT_KEYS if key in fit}
+            for fit in log.get("fits") or []
+        ],
+        "totals": {
+            key: (log.get("totals") or {}).get(key) for key in (*_LLM_FIT_KEYS[1:], "fingerprints")
+        },
+        "seconds": log.get("seconds"),
+        "repeatability": repeat,
     }
 
 

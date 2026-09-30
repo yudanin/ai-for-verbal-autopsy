@@ -1,0 +1,383 @@
+"""The prompted arm's commands: ``va run p5``, ``va llm check | smoke | repeat``.
+
+Kept apart from :mod:`va.cli` so that module does not grow another screen per arm. Every
+command reads the backend from the environment (:func:`va.llm.backend_from_env`); nothing here
+prints the key. Record-level output — a narrative, a model's reasoning — never leaves the cache
+and the store; ``smoke`` prints record ids and top causes to the terminal only, for a person
+checking that the model answers at all.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from va.contract import Stage
+from va.cv import RunError, check_fold_file
+from va.folds import read_folds
+from va.ingest import load_dataset
+from va.labels import LabelSpace, get_label_space
+from va.llm import (
+    DEFAULT_CACHE_DIR,
+    DEFAULT_MODEL,
+    DEFAULT_REVISION,
+    AnswerCache,
+    ChatBackend,
+    Decoding,
+    LLMError,
+    Prompt,
+    backend_from_env,
+    load_prompt,
+)
+from va.paths import REPO_ROOT, InsideRepositoryError
+from va.pipelines.base import FitContext, PipelineError
+from va.pipelines.p5_prompted import PromptedLLM
+from va.store import find_arm_runs, save_arm_run
+
+#: The prompt a run uses unless told otherwise. Its hash is what a run records.
+DEFAULT_PROMPT = REPO_ROOT / "prompts" / "p5_v1.txt"
+
+#: The repeatability check (P5 card §5): this many development records, this many repeat passes.
+REPEAT_RECORDS = 200
+REPEAT_PASSES = 3
+
+#: The run record written beside a stored P5 run.
+RUN_RECORD = "p5.json"
+REPEAT_RECORD = "repeatability.json"
+
+
+def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAction) -> None:
+    """Register ``run p5`` under the run sub-parsers, and ``llm …`` at the top level."""
+    p5 = run_sub.add_parser("p5", help="P5: a prompted language model on the narrative only")
+    _common(p5, folds=True)
+    p5.add_argument("--results", required=True, help="the result store's root folder")
+    p5.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run of the same configuration"
+    )
+
+    llm = sub.add_parser("llm", help="the prompted model behind P5: check, smoke-test, repeat")
+    llm_sub = llm.add_subparsers(dest="llm_command", required=True)
+    check = llm_sub.add_parser(
+        "check", help="does the backend answer, and does it serve the pinned model?"
+    )
+    check.add_argument("--model", default=DEFAULT_MODEL, help="the pinned model id")
+
+    smoke = llm_sub.add_parser(
+        "smoke", help="ask the model about a few records and show the answers"
+    )
+    _common(smoke, folds=False)
+    smoke.add_argument("--n", type=int, default=5, help="how many labelled records (default 5)")
+
+    repeat = llm_sub.add_parser(
+        "repeat",
+        help=(
+            f"the repeatability check: {REPEAT_PASSES} repeat passes on "
+            f"{REPEAT_RECORDS} development records"
+        ),
+    )
+    _common(repeat, folds=True)
+    repeat.add_argument(
+        "--results", help="a result store holding the P5 run; the record is written beside it"
+    )
+    repeat.add_argument(
+        "--n", type=int, default=REPEAT_RECORDS, help=f"records (default {REPEAT_RECORDS})"
+    )
+    repeat.add_argument(
+        "--passes", type=int, default=REPEAT_PASSES, help=f"repeat passes (default {REPEAT_PASSES})"
+    )
+
+
+def _common(parser: argparse.ArgumentParser, *, folds: bool) -> None:
+    parser.add_argument("--data", required=True, help="the data file")
+    parser.add_argument("--label-space", required=True, help="label space id")
+    if folds:
+        parser.add_argument("--folds", required=True, help="the fold file")
+    parser.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    parser.add_argument(
+        "--prompt", default=str(DEFAULT_PROMPT), help=f"prompt file (default {DEFAULT_PROMPT.name})"
+    )
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="the pinned model id")
+    parser.add_argument(
+        "--revision", default=DEFAULT_REVISION, help="the checkpoint's Hugging Face revision"
+    )
+    parser.add_argument(
+        "--max-tokens", type=int, default=Decoding().max_tokens, help="first-attempt budget"
+    )
+    parser.add_argument(
+        "--retry-max-tokens",
+        type=int,
+        default=Decoding().retry_max_tokens,
+        help="budget of the one retry",
+    )
+    parser.add_argument(
+        "--concurrency", type=int, default=16, help="requests in flight (default 16)"
+    )
+    parser.add_argument("--cache", help=f"answer cache folder (default {DEFAULT_CACHE_DIR})")
+
+
+def dispatch(args: argparse.Namespace, progress: Callable[[str], None]) -> int | None:
+    """Run the command the arguments name, or ``None`` when they name another command."""
+    if args.command == "run" and args.arm == "p5":
+        return run_p5(args, progress)
+    if args.command == "llm" and args.llm_command == "check":
+        return llm_check(args)
+    if args.command == "llm" and args.llm_command == "smoke":
+        return llm_smoke(args)
+    if args.command == "llm" and args.llm_command == "repeat":
+        return llm_repeat(args, progress)
+    return None
+
+
+# -- the pieces every command shares ----------------------------------------------------------
+
+
+def _backend() -> ChatBackend:
+    return backend_from_env()
+
+
+def _prompt(args: argparse.Namespace, space: LabelSpace) -> Prompt:
+    return load_prompt(args.prompt, space.causes)
+
+
+def _decoding(args: argparse.Namespace) -> Decoding:
+    return Decoding(max_tokens=args.max_tokens, retry_max_tokens=args.retry_max_tokens)
+
+
+def _arm(
+    args: argparse.Namespace,
+    space: LabelSpace,
+    backend: ChatBackend,
+    prompt: Prompt,
+    cache: AnswerCache,
+    *,
+    repeat: int = 0,
+    progress: Callable[[str], None] | None = None,
+) -> PromptedLLM:
+    return PromptedLLM(
+        space,
+        backend=backend,
+        prompt=prompt,
+        cache=cache,
+        model=args.model,
+        revision=args.revision,
+        decoding=_decoding(args),
+        concurrency=args.concurrency,
+        repeat=repeat,
+        progress=progress,
+    )
+
+
+def _load_space(name: str) -> LabelSpace | None:
+    try:
+        return get_label_space(name)
+    except (KeyError, ValueError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return None
+
+
+# -- commands -----------------------------------------------------------------------------------
+
+
+def llm_check(args: argparse.Namespace) -> int:
+    """Reach the backend and say what it serves."""
+    try:
+        backend = _backend()
+        served = backend.models()
+    except LLMError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"backend: {backend.base_url}")
+    print(f"serves: {served}")
+    if args.model in served:
+        print(f"pinned model {args.model} is served")
+        return 0
+    print(f"pinned model {args.model} is NOT served", file=sys.stderr)
+    return 1
+
+
+def llm_smoke(args: argparse.Namespace) -> int:
+    """Ask about the first few labelled records and show the answers' shape."""
+    space = _load_space(args.label_space)
+    if space is None:
+        return 2
+    try:
+        backend = _backend()
+        prompt = _prompt(args, space)
+        cache = AnswerCache(args.cache)
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        arm = _arm(args, space, backend, prompt, cache)
+        arm.check_backend()
+        ids = sorted(dataset.labelled_ids)[: max(1, args.n)]
+        subset = dataset.subset(ids).blind()
+        started = time.perf_counter()
+        predictions = arm.fit(subset, context=FitContext(fold_id="smoke")).predict(
+            subset, stage=Stage.DEV, fold_id="smoke"
+        )
+        seconds = time.perf_counter() - started
+    except (LLMError, PipelineError, ValueError, RunError, OSError, InsideRepositoryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"prompt {prompt.version} ({prompt.hash}); model {args.model} @ {args.revision}")
+    for i, record_id in enumerate(ids):
+        row = predictions.probs[i]
+        top = int(np.argmax(row))
+        truth = dataset.truth.get(record_id, "?")
+        print(
+            f"{record_id}: top {space.causes[top]} ({row[top]:.2f}), "
+            f"{int((row > 0).sum())} causes listed; physician: {truth}"
+        )
+    stats = arm.stats
+    print(
+        f"{stats.asked} asked ({stats.cached} from cache, {stats.retried} retried, "
+        f"{stats.failed} failed, {stats.no_narrative} without narrative); "
+        f"{stats.prompt_tokens} prompt + {stats.completion_tokens} completion tokens; "
+        f"{seconds:.1f} s wall, {stats.backend_seconds:.1f} s in the backend; "
+        f"fingerprint {', '.join(stats.fingerprints) or 'n/a'}"
+    )
+    return 0
+
+
+def run_p5(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
+    """Run P5 through every fold, store the run, and write its record beside it."""
+    from va.cv import run_arm
+
+    space = _load_space(args.label_space)
+    if space is None:
+        return 2
+    made: list[PromptedLLM] = []
+    try:
+        backend = _backend()
+        prompt = _prompt(args, space)
+        cache = AnswerCache(args.cache)
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        served = _arm(args, space, backend, prompt, cache).check_backend()
+
+        def make() -> PromptedLLM:
+            arm = _arm(args, space, backend, prompt, cache, progress=progress)
+            made.append(arm)
+            return arm
+
+        started = time.perf_counter()
+        arm_run = run_arm(make, dataset, assignment, progress=progress)
+        seconds = time.perf_counter() - started
+        directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
+        total = sum((arm.stats for arm in made[1:]), made[0].stats)
+        record = {
+            "config": made[0].config(),
+            "prompt_text": {"system": prompt.system, "user": prompt.user_template},
+            "backend": {"served_models": served, "fingerprints": sorted(total.fingerprints)},
+            "fits": [arm.run_summary() for arm in made],
+            "totals": total.as_dict(),
+            "seconds": round(seconds, 1),
+        }
+        (directory / RUN_RECORD).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    except (
+        LLMError,
+        PipelineError,
+        ValueError,
+        RunError,
+        RuntimeError,
+        OSError,
+        InsideRepositoryError,
+    ) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(
+        f"stored P5 in {directory}: {len(made)} fits, {total.asked} answers "
+        f"({total.asked - total.cached} asked of the model, {total.cached} from the cache, "
+        f"{total.retried} retried, {total.failed} failed, {total.no_narrative} without narrative), "
+        f"{total.prompt_tokens + total.completion_tokens} tokens, {seconds / 60:.1f} min"
+    )
+    print(f"prompt {prompt.version} ({prompt.hash}); model {args.model} @ {args.revision}")
+    if total.failed:
+        print(f"FAILED ANSWERS: {total.failed} records got a uniform vector (p5-prompt-v1).")
+    return 0
+
+
+def llm_repeat(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
+    """The repeatability check: the same development records asked again, pass after pass.
+
+    The records are the first ``--n`` sorted ids of outer fold 0's training partition that have a
+    narrative — development records, never a test fold. Each pass is asked afresh (its own cache
+    key), and the report says how many top causes and how much probability mass moved between
+    passes, and against the run's own answers when those are cached.
+    """
+    space = _load_space(args.label_space)
+    if space is None:
+        return 2
+    try:
+        backend = _backend()
+        prompt = _prompt(args, space)
+        cache = AnswerCache(args.cache)
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        candidates = sorted(assignment.outer_train(0))
+        narrated = [r for r in candidates if (dataset.subset([r]).narratives()[0] or "").strip()][
+            : args.n
+        ]
+        if not narrated:
+            raise RunError("no development record has a narrative")
+        subset = dataset.subset(narrated).blind()
+        passes: dict[int, np.ndarray] = {}
+        for k in range(0, args.passes + 1):
+            arm = _arm(args, space, backend, prompt, cache, repeat=k, progress=progress)
+            if k == 0:
+                # The run's own answers, if the run has been made; otherwise pass 0 is one more.
+                pass
+            predictions = arm.fit(subset, context=FitContext(fold_id=f"repeat-{k}")).predict(
+                subset, stage=Stage.DEV, fold_id=f"repeat-{k}"
+            )
+            passes[k] = predictions.probs
+            progress(
+                f"repeat pass {k}: {arm.stats.asked} answers, {arm.stats.cached} from the cache"
+            )
+        report = _repeat_report(passes, space)
+        report["records"] = len(narrated)
+        report["config"] = arm.config()
+        print(json.dumps({k: v for k, v in report.items() if k != "config"}, indent=1))
+        if args.results:
+            stored = find_arm_runs(args.results, assignment.hash)
+            if "P5" in stored:
+                path = Path(stored["P5"]) / REPEAT_RECORD
+                path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                print(f"written {path}")
+    except (LLMError, PipelineError, ValueError, RunError, OSError, InsideRepositoryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+def _repeat_report(passes: dict[int, np.ndarray], space: LabelSpace) -> dict[str, Any]:
+    """How much the answers moved between passes: pairwise, over every pair of passes."""
+    keys = sorted(passes)
+    pairs = []
+    for a in keys:
+        for b in keys:
+            if b <= a:
+                continue
+            pa, pb = passes[a], passes[b]
+            top_same = float(np.mean(np.argmax(pa, axis=1) == np.argmax(pb, axis=1)))
+            mass_moved = float(np.mean(np.abs(pa - pb).sum(axis=1) / 2))
+            pairs.append(
+                {
+                    "passes": [a, b],
+                    "top_cause_same": round(top_same, 4),
+                    "mean_mass_moved": round(mass_moved, 4),
+                }
+            )
+    return {
+        "passes": keys,
+        "pairs": pairs,
+        "top_cause_same_min": min(p["top_cause_same"] for p in pairs) if pairs else None,
+        "mean_mass_moved_max": max(p["mean_mass_moved"] for p in pairs) if pairs else None,
+    }

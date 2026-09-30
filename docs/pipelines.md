@@ -363,6 +363,35 @@ labels.
 **A cause missing from a fit's records gets probability 0.** A fold's training records do not
 always hold every cause, and the output contract needs a vector over all 34.
 
+## P5: the prompted model on the narrative (built 2026-09-30)
+
+`va run p5` ([running.md](running.md) has the commands and the pod). Nothing is trained: a pinned
+open-weight model reads the narrative under a locked prompt with fixed decoding and names causes
+with probabilities. What is pinned, and hashed into the run's configuration:
+
+| Item | Decision |
+|---|---|
+| Model | `mistralai/Ministral-3-14B-Instruct-2512-BF16`, Mistral's Hugging Face-format copy of Ministral 3 14B Instruct (Apache 2.0), at revision `3cea74c1ebaf5ce5f5a2553de470e2ceab825142`; served in BF16 by vLLM 0.29.0 (`vllm/vllm-openai:v0.29.0`) on one A100 80 GB (`p5-model-pinned` in [decisions.md](decisions.md)) |
+| Inputs | the narrative only. Age, sex and the questions are P6.2's, not P5's |
+| Prompt | `prompts/p5_v1.txt`: a physician reviewing a verbal autopsy; the 34 causes by name; the five redaction tokens named as redactions; step-by-step reasoning "in about as many words as the narrative, at least 60" — the timeline, underlying cause against complications and immediate mechanism, comorbidities and injuries; then up to five causes with probabilities summing to 1, and a one-sentence rationale. Its structure follows Chu et al. (2025, LAVA, on PHMRC), with two differences: narrative only (Wen et al. 2025), and numeric probabilities rather than high/medium/low, because the harness needs a vector (`p5-prompt-v1`) |
+| Answer | JSON enforced by the server at decoding time (vLLM structured output) with the label space's causes as an enum, so an answer outside the list cannot occur; the harness's vector is the listed probabilities, normalised, zero elsewhere |
+| Decoding | temperature 0, seed 0, 1,000 tokens; an answer cut off at the budget is asked again once at 2,000; a second cut-off gets a uniform vector and is counted |
+| No narrative | a uniform vector, counted (P5 has no labels to take frequencies from) |
+| Cache | every answer, outside the repository (`~/.cache/va/llm`), keyed by model, revision, prompt hash, schema hash, decoding and record id: a record is asked once per configuration, a pre-empted pass resumes, the out-of-fold sets and the holdout cost nothing more |
+| Repeatability | `va llm repeat`: the first 200 sorted development records of outer fold 0 asked three more times at the same settings (each pass its own cache key); the record says how many top causes and how much probability mass moved. Published work reports non-determinism at fixed settings; the check measures ours |
+| Prompt development | on development records only: `va score --stage oof` scores each outer fold's out-of-fold set. The outer folds and the holdout are read once the prompt is frozen and its hash recorded in the register |
+
+What the run records (`p5.json` beside the stored run, shown in the viewer): the configuration
+and the prompt text, the server's fingerprint, and per fit how many records were asked, answered
+from the cache, retried, failed or had no narrative, with tokens and seconds. Never a narrative,
+a reasoning or an answer: those are record-level data and live in the cache and the store.
+
+The reference point on this data: Chu et al. (2025) report GPT-5 at 48.6% top-1 on PHMRC adults
+with demographics, the symptom responses and the narrative; our P3 sits at 0.487 from the
+questions alone. P5 reads the narrative alone with a 14B model, and its number is expected below
+that — the arm exists to measure what the narrative carries on its own, and to feed the fusion
+arms.
+
 ## P3: the supervised baseline on the coded responses (built 2026-09-17)
 
 `va run p3` ([running.md](running.md) has the command). P3 is P4.1 with different features: the same four families, the same 20 candidates
