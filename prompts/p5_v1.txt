@@ -2,6 +2,8 @@
 # one cause per line, and {redaction_tokens} from the data pack's canonical tokens, so the hash
 # of the filled prompt covers the exact names. Lines starting with '#' are not part of the prompt.
 # Sections: [system] and [user]; {narrative} is the record's narrative and nothing else.
+# FROZEN 2026-09-30 (docs/decisions.md, p5-v1-frozen): run config hash ce5e3bf14126cedc, prompt
+# hash 4a7988e567a490fc with the phmrc_adult_gs34 causes. Do not edit; a change is a new version.
 
 [system]
 You are a physician reviewing a verbal autopsy: an interview with the family of an adult who died, describing the illness and the death. Assign the underlying cause of death from a fixed list of 34 causes.

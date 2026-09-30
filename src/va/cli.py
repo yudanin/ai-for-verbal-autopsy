@@ -457,6 +457,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     site_build.add_argument(
         "--overwrite", action="store_true", help="replace a site already in the folder"
     )
+    site_build.add_argument(
+        "--records",
+        action="store_true",
+        help="also write the per-record table of the prompted arm's answers (records.enc); "
+        "public label spaces only",
+    )
+    site_build.add_argument(
+        "--cache", help="the model-answer cache the table reads (default ~/.cache/va/llm)"
+    )
 
     sub.add_parser("synth", help="build a stand-in dataset: va synth format-twin --out <folder>")
 
@@ -547,6 +556,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.codebook,
             args.data_url,
             args.overwrite,
+            records=args.records,
+            cache=args.cache,
         )
 
     if args.command == "synth":
@@ -1224,8 +1235,15 @@ def _site_build(
     codebook: str | None,
     data_url: str | None,
     overwrite: bool,
+    *,
+    records: bool = False,
+    cache: str | None = None,
 ) -> int:
-    """Summarize every stored run under the fold file and write the viewer, locked with the code."""
+    """Summarize every stored run under the fold file and write the viewer, locked with the code.
+
+    With ``records``, the per-record table of the prompted arm's answers goes beside the
+    summaries as ``records.enc`` — public label spaces only (DATA_POLICY.md).
+    """
     space = _load_label_space(label_space_name)
     if space is None:
         return 2
@@ -1235,6 +1253,7 @@ def _site_build(
     from va.report import summarize_store
     from va.site import build_site
 
+    tables = None
     try:
         dataset = load_dataset(data, space, codebook=codebook)
         assignment = read_folds(folds_path)
@@ -1244,7 +1263,12 @@ def _site_build(
                 f"no stored run under fold scheme {assignment.hash} in {results}", file=sys.stderr
             )
             return 1
-        directory = build_site(summary, out, code, overwrite=overwrite)
+        if records:
+            from va.llm import AnswerCache
+            from va.records import record_tables
+
+            tables = record_tables(results, dataset, assignment, cache=AnswerCache(cache))
+        directory = build_site(summary, out, code, overwrite=overwrite, records=tables)
     except (ValueError, RuntimeError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -1254,7 +1278,15 @@ def _site_build(
             f"{run['model_id']} config {run['config_hash']}, created {run['created_at']}: "
             f"{len(run['fits'])} selection fits logged{stand_in}"
         )
-    print(f"wrote {directory}: index.html, data.enc (encrypted with the code) and .nojekyll")
+    files = "index.html, data.enc (encrypted with the code) and .nojekyll"
+    if tables is not None:
+        for table in tables["runs"].values():
+            print(
+                f"records.enc: {len(table['rows'])} rows for {table['model_id']} config "
+                f"{table['config_hash']} (record-level, public data)"
+            )
+        files += ", and records.enc"
+    print(f"wrote {directory}: {files}")
     print(f"preview: python -m http.server --directory {directory}, then http://localhost:8000")
     return 0
 

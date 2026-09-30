@@ -379,12 +379,22 @@ with probabilities. What is pinned, and hashed into the run's configuration:
 | No narrative | a uniform vector, counted (P5 has no labels to take frequencies from) |
 | Cache | every answer, outside the repository (`~/.cache/va/llm`), keyed by model, revision, prompt hash, schema hash, decoding and record id: a record is asked once per configuration, a pre-empted pass resumes, the out-of-fold sets and the holdout cost nothing more |
 | Repeatability | `va llm repeat`: the first 200 sorted development records of outer fold 0 asked three more times at the same settings (each pass its own cache key); the record says how many top causes and how much probability mass moved. Published work reports non-determinism at fixed settings; the check measures ours |
-| Prompt development | on development records only: `va score --stage oof` scores each outer fold's out-of-fold set. The outer folds and the holdout are read once the prompt is frozen and its hash recorded in the register |
+| Prompt development | on development records only: `va score --stage oof` scores each outer fold's out-of-fold set. The outer folds and the holdout are read once the prompt is frozen and its hash recorded in the register. **Prompt v1 is frozen** (2026-09-30, `p5-v1-frozen`): config hash `ce5e3bf14126cedc`; any change to the prompt or the decoding is a new, separately reported variant |
 
 What the run records (`p5.json` beside the stored run, shown in the viewer): the configuration
 and the prompt text, the server's fingerprint, and per fit how many records were asked, answered
-from the cache, retried, failed or had no narrative, with tokens and seconds. Never a narrative,
-a reasoning or an answer: those are record-level data and live in the cache and the store.
+from the cache, retried, failed or had no narrative, with tokens and seconds. The narratives,
+the answers and the model's reasoning are record-level data and live in the cache and the
+store; for public PHMRC data, and only there, the viewer also shows them as a per-record table
+(`va site build --records`; decision `viewer-phmrc-records`).
+
+**The first run** (2026-09-30, prompt v1, 87 minutes at 16 requests in flight): of 5,650
+records, 93.0% got a complete answer, 5.5% were cut off at the 2,000-token retry — in 308 of
+312 cases the model repeating itself until the budget ended, a known failure of greedy decoding
+in small models, more often on long narratives — and 1.5% were abstentions: the model set every
+probability to 0 on narratives it judged to carry no medical content. Both kinds got the uniform
+vector, as the answer rule says. The model's reasoning ran to a median of 220 words, three to
+four times the narrative, although the prompt asked for about the narrative's length.
 
 The reference point on this data: Chu et al. (2025) report GPT-5 at 48.6% top-1 on PHMRC adults
 with demographics, the symptom responses and the narrative; our P3 sits at 0.487 from the

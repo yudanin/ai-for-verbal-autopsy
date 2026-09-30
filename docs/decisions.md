@@ -79,6 +79,36 @@ harness needs a vector. Michael's choices on what the card left open:
 - **Prompt development on development records only** (`va score --stage oof`); the prompt is
   frozen and its hash recorded here before the outer folds and the holdout are read.
 
+### `p5-v1-frozen` — prompt v1 is the pre-registered P5 baseline; its outer results may be read
+
+**2026-09-30.** After the first full run (`results/P5/ce5e3bf14126cedc/009a14fe819a94a7`, prompt
+hash `4a7988e567a490fc`, 87 minutes), Michael froze prompt v1 as P5's baseline: config hash
+`ce5e3bf14126cedc`, recorded here and in the prompt file's header. From this point the outer
+folds and the holdout of this configuration may be read and shown, and the prompt file is not
+edited. Any change — a decoding setting against the looping seen in this run, a shorter reasoning
+budget, another wording — is a new version with its own hash, run and row in the viewer, and is
+developed on `--stage oof` before its own freeze. What the first run found is in pipelines.md
+(P5): 93.0% answered, 5.5% cut off (almost all the model repeating itself), 1.5% abstentions.
+
+### `viewer-phmrc-records` — the viewer shows the prompted arm's answers per record, for public data only
+
+**2026-09-30.** Michael's decision, taken with the two limits in view: the standing rule that
+record-level data never enters git or the viewer (DATA_POLICY.md), and GHDx's terms, which allow
+use of PHMRC but not redistribution. The run viewer may carry, in a second encrypted file
+(`records.enc`, `va/records.py`), one row per labelled record the prompted arm scored: record
+id, narrative, sex, age and site, fold, the physician's cause, the model's top cause and listed
+causes with probabilities, the match, how the answer went and whether it was retried, and the
+model's rationale and reasoning. Two conditions in code: the label space must be in
+`PUBLIC_LABEL_SPACES` (the build refuses otherwise), and the build must ask for it (`va site
+build --records`). The file lives on `gh-pages` behind the access code, never on `main`. The
+other arms' causes per record were considered and left out ("no need").
+
+*Why.* The team needs to read what the model said about a death next to what the physician
+said, and the reasoning that led there; aggregates cannot show where a prompt goes wrong.
+PHMRC is public data, and the code keeps the table off the open web. The exception is written so
+it cannot widen by accident: a label space outside the allow-list is refused at build time, and
+partner data will never be in that list.
+
 ### `h5-resampled-composition` — CSMF accuracy that carries evidence is scored on resampled cause compositions
 
 **2026-09-27.** CSMF accuracy keeps Murray's formula, `1 − Σ|pred − truth| / (2 (1 − min truth))`,

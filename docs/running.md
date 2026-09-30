@@ -191,7 +191,7 @@ In the browser — the run viewer, which asks for its access code twice. **Whoev
 code; it is never passed on a command line or to an assistant:**
 
 ```bash
-cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli site build --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --out "$HOME/work/va-site-phmrc" --overwrite
+cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli site build --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --out "$HOME/work/va-site-phmrc" --overwrite --records
 ```
 
 What the page shows per arm is in [run-viewer.md](run-viewer.md). P1 and P2 show their metadata and

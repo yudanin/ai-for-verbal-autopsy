@@ -47,6 +47,7 @@ LLM_COLUMNS = [
     "Completion tokens",
     "Minutes in backend",
 ]
+RECORD_COLUMNS = ["Record", "Narrative", "Model", "Physician", "Match", "Answer", "Rationale"]
 ENGINE_COLUMNS = [
     "Fit",
     "Stage",
@@ -213,6 +214,29 @@ def test_the_site_holds_the_summary_encrypted_and_never_the_code(summary, tmp_pa
 
 
 @needs_node
+def test_the_records_table_goes_in_its_own_file_and_leaves_with_the_next_build(summary, tmp_path):
+    records = {"format": "va-records-1", "runs": {"abc": {"rows": [{"record_id": "RAK-00001"}]}}}
+    site = build_site(summary, tmp_path / "site", CODE, records=records)
+    assert (site / "records.enc").exists()
+    assert b"RAK-00001" not in (site / "records.enc").read_bytes()
+    assert json.loads(decrypt((site / "records.enc").read_bytes(), CODE)) == records
+    # data.enc stays aggregates only: the record id is not in it.
+    assert "RAK-00001" not in decrypt((site / "data.enc").read_bytes(), CODE).decode("utf-8")
+    build_site(summary, tmp_path / "site", CODE, overwrite=True)
+    assert not (site / "records.enc").exists()
+
+
+def test_va_site_build_refuses_the_records_table_for_a_label_space_that_is_not_public(
+    store, tmp_path, monkeypatch, capsys
+):
+    args = _site_args(store, tmp_path)
+    monkeypatch.setenv("VA_SITE_CODE", CODE)
+    assert main([*args, "--records"]) == 1
+    assert "public label space" in capsys.readouterr().err
+    assert not (tmp_path / "site").exists()
+
+
+@needs_node
 def test_each_build_encrypts_with_a_fresh_salt_and_iv(summary, tmp_path):
     first = json.loads((build_site(summary, tmp_path / "a", CODE) / "data.enc").read_bytes())
     second = json.loads((build_site(summary, tmp_path / "b", CODE) / "data.enc").read_bytes())
@@ -287,6 +311,10 @@ def test_the_page_explains_the_pipeline_the_columns_and_the_empty_narrative_rule
         assert f'"{column}": "' in page, column
     assert "function engineRecord(run)" in page and "const ENGINE_TIPS" in page
     assert "function promptedModel(run)" in page and "const LLM_TIPS" in page
+    assert "function recordsSection(run)" in page and "const RECORD_TIPS" in page
+    assert '"va-records-1"' in page and 'fetch("records.enc"' in page
+    for column in RECORD_COLUMNS:
+        assert f'"{column}": "' in page, column
     for name in ("FOLD_TIP", "NO_NARRATIVE_TIP", "NO_NARRATIVE_RULES", "ANCHOR_STUDY_URL"):
         assert f"const {name}" in page, name
     assert "https://doi.org/10.1371/journal.pgph.0006223" in page

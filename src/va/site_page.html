@@ -39,6 +39,18 @@ input, select, button {
 select { min-width: 12rem; }
 button { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); cursor: pointer; }
 pre.prompt { white-space: pre-wrap; font-size: 0.85em; line-height: 1.4; background: var(--card, #fff); padding: 0.75em; border-radius: 6px; }
+td.wrap { white-space: normal; min-width: 22rem; max-width: 36rem; overflow-wrap: anywhere; }
+td.narrow { white-space: normal; min-width: 9rem; }
+.records-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 8px 0 12px; }
+.records-controls input[type="search"] { min-width: 16rem; }
+.pager { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+.pager button { padding: 4px 10px; }
+.status-answered { color: var(--good); }
+.status-other { color: var(--warn-fg); background: var(--warn-bg); border-radius: 6px; padding: 0 6px; }
+.match-top { color: var(--good); font-weight: 600; }
+.match-miss { color: var(--error); }
+details.reasoning summary { font-weight: 400; color: var(--accent); font-size: .85rem; }
+details.reasoning p { white-space: pre-wrap; font-size: .85rem; margin: 6px 0 0; }
 
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
@@ -76,7 +88,7 @@ a { color: var(--accent); }
 <body>
 <main>
   <h1>VA run viewer</h1>
-  <p class="muted">Pipeline runs scored against the physician cause. Aggregates only: this site holds no record-level data.</p>
+  <p class="muted">Pipeline runs scored against the physician cause. The summaries are aggregates. A per-record table of the prompted arm's answers is on this site only for public PHMRC data (docs/decisions.md, viewer-phmrc-records).</p>
 
   <section id="login" class="card">
     <form id="login-form">
@@ -101,6 +113,8 @@ a { color: var(--accent); }
 // format va-site-1, PBKDF2 with SHA-256, AES-GCM with a 256-bit key.
 const FORMAT = "va-site-1";
 const SUMMARY_FORMAT = "va-runs-1";
+const RECORDS_FORMAT = "va-records-1";
+const RECORDS_PAGE = 50;
 const FAMILY_NAMES = {
   logistic: "Penalised multinomial regression",
   random_forest: "Random Forest",
@@ -114,7 +128,7 @@ const PIPELINES = {
   "P3": { title: "Structured supervised", text: "A classifier on the coded responses. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P4.1": { title: "Frozen embedding + classifier", text: "Embeddings of the narrative unchanged during training + classifier. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P4.2": { title: "LoRA-tuned LLM classifier", text: "A QLoRA fine-tune of the pinned local model, with the output held to the cause list." },
-  "P5": { title: "Prompted LLM", text: "A locked prompt on a pinned open-weight model with fixed decoding, reading the narrative only. It does not train, so every record is asked once; the server enforces the cause list on the answer.", after: "The prompt, the model, the decoding and what the run asked and got back are under \"Prompted model\" below. Answers themselves are record-level data and are not on this site." },
+  "P5": { title: "Prompted LLM", text: "A locked prompt on a pinned open-weight model with fixed decoding, reading the narrative only. It does not train, so every record is asked once; the server enforces the cause list on the answer.", after: "The prompt, the model, the decoding and what the run asked and got back are under \"Prompted model\" below. For public PHMRC data, the \"Records\" section shows every record with the narrative, the model's answer and its reasoning." },
   "P6.1": { title: "Learned fusion", text: "Out-of-fold probabilities into a meta-learner, or the embedding and the structured responses into one classifier." },
   "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
   "P7": { title: "Conventional + narrative ensemble", text: "The P1 and P2 probability vectors with the best narrative model, into a meta-learner." },
@@ -172,6 +186,15 @@ const LLM_TIPS = {
   "Completion tokens": "Tokens generated, over the answers this instance asked of the model.",
   "Minutes in backend": "Time the model server spent on this instance's requests, summed over requests (16 run at once, so the wall-clock is shorter).",
 };
+const RECORD_TIPS = {
+  "Record": "The record's id in the data file (newid in the PHMRC join), and the fold that scored it: an outer fold, or the holdout.",
+  "Narrative": "The narrative as the model saw it, with the data pack's redaction tokens in place. The word count is beside the fold.",
+  "Model": "The model's top cause and the probability it gave it, from the stored prediction set — the vector that was scored. Below it, every cause the model listed. A record whose answer failed shows the fallback instead.",
+  "Physician": "The physician's cause: the reference.",
+  "Match": "top: the model's top cause is the physician's. listed: the physician's cause is in the model's list, but not on top. miss: it is not listed.",
+  "Answer": "How the answer went. answered: a complete answer. cut off: the model hit the 2,000-token budget, almost always by repeating itself; the record got the uniform vector. abstained: the model set every probability to 0, on purpose; uniform vector. no narrative: nothing to ask. not in cache: the answer is not in the local cache, so its text cannot be shown. \"retried\" marks an answer asked again at the larger budget.",
+  "Rationale": "The model's one-sentence rationale, and, folded, its step-by-step reasoning. The model's words, not the harness's.",
+};
 const ENGINE_TIPS = {
   "Fit": "Which model this row describes: the model for one outer fold, an inner fit that produced part of the out-of-fold set, or the model refitted on all non-holdout records to predict the holdout.",
   "Stage": "outer: predicts an outer fold's test records. oof: predicts an inner fold, for the out-of-fold set. holdout: predicts the holdout.",
@@ -196,6 +219,9 @@ const PICK_TIPS = {
 
 const $ = (id) => document.getElementById(id);
 let DATA = null;
+// The code stays in memory (never in the page) so records.enc can be opened on demand.
+let CODE = null;
+let RECORDS = null;
 
 function fromBase64(text) {
   return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -230,6 +256,8 @@ $("login-form").addEventListener("submit", async (event) => {
     }
     if (data.format !== SUMMARY_FORMAT) throw new Error("The summaries have an unknown format.");
     DATA = data;
+    CODE = $("code").value;
+    RECORDS = null;
     $("code").value = "";
     $("login").hidden = true;
     $("viewer").hidden = false;
@@ -353,7 +381,7 @@ function render() {
   }
   parts.push(metadata(run), results(run));
   if (run.engine) parts.push(engineRecord(run));
-  if (run.llm) parts.push(promptedModel(run));
+  if (run.llm) parts.push(promptedModel(run), recordsSection(run));
   if (run.fits.length) parts.push(families(run), picks(run), candidates(run));
   else parts.push(section("Selection", el("p", { class: "muted" }, "This run has no selection log.")));
   parts.push(explanations(run));
@@ -586,6 +614,128 @@ function promptedModel(run) {
       `Repeatability check: ${r.records} development records asked ${(r.passes || []).length} times at the same settings. The top cause agreed between any two passes on at least ${fmt(r.top_cause_same_min)} of records; at most ${fmt(r.mean_mass_moved_max)} of the probability mass moved on average.`));
   }
   return section("Prompted model", ...parts);
+}
+
+function recordsSection(run) {
+  const holder = el("div", {});
+  const status = el("p", { class: "muted", role: "status" });
+  const button = el("button", { type: "button" }, "Load the records table");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    status.textContent = "Loading…";
+    try {
+      const table = await loadRecords(run.config_hash);
+      status.textContent = "";
+      button.hidden = true;
+      holder.replaceChildren(recordsTable(run, table));
+    } catch (error) {
+      button.disabled = false;
+      status.className = "error";
+      status.textContent = error.message;
+    }
+  });
+  return section("Records",
+    el("p", { class: "muted" }, "Every labelled record this run scored, with the narrative, the model's answer and its reasoning. Record-level data: on this site only because the PHMRC data is public, and only behind the code."),
+    el("div", {}, button), status, holder);
+}
+
+async function loadRecords(configHash) {
+  if (RECORDS === null) {
+    const response = await fetch("records.enc", { cache: "no-store" });
+    if (response.status === 404) throw new Error("This site was built without the records table (va site build --records).");
+    if (!response.ok) throw new Error("The records could not be loaded (" + response.status + ").");
+    const data = await decryptEnvelope(await response.json(), CODE);
+    if (data.format !== RECORDS_FORMAT) throw new Error("The records have an unknown format.");
+    RECORDS = data;
+  }
+  const table = RECORDS.runs[configHash];
+  if (!table) throw new Error("The records table on this site is for another run of this arm; rebuild the site.");
+  return table;
+}
+
+function recordsTable(run, table) {
+  const rows = table.rows;
+  const causes = [...new Set(rows.map((r) => r.physician_cause))].sort();
+  const statuses = [...new Set(rows.map((r) => r.status))].sort();
+  const picker = (label, options, all) => {
+    const select = el("select", {}, el("option", { value: "" }, all), options.map((o) => el("option", { value: o }, o)));
+    return [el("label", {}, label, select), select];
+  };
+  const [causeLabel, causeSelect] = picker("Physician cause", causes, "all causes");
+  const [matchLabel, matchSelect] = picker("Match", ["top", "listed", "miss"], "all");
+  const [statusLabel, statusSelect] = picker("Answer", statuses, "all");
+  const [sortLabel, sortSelect] = picker("Order", ["record id", "confidence, high first", "confidence, low first", "narrative, long first", "narrative, short first"], "record id");
+  sortSelect.firstChild.remove();
+  const search = el("input", { type: "search", placeholder: "text in the narrative or rationale" });
+  const count = el("span", { class: "muted" });
+  const prev = el("button", { type: "button" }, "Previous");
+  const next = el("button", { type: "button" }, "Next");
+  const body = el("div", {});
+  let page = 0;
+
+  const orders = {
+    "record id": (a, b) => a.record_id.localeCompare(b.record_id, undefined, { numeric: true }),
+    "confidence, high first": (a, b) => (b.top_probability ?? -1) - (a.top_probability ?? -1),
+    "confidence, low first": (a, b) => (a.top_probability ?? 2) - (b.top_probability ?? 2),
+    "narrative, long first": (a, b) => b.narrative_words - a.narrative_words,
+    "narrative, short first": (a, b) => a.narrative_words - b.narrative_words,
+  };
+  const selected = () => {
+    const needle = search.value.trim().toLowerCase();
+    return rows.filter((r) =>
+      (!causeSelect.value || r.physician_cause === causeSelect.value)
+      && (!matchSelect.value || r.match === matchSelect.value)
+      && (!statusSelect.value || r.status === statusSelect.value)
+      && (!needle || (r.narrative || "").toLowerCase().includes(needle) || (r.rationale || "").toLowerCase().includes(needle)))
+      .sort(orders[sortSelect.value] || orders["record id"]);
+  };
+  const draw = () => {
+    const chosen = selected();
+    const pages = Math.max(1, Math.ceil(chosen.length / RECORDS_PAGE));
+    page = Math.min(page, pages - 1);
+    const slice = chosen.slice(page * RECORDS_PAGE, (page + 1) * RECORDS_PAGE);
+    const top = chosen.filter((r) => r.match === "top").length;
+    count.textContent = `${chosen.length} of ${rows.length} records` + (chosen.length ? `, top cause matches on ${(100 * top / chosen.length).toFixed(1)}%` : "") + ` — page ${page + 1} of ${pages}`;
+    prev.disabled = page === 0;
+    next.disabled = page >= pages - 1;
+    body.replaceChildren(table_(["Record", "Narrative", "Model", "Physician", "Match", "Answer", "Rationale"], slice.map(recordRow), RECORD_TIPS));
+  };
+  for (const control of [causeSelect, matchSelect, statusSelect, sortSelect]) control.addEventListener("change", () => { page = 0; draw(); });
+  search.addEventListener("input", () => { page = 0; draw(); });
+  prev.addEventListener("click", () => { page -= 1; draw(); });
+  next.addEventListener("click", () => { page += 1; draw(); });
+  draw();
+  return el("div", {},
+    el("div", { class: "records-controls" }, causeLabel, matchLabel, statusLabel, sortLabel, el("label", {}, "Search", search)),
+    body,
+    el("div", { class: "pager" }, prev, next, count));
+}
+
+function table_(headers, rows, tips) {
+  const head = el("tr", {}, headers.map((h) => el("th", {}, h, tips[h] ? info(tips[h]) : null)));
+  return el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), el("tbody", {}, rows)));
+}
+
+function recordRow(r) {
+  const listed = (r.listed || []).map((item) => `${item.cause} ${fmt(item.probability, 2)}`).join("; ");
+  const model = r.model_cause === null || r.model_cause === undefined
+    ? [el("span", { class: "muted" }, "— (uniform vector)")]
+    : [el("strong", {}, r.model_cause), ` ${fmt(r.top_probability, 2)}`, el("div", { class: "muted", style: "font-size:.8rem" }, listed)];
+  const answer = [el("span", { class: r.status === "answered" ? "status-answered" : "status-other" }, r.status)];
+  if (r.retried) answer.push(el("div", { class: "muted", style: "font-size:.8rem" }, "retried"));
+  const words = [r.rationale ? el("span", {}, r.rationale) : el("span", { class: "muted" }, "—")];
+  if (r.reasoning) {
+    words.push(el("details", { class: "reasoning" }, el("summary", {}, "reasoning"), el("p", {}, r.reasoning)));
+  }
+  const who = [r.sex, r.age_years === null || r.age_years === undefined ? null : `${r.age_years} y`, r.site].filter((x) => x).join(", ");
+  return el("tr", {},
+    el("td", { class: "narrow" }, el("strong", {}, r.record_id), el("div", { class: "muted", style: "font-size:.8rem" }, `${r.fold} · ${r.narrative_words} words`), el("div", { class: "muted", style: "font-size:.8rem" }, who)),
+    el("td", { class: "wrap" }, r.narrative || el("span", { class: "muted" }, "(no narrative)")),
+    el("td", { class: "narrow" }, model),
+    el("td", { class: "narrow" }, r.physician_cause),
+    el("td", { class: r.match === "top" ? "match-top" : (r.match === "miss" ? "match-miss" : "") }, r.match),
+    el("td", { class: "narrow" }, answer),
+    el("td", { class: "wrap" }, words));
 }
 
 function engineRecord(run) {
