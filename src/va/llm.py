@@ -144,7 +144,17 @@ def load_prompt(
     system = system.replace("{cause_list}", "\n".join(causes)).replace(
         "{redaction_tokens}", token_text
     )
-    return Prompt(path=str(path), version=path.stem, system=system, user_template=user)
+    return Prompt(path=_display_path(path), version=path.stem, system=system, user_template=user)
+
+
+def _display_path(path: Path) -> str:
+    """The path as the run records it: relative to the repository when it lies inside it."""
+    from va.paths import REPO_ROOT
+
+    try:
+        return path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def answer_schema(causes: Sequence[str]) -> dict[str, Any]:
