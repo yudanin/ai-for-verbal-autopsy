@@ -56,7 +56,7 @@ RHSP ruling on hosted processing (`rhsp-processing-environment`) is untouched.
 ### `p5-prompt-v1` — the prompt, the answer, the budgets and the fallbacks
 
 **2026-09-30.** `prompts/p5_v1.txt`, hashed into every run with the cause list and the redaction
-tokens filled in (`4a7988e567a490fc` with the `phmrc_adult_gs34` causes). Its structure follows Chu et al. (2025, LAVA, arXiv:2509.09602, on PHMRC with the
+tokens filled in (`4a7988e567a490fc` with the `phmrc_adult_gs34` causes). Its structure follows Chen et al. (2025, LAVA, arXiv:2509.09602, on PHMRC with the
 same 34 adult causes): step-by-step reasoning through the timeline, underlying cause against
 complications and immediate mechanism, comorbidities and injuries; up to five causes; a
 one-sentence rationale. Two deliberate differences: **narrative only** (LAVA's prompt also carries
