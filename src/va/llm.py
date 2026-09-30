@@ -60,6 +60,10 @@ DEFAULT_CACHE_DIR = Path.home() / ".cache" / "va" / "llm"
 ATTEMPTS = 4
 BACKOFF_SECONDS = 2.0
 
+#: Sent with every request. Hosting proxies (RunPod's is Cloudflare) answer the standard
+#: library's default ``Python-urllib/3.x`` agent with 403 before the request reaches vLLM.
+USER_AGENT = "va-harness/0.1"
+
 
 class LLMError(RuntimeError):
     """The backend could not be reached, refused the request, or answered in a shape not ours."""
@@ -244,7 +248,7 @@ class ChatBackend:
         self._sleep = sleep
 
     def _headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
         return headers

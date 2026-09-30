@@ -114,6 +114,8 @@ def test_chat_sends_the_pinned_decoding_and_the_schema_and_reads_the_reply():
     url, headers, body = transport.requests[0]
     assert url == "https://host/v1/chat/completions"
     assert headers["Authorization"] == "Bearer secret"
+    # The proxy in front of the pod answers urllib's default agent with 403.
+    assert headers["User-Agent"] == llm.USER_AGENT
     assert body["temperature"] == 0.0 and body["seed"] == 0 and body["max_tokens"] == 1000
     assert body["messages"] == [
         {"role": "system", "content": "sys"},
