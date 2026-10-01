@@ -222,9 +222,9 @@ const PICK_TIPS = {
 
 const $ = (id) => document.getElementById(id);
 let DATA = null;
-// The code stays in memory (never in the page) so records.enc can be opened on demand.
+// The code stays in memory (never in the page) so a run's records file can be opened on demand.
 let CODE = null;
-let RECORDS = null;
+let RECORDS = {};
 
 function fromBase64(text) {
   return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -260,7 +260,7 @@ $("login-form").addEventListener("submit", async (event) => {
     if (data.format !== SUMMARY_FORMAT) throw new Error("The summaries have an unknown format.");
     DATA = data;
     CODE = $("code").value;
-    RECORDS = null;
+    RECORDS = {};
     $("code").value = "";
     $("login").hidden = true;
     $("viewer").hidden = false;
@@ -669,17 +669,15 @@ function recordsSection(run) {
 }
 
 async function loadRecords(configHash) {
-  if (RECORDS === null) {
-    const response = await fetch("records.enc", { cache: "no-store" });
-    if (response.status === 404) throw new Error("This site was built without the records table (va site build --records).");
+  if (!RECORDS[configHash]) {
+    const response = await fetch(`records/${configHash}.enc`, { cache: "no-store" });
+    if (response.status === 404) throw new Error("This site holds no records table for this run (va site build --records, after this run was stored).");
     if (!response.ok) throw new Error("The records could not be loaded (" + response.status + ").");
     const data = await decryptEnvelope(await response.json(), CODE);
-    if (data.format !== RECORDS_FORMAT) throw new Error("The records have an unknown format.");
-    RECORDS = data;
+    if (data.format !== RECORDS_FORMAT || !data.run) throw new Error("The records have an unknown format.");
+    RECORDS[configHash] = data.run;
   }
-  const table = RECORDS.runs[configHash];
-  if (!table) throw new Error("The records table on this site is for another run of this arm; rebuild the site.");
-  return table;
+  return RECORDS[configHash];
 }
 
 function recordsTable(run, table) {

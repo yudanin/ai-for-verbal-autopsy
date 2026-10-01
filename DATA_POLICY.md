@@ -107,7 +107,7 @@ it.
 **One exception, for public data only** (decided 2026-09-30, `viewer-phmrc-records` in
 [docs/decisions.md](docs/decisions.md)). The site may carry a per-record table of the prompted
 arm's answers — record id, narrative, the physician's cause, the model's causes, its reasoning —
-in a second encrypted file, `records.enc`, beside the summaries. `va/records.py` writes it only
+in encrypted files beside the summaries, one per run (`records/<config hash>.enc`). `va/records.py` writes it only
 for a label space in `PUBLIC_LABEL_SPACES` (today `phmrc_adult_gs34`), and only when `va site
 build` is run with `--records`. The PHMRC narratives are public (IHME GHDx), and the code keeps
 the table off the open web. Nothing about this exception reaches RHSP data: for any other label

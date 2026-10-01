@@ -17,7 +17,7 @@ For each run:
 | Results against the physician cause | Agreement, coverage, agreement on answered records, CSMF accuracy and CCCSMF (on 500 resampled cause compositions, the H5 figure), the same two on the records' natural composition (descriptive only: any calibrated model scores near 1 there on a stratified fold), CCC and ECE. One row per policy (answer always, anchor cutoff 0.4), for the pooled outer folds and the holdout. |
 | Classifier families | For an arm that selects a classifier (P4.1): the best agreement of each family in each fit, with a mark on the family that was chosen, and a chart of the mean. |
 | Prompted model (P5, P6.2.1, P6.2.2) | For a fusion arm also the verbalisation rules with their hashes, a sample user message per rule filled from a fabricated record, and a table of the A6 selection in each fit (agreement and resampled CSMF accuracy per rule, the comparator and its CSMF accuracy, the rule chosen). The prompt version and hash, the model and its revision, the server's fingerprint, the pinned decoding, the answer rule, the prompt text itself (it holds no data), and per fit how many records were asked, answered from the cache, retried, failed or had no narrative, with tokens and backend minutes; the repeatability check's result when it has been run. |
-| Records (P5, public data only) | Loaded on demand from `records.enc`, when the site was built with `--records`: one row per labelled record the run scored — record id, fold and word count, sex, age and site; the narrative; the model's top cause with its probability and every cause it listed; the physician's cause; whether the top or a listed cause matches; how the answer went (answered, cut off at the token budget, abstained with every probability 0, no narrative, not in the cache) and whether it was retried; the model's one-sentence rationale, with its reasoning folded under it. Filters by physician cause, match and answer status; a text search over narrative and rationale; ordering by record id, confidence or narrative length; 50 rows a page, with the top-cause match rate of the rows selected. |
+| Records (P5, P6.2.1, P6.2.2; public data only) | Loaded on demand from `records/<config hash>.enc` — one file per run, so only the arm on screen is downloaded — when the site was built with `--records`: one row per labelled record the run scored — record id, fold and word count, sex, age and site; the narrative; the model's top cause with its probability and every cause it listed; the physician's cause; whether the top or a listed cause matches; how the answer went (answered, cut off at the token budget, abstained with every probability 0, no narrative, not in the cache) and whether it was retried; the model's one-sentence rationale, with its reasoning folded under it. Filters by physician cause, match and answer status; a text search over narrative and rationale; ordering by record id, confidence or narrative length; 50 rows a page, with the top-cause match rate of the rows selected. |
 | Engine fits (P1, P2) | The engine's per-fit record: sampler settings, minutes inside the engine, and per fit the training and scored counts, the chain length as it ended, how often openVA extended it, the convergence verdict, any cause accepted as imprecise by name, and whether the fit was read back from an earlier run. When an allowance was used, a note says what it means and which fits it covered. |
 | Selection in each fit | The chosen candidate, its agreement, the minutes the fit took (selection plus refit; a dash for runs made before this was recorded), and any failures or warnings. |
 | Candidates | Every candidate with its agreement in each fit and the mean. |
@@ -57,14 +57,14 @@ machine. `va/report.py` writes the summary:
 A summary holds no record id, no narrative and no per-record prediction. A test checks that no
 record id appears in it.
 
-**`records.enc` is the one exception**, for public data only (DATA_POLICY.md; decision
-`viewer-phmrc-records`). `va/records.py` builds one row per scored record of the prompted arm —
+**The `records/` folder is the one exception**, for public data only (DATA_POLICY.md; decision
+`viewer-phmrc-records`). `va/records.py` builds one row per scored record of each prompted arm —
 the narrative, the physician's cause, the model's answer and its words from the local answer
-cache — and `va site build --records` encrypts it under the same code into its own file. The
-build refuses any label space outside `PUBLIC_LABEL_SPACES`. The page keeps the code in memory
-after sign-in so it can open this file when the "Load the records table" button is pressed; the
-code is never written into the page or stored. A build without `--records` removes a
-`records.enc` left by an earlier build.
+cache — and `va site build --records` encrypts each run's table under the same code into
+`records/<config hash>.enc` (about 20 MB a run). The build refuses any label space outside
+`PUBLIC_LABEL_SPACES`. The page keeps the code in memory after sign-in so it can open a run's
+file when the "Load the records table" button is pressed; the code is never written into the
+page or stored. Every build removes the tables of earlier builds first.
 
 ## Build the site
 
@@ -76,8 +76,9 @@ uv run va site build --data <data file> --label-space rakai_study34 --folds <fol
     --results <result store> --out ~/work/va-site
 ```
 
-`--records` adds the per-record table of the prompted arm's answers (`records.enc`), read from
-the answer cache (`--cache`, default `~/.cache/va/llm`). Public label spaces only.
+`--records` adds the per-record tables of the prompted arms' answers (`records/<config
+hash>.enc`), read from the answer cache (`--cache`, default `~/.cache/va/llm`). Public label
+spaces only.
 
 `--data-url <link>` makes the data file's name on the page a link. Give one only for a file
 that everyone with the access code may open, such as a Drive file that Drive itself protects.
@@ -94,7 +95,7 @@ The command:
 3. encrypts the summary (PBKDF2-SHA256 with 600,000 iterations, then AES-256-GCM, with a new
    salt and IV each build);
 4. decrypts it again and checks that it matches;
-5. writes `index.html`, `data.enc` and `.nojekyll`, and `records.enc` when asked.
+5. writes `index.html`, `data.enc` and `.nojekyll`, and the `records/` folder when asked.
 
 To look at the site before it is published:
 
@@ -119,8 +120,8 @@ It never goes on `main`.
    ```bash
    git worktree add --orphan -b gh-pages ~/work/va-pages
    cp ~/work/va-site/index.html ~/work/va-site/data.enc ~/work/va-site/.nojekyll ~/work/va-pages/
-   cp ~/work/va-site/records.enc ~/work/va-pages/ 2>/dev/null || git -C ~/work/va-pages rm -q --ignore-unmatch records.enc
-   git -C ~/work/va-pages add index.html data.enc .nojekyll records.enc
+   rm -rf ~/work/va-pages/records ~/work/va-pages/records.enc && cp -R ~/work/va-site/records ~/work/va-pages/ 2>/dev/null
+   git -C ~/work/va-pages add -A index.html data.enc .nojekyll records records.enc
    git -C ~/work/va-pages commit -m "Run viewer: <date>"
    git -C ~/work/va-pages push -u origin gh-pages
    ```

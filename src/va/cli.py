@@ -460,7 +460,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     site_build.add_argument(
         "--records",
         action="store_true",
-        help="also write the per-record table of the prompted arm's answers (records.enc); "
+        help="also write the per-record tables of the prompted arms' answers (records/*.enc); "
         "public label spaces only",
     )
     site_build.add_argument(
@@ -1242,7 +1242,7 @@ def _site_build(
     """Summarize every stored run under the fold file and write the viewer, locked with the code.
 
     With ``records``, the per-record table of the prompted arm's answers goes beside the
-    summaries as ``records.enc`` — public label spaces only (DATA_POLICY.md).
+    summaries as ``records/<config hash>.enc`` — public label spaces only (DATA_POLICY.md).
     """
     space = _load_label_space(label_space_name)
     if space is None:
@@ -1285,7 +1285,7 @@ def _site_build(
                 f"records.enc: {len(table['rows'])} rows for {table['model_id']} config "
                 f"{table['config_hash']} (record-level, public data)"
             )
-        files += ", and records.enc"
+        files += ", and records/<config hash>.enc per prompted run"
     print(f"wrote {directory}: {files}")
     print(f"preview: python -m http.server --directory {directory}, then http://localhost:8000")
     return 0

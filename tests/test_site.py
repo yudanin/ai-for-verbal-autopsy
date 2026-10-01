@@ -205,6 +205,7 @@ def test_a_data_file_without_a_stand_in_manifest_is_not_a_stand_in(tmp_path):
 def test_the_site_holds_the_summary_encrypted_and_never_the_code(summary, tmp_path):
     site = build_site(summary, tmp_path / "site", CODE)
     assert sorted(p.name for p in site.iterdir()) == [".nojekyll", "data.enc", "index.html"]
+    assert not (site / "records").exists()
     envelope = (site / "data.enc").read_bytes()
     assert b"P0_null_uniform" not in envelope
     assert all(CODE.encode() not in path.read_bytes() for path in site.iterdir())
@@ -214,16 +215,25 @@ def test_the_site_holds_the_summary_encrypted_and_never_the_code(summary, tmp_pa
 
 
 @needs_node
-def test_the_records_table_goes_in_its_own_file_and_leaves_with_the_next_build(summary, tmp_path):
-    records = {"format": "va-records-1", "runs": {"abc": {"rows": [{"record_id": "RAK-00001"}]}}}
+def test_each_runs_records_go_in_their_own_file_and_leave_with_the_next_build(summary, tmp_path):
+    records = {
+        "format": "va-records-1",
+        "generated_at": "now",
+        "runs": {
+            "abc": {"rows": [{"record_id": "RAK-00001"}]},
+            "def": {"rows": [{"record_id": "RAK-00002"}]},
+        },
+    }
     site = build_site(summary, tmp_path / "site", CODE, records=records)
-    assert (site / "records.enc").exists()
-    assert b"RAK-00001" not in (site / "records.enc").read_bytes()
-    assert json.loads(decrypt((site / "records.enc").read_bytes(), CODE)) == records
+    assert sorted(p.name for p in (site / "records").iterdir()) == ["abc.enc", "def.enc"]
+    sealed = (site / "records" / "abc.enc").read_bytes()
+    assert b"RAK-00001" not in sealed
+    opened = json.loads(decrypt(sealed, CODE))
+    assert opened["format"] == "va-records-1" and opened["run"] == records["runs"]["abc"]
     # data.enc stays aggregates only: the record id is not in it.
     assert "RAK-00001" not in decrypt((site / "data.enc").read_bytes(), CODE).decode("utf-8")
     build_site(summary, tmp_path / "site", CODE, overwrite=True)
-    assert not (site / "records.enc").exists()
+    assert not (site / "records").exists()
 
 
 def test_va_site_build_refuses_the_records_table_for_a_label_space_that_is_not_public(
@@ -322,7 +332,7 @@ def test_the_page_explains_the_pipeline_the_columns_and_the_empty_narrative_rule
         'verbalisation: "Verbalisation rule"',
     ):
         assert token in page, token
-    assert '"va-records-1"' in page and 'fetch("records.enc"' in page
+    assert '"va-records-1"' in page and "fetch(`records/${configHash}.enc`" in page
     for column in RECORD_COLUMNS:
         assert f'"{column}": "' in page, column
     for name in ("FOLD_TIP", "NO_NARRATIVE_TIP", "NO_NARRATIVE_RULES", "ANCHOR_STUDY_URL"):
