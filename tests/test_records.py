@@ -118,7 +118,7 @@ def test_the_table_has_one_row_per_scored_record_with_status_match_and_the_model
     dataset, assignment, _, directory, cache = store
     table = record_table(directory, dataset, assignment, cache=cache)
     rows = {row["record_id"]: row for row in table["rows"]}
-    assert table["model_id"] == "P5" and table["label_space"] == PHMRC.id
+    assert table["model_id"] == "P5-ministral3-14b" and table["label_space"] == PHMRC.id
     assert set(rows) == set(dataset.labelled_ids)
     holdout = set(assignment.holdout_ids)
     assert {rows[r]["fold"] for r in holdout} == {"holdout"}

@@ -35,6 +35,7 @@ from va.llm import (
     DEFAULT_MODEL,
     DEFAULT_REVISION,
     MAX_CAUSES,
+    MODELS,
     AnswerCache,
     CacheKey,
     ChatBackend,
@@ -43,6 +44,7 @@ from va.llm import (
     Prompt,
     Reply,
     answer_schema,
+    model_tag,
     parse_answer,
     schema_hash,
 )
@@ -102,6 +104,9 @@ class AnswerStats:
 class PromptedLLM(Pipeline):
     """P5: locked prompt, pinned model, fixed decoding; no training."""
 
+    #: The arm's id without the model: the instance id is ``<base_id>-<model tag>``, so each
+    #: model the arm runs on is its own pipeline in the store and the viewer.
+    base_id = "P5"
     id = "P5"
     version = "0.1.0"
     capabilities = Capabilities(
@@ -133,6 +138,10 @@ class PromptedLLM(Pipeline):
         self.cache = cache
         self.model = model
         self.revision = revision
+        self.model_tag = model_tag(model)
+        self.id = f"{self.base_id}-{self.model_tag}"
+        served = MODELS.get(self.model_tag)
+        self.request_extra = dict(served.request_extra) if served else {}
         self.decoding = Decoding() if decoding is None else decoding
         self.concurrency = concurrency
         #: Which repeat pass this is: 0 for a run, 1.. for the repeatability check, which asks the
@@ -156,7 +165,9 @@ class PromptedLLM(Pipeline):
                 "hash": self.prompt.hash,
             },
             "model": self.model,
+            "model_tag": self.model_tag,
             "revision": self.revision,
+            "request_extra": self.request_extra,
             "decoding": self.decoding.as_dict(),
             "schema_hash": schema_hash(self.schema),
             "max_causes": MAX_CAUSES,
@@ -281,6 +292,7 @@ class PromptedLLM(Pipeline):
                     decoding=self.decoding,
                     max_tokens=budget,
                     schema=self.schema,
+                    **({"extra": self.request_extra} if self.request_extra else {}),
                 )
             except LLMError as exc:
                 raise PipelineError(f"{self.id}: {exc}") from exc

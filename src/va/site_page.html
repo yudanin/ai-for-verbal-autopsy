@@ -139,6 +139,23 @@ const PIPELINES = {
   "P0_null_random": { title: "Null: random", text: "A random probability vector for each record, from a fixed seed. One of the two arms that must lose." },
 };
 
+// The models the prompted arms run on (va/llm.py MODELS): what each one is and why it is here.
+const MODEL_NOTES = {
+  "ministral3-14b": { name: "Ministral 3 14B Instruct", text: "The pinned baseline: Mistral's 14B dense model (Apache 2.0), the model every prompted arm was first built and run on." },
+  "medgemma-27b": { name: "MedGemma 27B (text)", text: "The knowledge arm: Google's MedGemma 27B, a Gemma 3 27B tuned on medical text — the only open model with medical training. On medical exams it scores far above its base (MedQA 89.8 against 74.9; AfriMed-QA 84.0 against 72.0), but its general reasoning is a generation old (no thinking mode) and it runs under the Health AI Developer Foundations terms, so it is run here on public PHMRC data only. It tests whether what we lack is medical knowledge." },
+  "gemma4-26b-a4b": { name: "Gemma 4 26B-A4B", text: "The reasoning arm: Google's Gemma 4 mixture-of-experts model, 25B parameters with 3.8B active per token, Apache 2.0. On general reasoning it scores far above the baseline (GPQA Diamond 82.3 against Ministral's 71.2; MMLU-Pro 82.6), and decodes about as fast as a 4B model. Its thinking mode is pinned off so the three models get the same prompt and budget. It tests whether what we lack is reasoning." },
+};
+
+function pipelineAbout(modelId) {
+  if (PIPELINES[modelId]) return PIPELINES[modelId];
+  const dash = modelId.indexOf("-");
+  if (dash < 0) return {};
+  const base = PIPELINES[modelId.slice(0, dash)];
+  const note = MODEL_NOTES[modelId.slice(dash + 1)];
+  if (!base || !note) return base || {};
+  return { ...base, title: `${base.title} — ${note.name}`, after: [base.after, note.text].filter((x) => x).join(" ") };
+}
+
 const EXPLAIN_TIPS = {
   "Fit": "Which model the row describes: the model for one outer fold, measured on the records that fold scored.",
   "Records": "How many held-out records the measurement used.",
@@ -392,7 +409,7 @@ function render() {
 }
 
 function pipelineHeader(run) {
-  const about = PIPELINES[run.model_id] || {};
+  const about = pipelineAbout(run.model_id);
   const parts = [el("p", { class: "pipeline-name" }, about.title ? `${run.model_id}: ${about.title}` : run.model_id)];
   if (about.text) parts.push(el("p", { class: "muted" }, about.text));
   if (about.list) parts.push(el("ul", { class: "muted" }, about.list.map((item) => el("li", {}, item))));

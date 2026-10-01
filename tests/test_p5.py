@@ -106,8 +106,14 @@ def make_arm(prompt, tmp_path, backend=None, **kwargs):
 
 def test_p5_declares_no_training_and_hashes_its_prompt_model_and_decoding(prompt, tmp_path):
     arm = make_arm(prompt, tmp_path)
+    # Another registered model is another arm id, and the arm carries that model's request extras.
+    gemma = make_arm(prompt, tmp_path, model="google/gemma-4-26B-A4B-it", revision="4d7ae498")
+    assert gemma.id == "P5-gemma4-26b-a4b" and gemma.request_extra == {
+        "chat_template_kwargs": {"enable_thinking": False}
+    }
+    assert gemma.config()["model_tag"] == "gemma4-26b-a4b" and arm.request_extra == {}
     assert (arm.id, arm.capabilities.trains, arm.capabilities.is_conventional) == (
-        "P5",
+        "P5-ministral3-14b",
         False,
         False,
     )
@@ -278,10 +284,13 @@ def test_va_run_p5_stores_the_run_and_its_record(tmp_path, monkeypatch, capsys):
     ]
     results = tmp_path / "results"
     assert main(["llm", "check"]) == 0
+    # Without a server nothing is cached yet: a cache-only run refuses rather than answering.
+    assert main(["run", "p5", *common, "--results", str(results), "--cache-only"]) == 1
+    assert "cache-only" in capsys.readouterr().err
     assert main(["run", "p5", *common, "--results", str(results)]) == 0
     printed = capsys.readouterr().out
-    assert "stored P5 in" in printed and "prompt p5_t" in printed
-    [record_path] = results.glob("P5/*/*/p5.json")
+    assert "stored P5-ministral3-14b in" in printed and "prompt p5_t" in printed
+    [record_path] = results.glob("P5-ministral3-14b/*/*/p5.json")
     record = json.loads(record_path.read_text(encoding="utf-8"))
     assert (
         record["config"]["prompt"]["version"] == "p5_t"
@@ -331,11 +340,19 @@ def test_va_run_p5_stores_the_run_and_its_record(tmp_path, monkeypatch, capsys):
         )
         == 0
     )
-    assert "outer    P5 [outer]" in capsys.readouterr().out
+    assert "P5-ministral3-14b [outer]" in capsys.readouterr().out
 
-    # A second run asks nothing new.
+    # A second run asks nothing new — and a cache-only run needs no server at all.
     calls = len(backend.calls)
     assert main(["run", "p5", *common, "--results", str(results), "--overwrite"]) == 0
+
+    def no_server():
+        raise AssertionError("a cache-only run must not reach for the server")
+
+    monkeypatch.setattr(cli_llm, "backend_from_env", no_server)
+    assert (
+        main(["run", "p5", *common, "--results", str(results), "--overwrite", "--cache-only"]) == 0
+    )
     assert len(backend.calls) == calls
     capsys.readouterr()
 

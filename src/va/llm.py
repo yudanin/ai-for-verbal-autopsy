@@ -46,6 +46,63 @@ API_KEY_VAR = "VA_LLM_API_KEY"
 DEFAULT_MODEL = "mistralai/Ministral-3-14B-Instruct-2512-BF16"
 DEFAULT_REVISION = "3cea74c1ebaf5ce5f5a2553de470e2ceab825142"
 
+
+@dataclass(frozen=True)
+class ServedModel:
+    """One pinned open-weight model the prompted arms may run on (docs/decisions.md,
+    ``p5-three-models``). The tag names the arm variant (``P5-<tag>``); the image is the vLLM
+    container that serves it; ``request_extra`` goes into every chat request (Gemma 4's thinking
+    mode is pinned off this way); ``gated`` means the pod needs a Hugging Face token."""
+
+    tag: str
+    model: str
+    revision: str
+    image: str
+    note: str
+    request_extra: Mapping[str, Any] = field(default_factory=dict)
+    gated: bool = False
+    max_model_len: int = 8192
+
+
+#: The three models of the P5 / P6.2 comparison, by tag.
+MODELS: dict[str, ServedModel] = {
+    "ministral3-14b": ServedModel(
+        tag="ministral3-14b",
+        model=DEFAULT_MODEL,
+        revision=DEFAULT_REVISION,
+        image="vllm/vllm-openai:v0.29.0",
+        note="the pinned baseline: Mistral's Ministral 3 14B Instruct, Apache 2.0",
+    ),
+    "medgemma-27b": ServedModel(
+        tag="medgemma-27b",
+        model="google/medgemma-27b-text-it",
+        revision="5b667cf2ddcf064085bc90952edb35a0edbfb79c",
+        image="vllm/vllm-openai:v0.29.0",
+        note="the knowledge arm: Google's MedGemma 27B (Gemma 3 base) tuned on medical text; "
+        "Health AI Developer Foundations terms; public data only",
+        gated=True,
+    ),
+    "gemma4-26b-a4b": ServedModel(
+        tag="gemma4-26b-a4b",
+        model="google/gemma-4-26B-A4B-it",
+        revision="4d7ae4984b7db7de8f8457170b3f1a419ee76d52",
+        image="vllm/vllm-openai:v0.30.0",
+        note="the reasoning arm: Google's Gemma 4 26B mixture of experts (3.8B active), "
+        "Apache 2.0; thinking mode pinned off",
+        request_extra={"chat_template_kwargs": {"enable_thinking": False}},
+    ),
+}
+DEFAULT_LLM = "ministral3-14b"
+
+
+def model_tag(model: str) -> str:
+    """The tag of a registered model id, or a safe tag made from the id."""
+    for tag, served in MODELS.items():
+        if served.model == model:
+            return tag
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", model.rsplit("/", 1)[-1]).lower()
+
+
 #: The data pack's canonical redaction tokens (harness_export/README.md, "Narrative tokens").
 #: RHSP's de-identification tokens are mapped onto the same five, so every model sees one set.
 REDACTION_TOKENS = ("[PERSON]", "[HOSPITAL]", "[DOCTOR]", "[PLACE]", "[DATE]")
@@ -312,8 +369,10 @@ class ChatBackend:
         decoding: Decoding,
         max_tokens: int | None = None,
         schema: Mapping[str, Any] | None = None,
+        extra: Mapping[str, Any] | None = None,
     ) -> Reply:
-        """One chat completion, with the schema enforced by the server when one is given."""
+        """One chat completion, with the schema enforced by the server when one is given.
+        ``extra`` are request fields a model needs (Gemma 4's thinking switch)."""
         payload: dict[str, Any] = {
             "model": model,
             "messages": [
@@ -329,6 +388,8 @@ class ChatBackend:
                 "type": "json_schema",
                 "json_schema": {"name": "va_answer", "schema": dict(schema), "strict": True},
             }
+        if extra:
+            payload.update(extra)
         started = time.perf_counter()
         answer = self._post("/chat/completions", payload)
         seconds = time.perf_counter() - started
@@ -346,6 +407,27 @@ class ChatBackend:
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
             seconds=seconds,
+        )
+
+
+class CacheOnlyBackend:
+    """A backend that answers nothing: for re-running an arm from its cached answers alone.
+
+    A record whose answer is not cached raises, so a cache-only run can never silently ask a
+    server — or silently fall back to the uniform vector."""
+
+    base_url = "cache-only"
+
+    def __init__(self, models: Sequence[str]) -> None:
+        self._models = list(models)
+
+    def models(self) -> list[str]:
+        return list(self._models)
+
+    def chat(self, model: str, system: str, user: str, **kwargs: Any) -> Reply:
+        raise LLMError(
+            "cache-only run: this record's answer is not in the cache (model "
+            f"{model}); run against the server first"
         )
 
 

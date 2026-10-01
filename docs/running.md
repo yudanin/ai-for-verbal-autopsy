@@ -142,6 +142,30 @@ set, inner fit 4 of 5`. A line names counts, times and fold ids, never a record.
 fit also records its own wall-clock in `selection.json` (`seconds`: the selection and the refit),
 and the viewer shows it as a "Minutes" column in the selection table.
 
+### The three models, and the pod from the command line
+
+Every prompted command takes `--llm ministral3-14b | medgemma-27b | gemma4-26b-a4b` (default
+`ministral3-14b`), which pins the model id and revision from `MODELS` in `va/llm.py`. The stored
+run's id carries the tag (`P5-medgemma-27b`). `--cache-only` re-runs an arm from its cached
+answers without a server; a record not cached is an error, never a silent fallback.
+
+`scripts/runpod_pod.py` drives the pod through RunPod's API with the keys in
+`~/.config/va/llm.env` (`RUNPOD_API_KEY`; `HF_TOKEN` for MedGemma, which is gated: accept the
+model's terms on Hugging Face first):
+
+```bash
+python scripts/runpod_pod.py status                       # the account's pods
+python scripts/runpod_pod.py command gemma4-26b-a4b       # the start command (key masked)
+python scripts/runpod_pod.py create medgemma-27b --name va-medgemma --volume <network volume id>
+python scripts/runpod_pod.py serve <pod id> gemma4-26b-a4b   # point a pod at another model (restarts it)
+python scripts/runpod_pod.py wait <pod id>                # until /health answers; prints the base URL
+```
+
+MedGemma runs on the pinned `v0.29.0` image; Gemma 4 needs `v0.30.0`, so `serve` switches the
+image too. `stop` and `terminate` refuse without `--yes`: a stopped pod often cannot be started
+again (decision `pod-control`). `~/work/llm-sweep.sh` strings the models and arms together for an
+unattended sweep; it never stops the pod unless asked.
+
 ### P6.2.1 — data-level fusion on the coded questionnaire
 
 The same pod and environment as P5. The codebook is required: the question texts come from it.

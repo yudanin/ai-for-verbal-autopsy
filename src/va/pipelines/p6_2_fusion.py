@@ -65,6 +65,7 @@ FAMILY = "verbalisation"
 class DataLevelFusion(PromptedLLM):
     """P6.2.1: the harness's coded questionnaire, verbalised, with the narrative, in one prompt."""
 
+    base_id = "P6.2.1"
     id = "P6.2.1"
     version = "0.1.0"
     capabilities = Capabilities(
@@ -126,7 +127,6 @@ class DataLevelFusion(PromptedLLM):
 
     def config(self) -> dict[str, Any]:
         base = super().config()
-        base["pipeline"] = self.id
         base["version"] = self.version
         base["inputs"] = (
             "demographics (age, sex, site), the coded questionnaire verbalised, and the narrative"
@@ -304,6 +304,7 @@ class RawDataLevelFusion(DataLevelFusion):
     the family gave them — verbalised with the narrative. Same prompt, model, decoding and
     selection as P6.2.1; the structured input is the raw export, not the binarised symptoms."""
 
+    base_id = "P6.2.2"
     id = "P6.2.2"
     version = "0.1.0"
     capabilities = Capabilities(

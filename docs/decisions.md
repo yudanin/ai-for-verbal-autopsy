@@ -93,6 +93,46 @@ records follows the mix, so "within 5 points of the comparator" means what it sa
 the figure H5 is decided on, so selection and the final test read one quantity. Recorded before
 P6.1 or P6.2 exists.
 
+### `p5-three-models` — every prompted arm runs on three pinned models, each its own pipeline
+
+**2026-10-01.** Michael's decision after the Gemma survey: P5, P6.2.1 and P6.2.2 each run on three
+open-weight models, as sub-pipelines with the model in the id (`P5-ministral3-14b`,
+`P5-medgemma-27b`, `P5-gemma4-26b-a4b`, and the same tags on P6.2.1 and P6.2.2). The registry is
+`MODELS` in `va/llm.py`; each entry pins the Hugging Face id and revision, the vLLM image that
+serves it, and the request fields it needs:
+
+| Tag | Model | Why | Licence / access | Image |
+|---|---|---|---|---|
+| `ministral3-14b` | `mistralai/Ministral-3-14B-Instruct-2512-BF16` @ `3cea74c1` | the pinned baseline every prompted arm was first run on | Apache 2.0 | `vllm/vllm-openai:v0.29.0` |
+| `medgemma-27b` | `google/medgemma-27b-text-it` @ `5b667cf2` | the **knowledge** arm: Gemma 3 27B tuned on medical text (MedQA 89.8 against the base's 74.9; AfriMed-QA 84.0 against 72.0); an older reasoner, no thinking mode | Health AI Developer Foundations terms (redistribution only with the restrictions attached; "clinical use" includes research studies); gated on Hugging Face, so the pod needs `HF_TOKEN`; **public PHMRC data only** | `v0.29.0` (a Gemma 3 model) |
+| `gemma4-26b-a4b` | `google/gemma-4-26B-A4B-it` @ `4d7ae498` | the **reasoning** arm: Gemma 4 mixture of experts, 25B total, 3.8B active (GPQA Diamond 82.3 against Ministral's 71.2; MMLU-Pro 82.6); decodes like a 4B model | Apache 2.0 | `v0.30.0` (Gemma 4 needs it; it broke Ministral's Pixtral path, hence two images) |
+
+Pinned alike for all three: the prompt, the schema, the decoding (P5 v1's), the budgets and the
+fallbacks. **Gemma 4's thinking mode is off** (`chat_template_kwargs.enable_thinking=false` on
+every request, recorded in the configuration), so the three models get the same prompt and the
+same budget; a thinking-mode run would be a separate configuration. Each (arm, model) pair is its
+own pre-registered configuration, developed on `--stage oof` only, with its own hash, run record
+and selection log; the model is not chosen on test folds.
+
+*The rename.* The three Ministral runs of 30 September–1 October were re-created under the new
+ids from the answer cache (`--cache-only`: no server, no new answers; the scores are identical —
+0.354, 0.385, 0.373 on development folds) and the untagged folders archived beside the store, so
+the records and hashes are genuine rather than patched. P5's repeatability record was carried
+over: it belongs to the same answers.
+
+*Why three and not one.* MedGemma answers whether medical knowledge is our bottleneck; Gemma 4
+answers whether reasoning is. If MedGemma wins, its licence goes to CHAIC with a number in hand.
+
+### `pod-control` — pods are the operator's; the harness never stops or starts one unasked
+
+**2026-10-01.** `scripts/runpod_pod.py` drives RunPod through its API (create, point at a model,
+wait for the server, status; stop and terminate only with `--yes`). On 1 October an idle pod was
+stopped through the API without Michael's word and could not be resumed: a stopped pod stays
+tied to its host, whose GPU had gone. Rule: no stop, resume, edit or terminate of a pod without
+an explicit instruction for that pod; the sweep leaves pods running at the end unless told
+otherwise, and says so. The RunPod and Hugging Face keys live in `~/.config/va/llm.env` with the
+server key, never in the repository, and are never printed.
+
 ### `p6-2-verbalisation-v1` — P6.2 comes in two arms; P6.2.1 verbalises the harness's coded symptoms under two pinned rules
 
 **2026-10-01.** Michael's decisions for the data-level fusion arm (plan of 2026-09-30):

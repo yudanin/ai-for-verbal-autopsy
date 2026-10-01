@@ -26,9 +26,10 @@ from va.ingest import load_dataset
 from va.labels import LabelSpace, get_label_space
 from va.llm import (
     DEFAULT_CACHE_DIR,
-    DEFAULT_MODEL,
-    DEFAULT_REVISION,
+    DEFAULT_LLM,
+    MODELS,
     AnswerCache,
+    CacheOnlyBackend,
     ChatBackend,
     Decoding,
     LLMError,
@@ -115,7 +116,10 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
     check = llm_sub.add_parser(
         "check", help="does the backend answer, and does it serve the pinned model?"
     )
-    check.add_argument("--model", default=DEFAULT_MODEL, help="the pinned model id")
+    check.add_argument(
+        "--llm", default=DEFAULT_LLM, choices=sorted(MODELS), help="which pinned model"
+    )
+    check.add_argument("--model", default=None, help="override the model id")
 
     smoke = llm_sub.add_parser(
         "smoke", help="ask the model about a few records and show the answers"
@@ -179,9 +183,20 @@ def _common(
     parser.add_argument(
         "--prompt", default=str(default_prompt), help=f"prompt file (default {default_prompt.name})"
     )
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="the pinned model id")
     parser.add_argument(
-        "--revision", default=DEFAULT_REVISION, help="the checkpoint's Hugging Face revision"
+        "--llm",
+        default=DEFAULT_LLM,
+        choices=sorted(MODELS),
+        help=f"which pinned model (default {DEFAULT_LLM}); sets the model id and revision",
+    )
+    parser.add_argument("--model", default=None, help="override the model id (expert use)")
+    parser.add_argument(
+        "--revision", default=None, help="override the checkpoint's Hugging Face revision"
+    )
+    parser.add_argument(
+        "--cache-only",
+        action="store_true",
+        help="answer from the cache alone, without a server; a record not cached is an error",
     )
     parser.add_argument(
         "--max-tokens", type=int, default=Decoding().max_tokens, help="first-attempt budget"
@@ -216,7 +231,18 @@ def dispatch(args: argparse.Namespace, progress: Callable[[str], None]) -> int |
 # -- the pieces every command shares ----------------------------------------------------------
 
 
-def _backend() -> ChatBackend:
+def _resolve_model(args: argparse.Namespace) -> None:
+    """Fill ``args.model`` and ``args.revision`` from ``--llm`` unless overridden."""
+    served = MODELS[getattr(args, "llm", DEFAULT_LLM)]
+    if getattr(args, "model", None) is None:
+        args.model = served.model
+    if getattr(args, "revision", None) is None:
+        args.revision = served.revision
+
+
+def _backend(args: argparse.Namespace | None = None) -> ChatBackend | CacheOnlyBackend:
+    if args is not None and getattr(args, "cache_only", False):
+        return CacheOnlyBackend([args.model])
     return backend_from_env()
 
 
@@ -265,6 +291,7 @@ def _load_space(name: str) -> LabelSpace | None:
 
 def llm_check(args: argparse.Namespace) -> int:
     """Reach the backend and say what it serves."""
+    _resolve_model(args)
     try:
         backend = _backend()
         served = backend.models()
@@ -285,13 +312,14 @@ def llm_smoke(args: argparse.Namespace) -> int:
     space = _load_space(args.label_space)
     if space is None:
         return 2
+    _resolve_model(args)
     fusion = args.arm in ("p6.2.1", "p6.2.2")
     if fusion and args.prompt == str(DEFAULT_PROMPT):
         args.prompt = str(DEFAULT_FUSION_PROMPT)
     if args.rule is None:
         args.rule = {"p6.2.1": RULES[0], "p6.2.2": RAW_RULES[0]}.get(args.arm)
     try:
-        backend = _backend()
+        backend = _backend(args)
         prompt = _prompt(args, space)
         cache = AnswerCache(args.cache)
         dataset = load_dataset(args.data, space, codebook=args.codebook)
@@ -353,9 +381,10 @@ def run_p5(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
     space = _load_space(args.label_space)
     if space is None:
         return 2
+    _resolve_model(args)
     made: list[PromptedLLM] = []
     try:
-        backend = _backend()
+        backend = _backend(args)
         prompt = _prompt(args, space)
         cache = AnswerCache(args.cache)
         dataset = load_dataset(args.data, space, codebook=args.codebook)
@@ -394,7 +423,7 @@ def run_p5(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     print(
-        f"stored P5 in {directory}: {len(made)} fits, {total.asked} answers "
+        f"stored {made[0].id} in {directory}: {len(made)} fits, {total.asked} answers "
         f"({total.asked - total.cached} asked of the model, {total.cached} from the cache, "
         f"{total.retried} retried, {total.failed} failed, {total.no_narrative} without narrative), "
         f"{total.prompt_tokens + total.completion_tokens} tokens, {seconds / 60:.1f} min"
@@ -452,9 +481,10 @@ def run_p6_2(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
     space = _load_space(args.label_space)
     if space is None:
         return 2
+    _resolve_model(args)
     made: list[DataLevelFusion] = []
     try:
-        backend = _backend()
+        backend = _backend(args)
         prompt = _prompt(args, space)
         cache = AnswerCache(args.cache)
         dataset = load_dataset(args.data, space, codebook=args.codebook)
@@ -553,8 +583,9 @@ def llm_repeat(args: argparse.Namespace, progress: Callable[[str], None]) -> int
     space = _load_space(args.label_space)
     if space is None:
         return 2
+    _resolve_model(args)
     try:
-        backend = _backend()
+        backend = _backend(args)
         prompt = _prompt(args, space)
         cache = AnswerCache(args.cache)
         dataset = load_dataset(args.data, space, codebook=args.codebook)
@@ -586,8 +617,8 @@ def llm_repeat(args: argparse.Namespace, progress: Callable[[str], None]) -> int
         print(json.dumps({k: v for k, v in report.items() if k != "config"}, indent=1))
         if args.results:
             stored = find_arm_runs(args.results, assignment.hash)
-            if "P5" in stored:
-                path = Path(stored["P5"]) / REPEAT_RECORD
+            if arm.id in stored:
+                path = Path(stored[arm.id]) / REPEAT_RECORD
                 path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
                 print(f"written {path}")
     except (LLMError, PipelineError, ValueError, RunError, OSError, InsideRepositoryError) as exc:

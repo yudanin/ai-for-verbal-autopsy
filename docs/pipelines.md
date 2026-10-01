@@ -363,6 +363,15 @@ labels.
 **A cause missing from a fit's records gets probability 0.** A fold's training records do not
 always hold every cause, and the output contract needs a vector over all 34.
 
+## The prompted arms run on three models (2026-10-01)
+
+P5, P6.2.1 and P6.2.2 are each three pipelines in the store and the viewer, one per pinned model
+(`p5-three-models` in [decisions.md](decisions.md)): `-ministral3-14b` (the baseline),
+`-medgemma-27b` (the knowledge arm, medical text tuning, public data only) and
+`-gemma4-26b-a4b` (the reasoning arm, thinking mode off). Everything below about P5 and P6.2
+holds for every model; what changes between the three is the weights, the serving image and,
+for Gemma 4, one request field. `va run p5 --llm medgemma-27b`, and so on.
+
 ## P5: the prompted model on the narrative (built 2026-09-30)
 
 `va run p5` ([running.md](running.md) has the commands and the pod). Nothing is trained: a pinned

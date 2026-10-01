@@ -196,10 +196,10 @@ def test_va_run_p6_2_2_stores_a_separate_run_from_the_raw_export(tmp_path, monke
         == 0
     )
     printed = capsys.readouterr().out
-    assert "stored P6.2.2 in" in printed
-    [record_path] = results.glob("P6.2.2/*/*/prompted.json")
+    assert "stored P6.2.2-ministral3-14b in" in printed
+    [record_path] = results.glob("P6.2.2-ministral3-14b/*/*/prompted.json")
     record = json.loads(record_path.read_text(encoding="utf-8"))
-    assert record["config"]["pipeline"] == "P6.2.2"
+    assert record["config"]["pipeline"] == "P6.2.2-ministral3-14b"
     assert record["config"]["verbalisation"]["source"].startswith("raw questionnaire")
     assert set(record["sample_prompts"]) == {"R1", "R3"}
     assert "ill: 14 days" in record["sample_prompts"]["R3"]

@@ -219,3 +219,68 @@ def test_the_cache_refuses_to_live_inside_the_repository():
 
     with pytest.raises(Exception, match="repository|working tree"):
         AnswerCache(REPO_ROOT / "cache")
+
+
+def test_the_model_registry_pins_three_models_and_tags_ids():
+    from va.llm import DEFAULT_LLM, MODELS, model_tag
+
+    assert DEFAULT_LLM == "ministral3-14b" and set(MODELS) == {
+        "ministral3-14b",
+        "medgemma-27b",
+        "gemma4-26b-a4b",
+    }
+    for tag, served in MODELS.items():
+        assert served.tag == tag and len(served.revision) == 40 and served.image.startswith("vllm/")
+    assert MODELS["medgemma-27b"].gated and not MODELS["gemma4-26b-a4b"].gated
+    assert MODELS["gemma4-26b-a4b"].request_extra == {
+        "chat_template_kwargs": {"enable_thinking": False}
+    }
+    assert model_tag(MODELS["medgemma-27b"].model) == "medgemma-27b"
+    assert model_tag("someone/Other-Model_v2") == "other-model_v2"
+
+
+def test_the_cache_only_backend_serves_the_model_but_answers_nothing():
+    from va.llm import CacheOnlyBackend
+
+    backend = CacheOnlyBackend(["m"])
+    assert backend.models() == ["m"]
+    with pytest.raises(LLMError, match="cache-only"):
+        backend.chat("m", "s", "u", decoding=Decoding())
+
+
+def test_request_extras_go_into_the_chat_payload():
+    transport = FakeTransport([(200, _reply("x"))])
+    backend = ChatBackend("https://host/v1", None, transport=transport)
+    backend.chat(
+        "m",
+        "s",
+        "u",
+        decoding=Decoding(),
+        extra={"chat_template_kwargs": {"enable_thinking": False}},
+    )
+    assert transport.requests[0][2]["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_the_pod_script_builds_the_start_command_and_masks_the_key(monkeypatch, capsys):
+    import importlib.util
+
+    from va.paths import REPO_ROOT
+
+    spec = importlib.util.spec_from_file_location(
+        "runpod_pod", REPO_ROOT / "scripts" / "runpod_pod.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setenv("VA_LLM_API_KEY", "secret-key")
+    line = module.start_command("gemma4-26b-a4b")
+    assert line.startswith("google/gemma-4-26B-A4B-it --revision 4d7ae498")
+    assert "--api-key secret-key" in line and "--max-model-len 8192" in line
+    module.main(["command", "gemma4-26b-a4b"])
+    printed = capsys.readouterr().out
+    assert "secret-key" not in printed and "••••" in printed
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    with pytest.raises(SystemExit, match="gated"):
+        module.env_for("medgemma-27b")
+    assert module.env_for("gemma4-26b-a4b")[0]["key"] == "HF_HUB_ENABLE_HF_TRANSFER"
+    with pytest.raises(SystemExit, match="refusing"):
+        module.main(["stop", "pod1"])

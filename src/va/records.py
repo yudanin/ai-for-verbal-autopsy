@@ -34,9 +34,13 @@ from va.store import find_arm_runs, load_arm_run
 #: The format of a records file, which the viewer page checks.
 RECORDS_FORMAT = "va-records-1"
 
-#: The arms whose answers the table can show: those that write a prompted run record beside
-#: the run (``p5.json`` or ``prompted.json``).
-PROMPTED_ARMS = frozenset({"P5", "P6.2.1", "P6.2.2"})
+#: The arms whose answers the table can show: the prompted arms, on any model (``P5-<model>``,
+#: ``P6.2.1-<model>``, ``P6.2.2-<model>``, and the untagged ids of earlier runs).
+PROMPTED_PREFIXES = ("P5", "P6.2.1", "P6.2.2")
+
+
+def is_prompted_arm(model_id: str) -> bool:
+    return any(model_id == p or model_id.startswith(p + "-") for p in PROMPTED_PREFIXES)
 
 #: How an answer went. The page filters on these words.
 ANSWERED = "answered"
@@ -79,7 +83,7 @@ def record_tables(
     check_records_allowed(dataset)
     tables = {}
     for model_id, directory in sorted(find_arm_runs(results, assignment.hash).items()):
-        if model_id not in PROMPTED_ARMS or prompted_record_path(directory) is None:
+        if not is_prompted_arm(model_id) or prompted_record_path(directory) is None:
             continue
         table = record_table(directory, dataset, assignment, cache=cache)
         tables[table["config_hash"]] = table

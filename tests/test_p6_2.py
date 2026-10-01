@@ -111,7 +111,11 @@ def make_arm(prompt, tmp_path, dataset, backend=None, rules=(POSITIVES_ONLY, FUL
 
 def test_p6_2_declares_data_level_fusion_and_hashes_its_rules(prompt, tmp_path, dataset):
     arm = make_arm(prompt, tmp_path, dataset)
-    assert arm.id == "P6.2.1" and arm.capabilities.trains and not arm.capabilities.is_conventional
+    assert (
+        arm.id == "P6.2.1-ministral3-14b"
+        and arm.capabilities.trains
+        and not arm.capabilities.is_conventional
+    )
     assert arm.capabilities.consumes == {"structured", "narrative"}
     config = arm.config()
     assert [r["rule"] for r in config["verbalisation"]["rules"]] == ["V1", "V3"]
@@ -270,10 +274,10 @@ def test_va_run_p6_2_1_stores_the_run_its_record_and_its_selection_log(
     capsys.readouterr()
     assert main(["run", "p6.2.1", *common, "--results", str(results)]) == 0
     printed = capsys.readouterr().out
-    assert "stored P6.2.1 in" in printed and "rules chosen" in printed
-    [record_path] = results.glob("P6.2.1/*/*/prompted.json")
+    assert "stored P6.2.1-ministral3-14b in" in printed and "rules chosen" in printed
+    [record_path] = results.glob("P6.2.1-ministral3-14b/*/*/prompted.json")
     record = json.loads(record_path.read_text(encoding="utf-8"))
-    assert record["config"]["pipeline"] == "P6.2.1"
+    assert record["config"]["pipeline"] == "P6.2.1-ministral3-14b"
     assert set(record["sample_prompts"]) == {"V1", "V3"}
     assert record["constraints"] == {}  # no comparator run stored
     assert len(record["fits"]) == 4 and all(f["chosen"] == "V1" for f in record["fits"])
@@ -297,7 +301,7 @@ def test_va_run_p6_2_1_stores_the_run_its_record_and_its_selection_log(
     dataset = load_dataset(data, SPACE)
     summary = summarize_store(results, dataset, assignment, data_path=data)
     [run] = summary["runs"]
-    assert run["model_id"] == "P6.2.1" and run["llm"]["sample_prompts"]["V3"]
+    assert run["model_id"] == "P6.2.1-ministral3-14b" and run["llm"]["sample_prompts"]["V3"]
     assert run["fits"][0]["csmf_resampled"]["V1"] is not None
     assert run["engine"] is None
 
