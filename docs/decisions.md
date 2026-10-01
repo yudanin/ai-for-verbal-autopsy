@@ -32,7 +32,6 @@ they are touched; nothing is restated from memory.
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
-| `a6-csmf-constraint-figure` | Whether the 5-point CSMF constraint in selection (`a6-selection-rule`) uses the resampled-composition figure, as H5 now does (`h5-resampled-composition`) | Nothing selects on CSMF until P6.1 and P6.2 are built. The consistent choice is the resampled figure — the natural one admits any calibrated configuration. To confirm before P6.1 is built |
 
 ---
 
@@ -78,6 +77,21 @@ harness needs a vector. Michael's choices on what the card left open:
   probability mass moved between passes.
 - **Prompt development on development records only** (`va score --stage oof`); the prompt is
   frozen and its hash recorded here before the outer folds and the holdout are read.
+
+### `a6-csmf-constraint-figure` — the A6 selection constraint reads CSMF accuracy on resampled compositions
+
+**2026-09-30.** Closed by Michael. The 5-point CSMF constraint in the A6 selection rule
+(`a6-selection-rule`) is read on the resampled-composition figure (`csmf_accuracy_resampled`,
+the H5 figure), never on the natural one.
+
+*Why.* On the records' natural cause mix, every configuration calibrated to the training
+frequencies scores near 1.000 — P3 0.989, P4.1 0.993, and a model that ignores every record and
+emits the training frequencies scores 1.000 — because the folds are stratified and each fold's
+true mix is the training mix. A constraint read there excludes nothing, not even the base-rate
+model. On the resampled compositions the base-rate model falls to chance and a model that reads
+records follows the mix, so "within 5 points of the comparator" means what it says. It is also
+the figure H5 is decided on, so selection and the final test read one quantity. Recorded before
+P6.1 or P6.2 exists.
 
 ### `p5-v1-frozen` — prompt v1 is the pre-registered P5 baseline; its outer results may be read
 
