@@ -1282,8 +1282,8 @@ def _site_build(
     if tables is not None:
         for table in tables["runs"].values():
             print(
-                f"records.enc: {len(table['rows'])} rows for {table['model_id']} config "
-                f"{table['config_hash']} (record-level, public data)"
+                f"records/{table['config_hash']}.enc: {len(table['rows'])} rows for "
+                f"{table['model_id']} (record-level, public data)"
             )
         files += ", and records/<config hash>.enc per prompted run"
     print(f"wrote {directory}: {files}")
