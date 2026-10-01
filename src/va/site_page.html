@@ -120,6 +120,7 @@ const FAMILY_NAMES = {
   random_forest: "Random Forest",
   xgboost: "XGBoost",
   mlp: "Small neural net (MLP)",
+  verbalisation: "Verbalisation rule",
 };
 // What each pipeline is, from docs/pipelines.md.
 const PIPELINES = {
@@ -131,6 +132,8 @@ const PIPELINES = {
   "P5": { title: "Prompted LLM", text: "A locked prompt on a pinned open-weight model with fixed decoding, reading the narrative only. It does not train, so every record is asked once; the server enforces the cause list on the answer.", after: "The prompt, the model, the decoding and what the run asked and got back are under \"Prompted model\" below. For public PHMRC data, the \"Records\" section shows every record with the narrative, the model's answer and its reasoning." },
   "P6.1": { title: "Learned fusion", text: "Out-of-fold probabilities into a meta-learner, or the embedding and the structured responses into one classifier." },
   "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
+  "P6.2.1": { title: "Data-level LLM fusion (coded questionnaire)", text: "The harness's coded questionnaire — the same 166 openVA symptoms P3 reads — written as text under a pinned verbalisation rule, with the deceased's age, sex and site and the narrative, in one prompt to the pinned model. Two rules are pre-registered: V1 lists only the questions answered yes; V3 lists every question with its answer. The rule is chosen inside each fit by the A6 selection rule: highest agreement on the selection folds, among rules whose resampled CSMF accuracy is within 5 points of the comparator's.", after: "The prompt, the rules, a sample prompt filled with fabricated data, and what each fit chose are under \"Prompted model\" and \"Selection in each fit\" below." },
+  "P6.2.2": { title: "Data-level LLM fusion (raw questionnaire)", text: "As P6.2.1, but from the raw PHMRC questionnaire answers — durations, categories and counts as the family gave them — rather than the binarised symptoms." },
   "P7": { title: "Conventional + narrative ensemble", text: "The P1 and P2 probability vectors with the best narrative model, into a meta-learner." },
   "P0_null_uniform": { title: "Null: uniform", text: "The same probability for every cause. One of the two arms that must lose." },
   "P0_null_random": { title: "Null: random", text: "A random probability vector for each record, from a fixed seed. One of the two arms that must lose." },
@@ -597,10 +600,36 @@ function promptedModel(run) {
     ["Failed answer", l.failed_answer || "—"],
   ];
   parts.push(el("dl", {}, rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+  if (l.verbalisation) {
+    const v = l.verbalisation;
+    parts.push(el("p", { class: "muted" },
+      `Verbalisation rules: ${(v.rules || []).map((r) => `${r.rule} (${r.hash}, ${r.questions} questions)`).join("; ")}. Order: ${v.order || "—"}. Selection: ${v.selection || "—"}.`));
+  }
   if (l.prompt_text) {
     parts.push(el("details", {},
-      el("summary", {}, "The prompt, as the model saw it (the narrative goes where {narrative} is)"),
+      el("summary", {}, "The prompt, as the model saw it (the record's data goes where the {…} fields are)"),
       el("pre", { class: "prompt" }, `[system]\n${l.prompt_text.system}\n\n[user]\n${l.prompt_text.user}`)));
+  }
+  if (l.sample_prompts) {
+    for (const [rule, text] of Object.entries(l.sample_prompts)) {
+      parts.push(el("details", {},
+        el("summary", {}, `Sample user message under rule ${rule} — fabricated record, no real death behind it`),
+        el("pre", { class: "prompt" }, text)));
+    }
+  }
+  if (run.fits && run.fits.some((f) => f.csmf_resampled)) {
+    const rules = [...new Set(run.fits.flatMap((f) => Object.keys(f.scores || {})))];
+    const headers = ["Fit", ...rules.flatMap((r) => [`${r} agreement`, `${r} CSMF`]), "Comparator", "Comparator CSMF", "Chosen", "Fallback"];
+    const rows = run.fits.map((f) => [
+      f.fold_id,
+      ...rules.flatMap((r) => [fmt((f.scores || {})[r]), fmt((f.csmf_resampled || {})[r])]),
+      f.constraint ? f.constraint.comparator : "—",
+      f.constraint ? fmt(f.constraint.csmf_resampled) : "—",
+      f.chosen ? f.chosen.name : "—",
+      f.constraint_fallback ? "yes" : "no",
+    ]);
+    parts.push(el("p", { class: "muted" }, "The A6 selection rule in each fit: agreement and resampled CSMF accuracy of every rule on the fit's development records, the comparator (best of P1–P3 on the same records) and its CSMF accuracy, and the rule chosen — the highest agreement among rules within 5 points of the comparator's CSMF accuracy. \"Fallback\" marks a fit where no rule met the constraint and the rule with the highest CSMF accuracy was used."));
+    parts.push(table(headers, rows, new Set(rows.length ? rows[0].map((_, i) => i).filter((i) => i > 0 && i < headers.length - 3) : []), {}));
   }
   const t = l.totals || {};
   parts.push(el("p", { class: "muted" },
@@ -729,7 +758,7 @@ function recordRow(r) {
   }
   const who = [r.sex, r.age_years === null || r.age_years === undefined ? null : `${r.age_years} y`, r.site].filter((x) => x).join(", ");
   return el("tr", {},
-    el("td", { class: "narrow" }, el("strong", {}, r.record_id), el("div", { class: "muted", style: "font-size:.8rem" }, `${r.fold} · ${r.narrative_words} words`), el("div", { class: "muted", style: "font-size:.8rem" }, who)),
+    el("td", { class: "narrow" }, el("strong", {}, r.record_id), el("div", { class: "muted", style: "font-size:.8rem" }, `${r.fold} · ${r.narrative_words} words${r.rule ? " · rule " + r.rule : ""}`), el("div", { class: "muted", style: "font-size:.8rem" }, who)),
     el("td", { class: "wrap" }, r.narrative || el("span", { class: "muted" }, "(no narrative)")),
     el("td", { class: "narrow" }, model),
     el("td", { class: "narrow" }, r.physician_cause),

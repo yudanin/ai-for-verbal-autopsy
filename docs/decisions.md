@@ -93,6 +93,58 @@ records follows the mix, so "within 5 points of the comparator" means what it sa
 the figure H5 is decided on, so selection and the final test read one quantity. Recorded before
 P6.1 or P6.2 exists.
 
+### `p6-2-verbalisation-v1` — P6.2 comes in two arms; P6.2.1 verbalises the harness's coded symptoms under two pinned rules
+
+**2026-10-01.** Michael's decisions for the data-level fusion arm (plan of 2026-09-30):
+
+- **Two arms.** `P6.2.1` reads the 166 openVA-binarised symptoms the harness holds — exactly
+  P3's structured information — and `P6.2.2` (to be built after) reads the raw PHMRC
+  questionnaire, with durations, categories and counts as the family gave them. P6.2.1 isolates
+  what the narrative and the model add to P3's inputs; P6.2.2 measures the richer inputs.
+- **Two verbalisation rules**, `va/verbalize.py`, hashed over the rule, the statement table and
+  the question texts used: **V1** (positives only: the questions answered *yes*, grouped by
+  questionnaire section; *no* and *don't know* left out) and **V3** (the full questionnaire:
+  every question with its answer, in order, under section headings). V2 (positives plus
+  unknowns) was considered and not taken. On the joined file V1 runs to a median of ~180 words
+  and V3 to ~1,320.
+- **The 58 derived symptoms** — openVA's threshold and grouping rules (`toBinary_file9`,
+  `toBinary_file10`, `toBinary_unhandeled`), whose codebook text is the raw question — get their
+  own statements (`DERIVED`), one for *yes* and one for *no*: "the fever lasted more than 8.8
+  days", "the rash was on the trunk". The cutoffs are days (IHME's derived duration columns are in
+  days: an hour appears as 0.0417). Sex and age columns are dropped from the questionnaire because
+  the demographics line states them exactly. A column outside the five sections goes under
+  "Other questions", so nothing is dropped unnoticed.
+- **Demographics in the prompt: age, sex and site** — LAVA's choice (Chen et al. 2025). This
+  differs from P3, which excludes site; the difference is recorded, not hidden.
+- **The 14 prior-diagnosis (HCE) questions stay**, as P3 had them.
+- **Order: demographics, questionnaire, narrative** (LAVA's order).
+- **Selection between V1 and V3 by the A6 rule**, inside each fit, on its selection folds:
+  highest agreement among rules whose resampled CSMF accuracy is within 5 points of the
+  comparator's on the same development records (`a6-selection-rule`,
+  `a6-csmf-constraint-figure`). The out-of-fold set predicts each selection fold by the rule
+  chosen on the other selection folds. Because the choice reads labels, the arm declares
+  `trains=True`: a configuration chosen on labels is a fit, whatever is or is not trained.
+- **A record with no narrative is still asked** — it has a questionnaire — with the narrative
+  line saying none was recorded. P5's uniform fallback for no narrative does not apply.
+
+Not yet frozen: the rules and the prompt are developed on `--stage oof`; the freeze records the
+config hash here, as for P5.
+
+### `p6-2-prompt-v1` — the P6.2 prompt is P5's with the questionnaire added
+
+**2026-10-01.** `prompts/p6_2_v1.txt` (hash `ad360b7dad55d47a` with the `phmrc_adult_gs34`
+causes): P5 v1's physician framing, cause list, redaction rule, reasoning budget, answer format
+and server-enforced schema, plus one paragraph: the model is given age, sex, site, the family's
+answers to a fixed questionnaire and the narrative; it is to use all of them, treat an unlisted
+question under a positives-only questionnaire as answered no or not known, and say in its
+reasoning where the questionnaire and the narrative disagree. The user template is
+`{demographics}`, `{questionnaire}`, `NARRATIVE:`, `{narrative}`. **Decoding is P5 v1's**
+(temperature 0, seed 0, 1,000 tokens, one retry at 2,000, then uniform), so the P5-versus-P6.2.1
+comparison changes one thing only; an anti-loop setting, if ever taken, is a joint v2 of both
+arms. The worst-case prompt on the joined file (V3 plus the longest narrative) is about 2,100
+words, inside the 8,192-token window with the output budget, so the pre-declared truncation
+rule is: none; the build refuses a prompt that would not fit.
+
 ### `p5-v1-frozen` — prompt v1 is the pre-registered P5 baseline; its outer results may be read
 
 **2026-09-30.** After the first full run (`results/P5/ce5e3bf14126cedc/009a14fe819a94a7`, prompt

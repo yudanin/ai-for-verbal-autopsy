@@ -312,6 +312,16 @@ def test_the_page_explains_the_pipeline_the_columns_and_the_empty_narrative_rule
     assert "function engineRecord(run)" in page and "const ENGINE_TIPS" in page
     assert "function promptedModel(run)" in page and "const LLM_TIPS" in page
     assert "function recordsSection(run)" in page and "const RECORD_TIPS" in page
+    # The fusion arms are named, with their sample prompts and the per-fit selection table.
+    for token in (
+        '"P6.2.1": { title:',
+        '"P6.2.2": { title:',
+        "l.sample_prompts",
+        "l.verbalisation",
+        "f.csmf_resampled",
+        'verbalisation: "Verbalisation rule"',
+    ):
+        assert token in page, token
     assert '"va-records-1"' in page and 'fetch("records.enc"' in page
     for column in RECORD_COLUMNS:
         assert f'"{column}": "' in page, column
@@ -470,7 +480,43 @@ def test_a_prompted_arm_record_is_summarised_as_aggregates_and_the_prompt_text(t
     )
     record = _llm_record(tmp_path)
     assert record["prompt"]["version"] == "p5_v1" and record["model"] == "m"
+    assert record["sample_prompts"] is None and record["verbalisation"] is None
     assert record["prompt_text"]["system"] == "You are a physician."
     assert record["fits"][0]["asked"] == 40 and "served_models" not in record["fits"][0]
     assert record["totals"]["fingerprints"] == ["vllm-0.29.0-x"]
     assert record["repeatability"]["records"] == 6 and "config" not in record["repeatability"]
+
+
+def test_a_fusion_run_record_is_read_from_prompted_json_with_its_samples(tmp_path):
+    from va.report import _llm_record, prompted_record_path
+
+    assert prompted_record_path(tmp_path) is None
+    (tmp_path / "prompted.json").write_text(
+        json.dumps(
+            {
+                "config": {
+                    "pipeline": "P6.2.1",
+                    "prompt": {"file": "prompts/p6_2_v1.txt", "version": "p6_2_v1", "hash": "h"},
+                    "model": "m",
+                    "verbalisation": {
+                        "rules": [{"rule": "V1", "hash": "a", "questions": 3}],
+                        "selection": "agreement within the constraint",
+                        "order": "demographics, questionnaire, narrative",
+                    },
+                },
+                "prompt_text": {"system": "s", "user": "{demographics}\n{questionnaire}"},
+                "sample_prompts": {"V1": "DEMOGRAPHICS: 58-year-old female, site Example."},
+                "constraints": {"outer-0": {"comparator": "P3", "csmf_resampled": 0.65}},
+                "fits": [{"fold_id": "outer-0", "chosen": "V1", "asked": 3, "cached": 0}],
+                "totals": {"asked": 3},
+                "seconds": 1.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert prompted_record_path(tmp_path).name == "prompted.json"
+    record = _llm_record(tmp_path)
+    assert record["verbalisation"]["rules"][0]["rule"] == "V1"
+    assert record["sample_prompts"]["V1"].startswith("DEMOGRAPHICS")
+    assert record["constraints"]["outer-0"]["comparator"] == "P3"
+    assert record["fits"][0]["chosen"] == "V1"

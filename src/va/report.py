@@ -79,8 +79,14 @@ _FIT_KEYS = (
     "chosen_agreement",
     "best_by_family",
     "scores",
+    "csmf_resampled",
+    "constraint",
+    "csmf_margin",
+    "constraint_fallback",
+    "selection_fold_picks",
     "failures",
     "warnings",
+    "seconds",
 )
 
 
@@ -147,7 +153,7 @@ def summarize_run(
         if explained.exists()
         else []
     )
-    llm = _llm_record(Path(directory)) if run.model_id == "P5" else None
+    llm = _llm_record(Path(directory))
     engine = None if llm else _engine_record(Path(directory) / f"{run.model_id.lower()}.json")
     return {
         "model_id": run.model_id,
@@ -187,6 +193,7 @@ def summarize_run(
 #: What the summary keeps of a prompted arm's fit record: counts and tokens, never an answer.
 _LLM_FIT_KEYS = (
     "fold_id",
+    "chosen",
     "asked",
     "cached",
     "retried",
@@ -198,12 +205,25 @@ _LLM_FIT_KEYS = (
 )
 
 
+#: The run records a prompted arm writes beside its stored run: P5's, then the fusion arms'.
+PROMPTED_RECORDS = ("p5.json", "prompted.json")
+
+
+def prompted_record_path(directory: Path) -> Path | None:
+    """The prompted arm's run record in ``directory``, if the run is a prompted arm's."""
+    for name in PROMPTED_RECORDS:
+        if (directory / name).exists():
+            return directory / name
+    return None
+
+
 def _llm_record(directory: Path) -> dict[str, Any] | None:
-    """A prompted arm's run record (``p5.json``) and, when present, its repeatability check,
-    reduced to what a page may show: the configuration, the prompt text (which holds no data),
-    the backend's fingerprints, per-fit counts and tokens. Never a narrative or an answer."""
-    path = directory / "p5.json"
-    if not path.exists():
+    """A prompted arm's run record (``p5.json`` or ``prompted.json``) and, when present, its
+    repeatability check, reduced to what a page may show: the configuration, the prompt text
+    (which holds no data), the sample prompts (fabricated data), the backend's fingerprints,
+    per-fit counts and tokens, and the A6 constraints. Never a narrative or an answer."""
+    path = prompted_record_path(directory)
+    if path is None:
         return None
     log = json.loads(path.read_text(encoding="utf-8"))
     config = log.get("config") or {}
@@ -225,6 +245,9 @@ def _llm_record(directory: Path) -> dict[str, Any] | None:
         "no_narrative": config.get("no_narrative"),
         "failed_answer": config.get("failed_answer"),
         "inputs": config.get("inputs"),
+        "verbalisation": config.get("verbalisation"),
+        "sample_prompts": log.get("sample_prompts"),
+        "constraints": log.get("constraints"),
         "backend": log.get("backend"),
         "fits": [
             {key: fit.get(key) for key in _LLM_FIT_KEYS if key in fit}

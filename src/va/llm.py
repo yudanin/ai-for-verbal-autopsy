@@ -97,6 +97,13 @@ class Prompt:
     def user(self, narrative: str) -> str:
         return self.user_template.replace("{narrative}", narrative)
 
+    def fill(self, **fields: str) -> str:
+        """The user message with every ``{name}`` in the template replaced by ``fields[name]``."""
+        text = self.user_template
+        for name, value in fields.items():
+            text = text.replace("{" + name + "}", value)
+        return text
+
     @property
     def hash(self) -> str:
         return prompt_hash(self.system, self.user_template)
@@ -367,20 +374,24 @@ class CacheKey:
     decoding: Decoding
     record_id: str
     repeat: int = 0
+    #: What else shaped the record's message: the verbalisation rule's hash for the fusion arm.
+    #: Empty for P5, whose message is the narrative alone — and left out of the digest then, so
+    #: P5's cached answers keep their keys.
+    inputs_hash: str = ""
 
     def digest(self) -> str:
-        payload = json.dumps(
-            {
-                "model": self.model,
-                "revision": self.revision,
-                "prompt": self.prompt_hash,
-                "schema": self.schema_hash,
-                "decoding": self.decoding.as_dict(),
-                "record": self.record_id,
-                "repeat": self.repeat,
-            },
-            sort_keys=True,
-        )
+        fields: dict[str, Any] = {
+            "model": self.model,
+            "revision": self.revision,
+            "prompt": self.prompt_hash,
+            "schema": self.schema_hash,
+            "decoding": self.decoding.as_dict(),
+            "record": self.record_id,
+            "repeat": self.repeat,
+        }
+        if self.inputs_hash:
+            fields["inputs"] = self.inputs_hash
+        payload = json.dumps(fields, sort_keys=True)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -435,6 +446,7 @@ class AnswerCache:
                 "decoding": key.decoding.as_dict(),
                 "record_id": key.record_id,
                 "repeat": key.repeat,
+                "inputs_hash": key.inputs_hash,
             },
             replies=[reply.as_dict() for reply in replies],
             created_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),

@@ -19,7 +19,7 @@ Engines:
 | P4.2: LoRA-tuned LLM classifier | A4 (secondary, capped search) | Narrative | QLoRA fine-tune of the pinned local model; output constrained to the cause list | Fine-tuned narrative classifier |
 | P5: Prompted LLM | A5 | Narrative | Locked prompt, pinned version, fixed decoding. Two backends behind one interface: hosted and local | Prompted LLM, locked and pinned |
 | P6.1: Learned fusion | A6 (primary, Holm–Bonferroni family) | Both | Prediction-level (OOF probs → meta-learner) or feature-level (embedding + structured → one classifier) | Fusion model |
-| P6.2: Data-level LLM fusion | A6 (primary, Holm–Bonferroni family) | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LAVA style, Chen et al. 2025) | Fusion model (data-level) |
+| P6.2: Data-level LLM fusion | A6 (primary, Holm–Bonferroni family) | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LAVA style, Chen et al. 2025). Two arms: P6.2.1 on the harness's coded symptoms, P6.2.2 on the raw questionnaire | Fusion model (data-level) |
 | P7: Conventional + narrative ensemble | A7 (secondary) | Both | Both P1 and P2 probability vectors + best narrative model → meta-learner | Ensemble with conventional algorithm |
 | Ref. | — | — | Physician-assigned cause, eligible Rakai subset; inter-rater agreement = ceiling | Reference |
 
@@ -401,6 +401,29 @@ with demographics, the symptom responses and the narrative; our P3 sits at 0.487
 questions alone. P5 reads the narrative alone with a 14B model, and its number is expected below
 that — the arm exists to measure what the narrative carries on its own, and to feed the fusion
 arms.
+
+## P6.2.1: data-level fusion on the coded questionnaire (built 2026-10-01)
+
+`va run p6.2.1` ([running.md](running.md)). P5 with the questionnaire in the prompt: the user
+message is the demographics line (age, sex, site), the harness's 166 coded symptoms written as
+text under a verbalisation rule, and the narrative, in that order; the system prompt is P5's with
+one paragraph added (`prompts/p6_2_v1.txt`, `p6-2-prompt-v1`). The model, decoding, schema,
+cache and fallbacks are P5's. P6.2.2, the same arm on the raw PHMRC questionnaire, follows.
+
+| Item | Decision |
+|---|---|
+| Inputs | age, sex, site; the 166 openVA-binarised symptoms (P3's columns, prior-diagnosis questions included); the narrative |
+| Verbalisation | two pinned rules (`va/verbalize.py`, `p6-2-verbalisation-v1`): **V1** lists the questions answered *yes* by section; **V3** lists every question with its answer. The 58 openVA-derived symptoms have their own statements ("the fever lasted more than 8.8 days"); sex and age columns are dropped (the demographics line has them) |
+| Selection | the A6 rule inside each fit: the rule with the highest agreement on the selection folds among rules whose resampled CSMF accuracy is within 5 points of the comparator's (the best of P1–P3 on the same development records, from their stored out-of-fold sets; `va/select_a6.py`). No rule passes → the rule with the highest CSMF accuracy, and the log says so |
+| Out-of-fold set | each selection fold predicted by the rule chosen on the other selection folds; the outer prediction by the rule chosen on all of the fit's development records |
+| Cost | every record is asked once per rule and cached, so selection is bookkeeping after the two passes |
+| No narrative | asked anyway; the narrative line says none was recorded |
+| Record | `prompted.json` beside the run: configuration, prompt text, a sample user message per rule filled from a **fabricated** record (`SAMPLE_RECORD`, no real death behind it), the comparator constraints, per-fit counts and the rule chosen; `selection.json` with each fit's agreement and CSMF per rule and its pick |
+
+Why `trains=True`: the arm fits nothing, but it chooses between two configurations on labelled
+development records, and a choice made on labels is a fit — the runner must hand it labels and
+selection folds and build its out-of-fold set as it does for P3 and P4.1. It stays A6, not A5:
+A5 is defined by no learning of any kind.
 
 ## P3: the supervised baseline on the coded responses (built 2026-09-17)
 

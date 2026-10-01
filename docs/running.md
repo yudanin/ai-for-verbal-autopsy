@@ -61,6 +61,7 @@ Times are on the 5,650-record PHMRC file, on a 12-core Mac. ✅ means measured e
 | P2 | ~3–4 h | worktree | 31 engine fits at a 40,000 base chain, 1 draw in 5 kept, each extending its own chain; one inner fold failing refuses the run |
 | P4.1 | ~2–4 h with `--jobs 8`, **estimated, not measured** | main + PYTHONPATH | an embedding pass first, then 2,000 fits |
 | P5 | 87 min for the whole run (measured 2026-09-30, prompt v1, 16 requests in flight on one A100; about $2.50 of GPU) | worktree | one request per narrated record, on a rented GPU; the OOF pass costs nothing (cache); more requests in flight should cut the time |
+| P6.2.1 | about 2 × P5 (one pass per verbalisation rule, V1 and V3), **estimated**; longer prompts, same output budget | worktree | the rule is chosen inside each fit from the cached answers; the OOF sets and the holdout model's selection cost nothing more |
 
 Run them in that order: the cheap and certain ones first. **Do not run P2 at the same time as P3 or
 P4.1** — P2 is a Java sampler, the others would be holding 8 cores, and both sides would suffer.
@@ -139,6 +140,19 @@ For P1 and P2 the inner lines read `outer-0/inner-3: fitting on 2892 records for
 set, inner fit 4 of 5`. A line names counts, times and fold ids, never a record. Each P3 and P4.1
 fit also records its own wall-clock in `selection.json` (`seconds`: the selection and the refit),
 and the viewer shows it as a "Minutes" column in the selection table.
+
+### P6.2.1 — data-level fusion on the coded questionnaire
+
+The same pod and environment as P5. The codebook is required: the question texts come from it.
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --arm p6.2.1 --rule V1 --data "$DATA" --label-space phmrc_adult_gs34 --codebook "$PACK/harness_export/out/phmrc_harness_codebook.csv" --n 5
+cd "$WT" && ./.venv/bin/python -m va.cli run p6.2.1 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --codebook "$PACK/harness_export/out/phmrc_harness_codebook.csv" --results "$RESULTS"
+```
+
+`--rules V1 V3` (the default) names the rules the A6 rule chooses between; the comparator
+constraint comes from the P1, P2 and P3 runs stored under the same fold file, and the command
+says which it found. The run writes `prompted.json` and `selection.json` beside the stored run.
 
 ### P5 — the prompted model
 

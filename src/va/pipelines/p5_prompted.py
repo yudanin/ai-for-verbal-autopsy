@@ -196,30 +196,49 @@ class PromptedLLM(Pipeline):
             else:
                 asked.append((i, r, str(text)))
         stage_name = f"{fold_id or 'fit'} {stage.value}"
-        if asked:
-            self._say(f"{stage_name}: asking the model for {len(asked)} records")
-            done = 0
-            next_mark = 10
-            started = time.perf_counter()
-            with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
-                for i, listed in pool.map(lambda item: (item[0], self._answer(*item[1:])), asked):
-                    if listed is not None:
-                        probs[i] = _vector(listed, self.label_space)
-                    done += 1
-                    percent = done * 100 // len(asked)
-                    if percent >= next_mark:
-                        elapsed = time.perf_counter() - started
-                        left = elapsed * (len(asked) - done) / done
-                        self._say(
-                            f"{stage_name}: {done} of {len(asked)} answers ({percent}%), "
-                            f"{elapsed / 60:.1f} min so far, about {left / 60:.0f} min left"
-                        )
-                        next_mark = (percent // 10 + 1) * 10
+        messages = [(i, r, self.prompt.user(text)) for i, r, text in asked]
+        self._answer_rows(messages, probs, stage_name)
         return PredictionSet(
             record_ids=ids, probs=probs, provenance=self.provenance(stage, fold_id)
         )
 
-    def _answer(self, record_id: str, narrative: str) -> dict[str, float] | None:
+    def _answer_rows(
+        self,
+        messages: Sequence[tuple[int, str, str]],
+        probs: np.ndarray,
+        stage_name: str,
+        *,
+        inputs_hash: str = "",
+    ) -> None:
+        """Ask ``(row, record id, user message)`` items, writing each answer's vector into
+        ``probs[row]`` and leaving the row as it is when there is no complete answer."""
+        if not messages:
+            return
+        self._say(f"{stage_name}: asking the model for {len(messages)} records")
+        done = 0
+        next_mark = 10
+        started = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
+            for i, listed in pool.map(
+                lambda item: (item[0], self._answer(item[1], item[2], inputs_hash=inputs_hash)),
+                messages,
+            ):
+                if listed is not None:
+                    probs[i] = _vector(listed, self.label_space)
+                done += 1
+                percent = done * 100 // len(messages)
+                if percent >= next_mark:
+                    elapsed = time.perf_counter() - started
+                    left = elapsed * (len(messages) - done) / done
+                    self._say(
+                        f"{stage_name}: {done} of {len(messages)} answers ({percent}%), "
+                        f"{elapsed / 60:.1f} min so far, about {left / 60:.0f} min left"
+                    )
+                    next_mark = (percent // 10 + 1) * 10
+
+    def _answer(
+        self, record_id: str, user: str, *, inputs_hash: str = ""
+    ) -> dict[str, float] | None:
         """The listed causes for one record: from the cache, or from the backend, retried once
         with the larger budget when cut off. ``None`` when no complete answer was obtained."""
         key = CacheKey(
@@ -230,13 +249,14 @@ class PromptedLLM(Pipeline):
             decoding=self.decoding,
             record_id=record_id,
             repeat=self.repeat,
+            inputs_hash=inputs_hash,
         )
         cached = self.cache.get(key)
         if cached is not None and cached.final is not None:
             self.stats.cached += 1
             replies = [Reply(**reply) for reply in cached.replies]
         else:
-            replies = self._ask(narrative)
+            replies = self._ask(user)
             self.cache.put(key, replies)
         self.stats.asked += 1
         final = replies[-1]
@@ -250,8 +270,7 @@ class PromptedLLM(Pipeline):
             return None
         return listed
 
-    def _ask(self, narrative: str) -> list[Reply]:
-        user = self.prompt.user(narrative)
+    def _ask(self, user: str) -> list[Reply]:
         replies = []
         for budget in (self.decoding.max_tokens, self.decoding.retry_max_tokens):
             try:

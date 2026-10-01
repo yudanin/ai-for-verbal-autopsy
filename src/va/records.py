@@ -28,13 +28,15 @@ import numpy as np
 from va.folds import PUBLIC_LABEL_SPACES, FoldAssignment
 from va.ingest import Dataset
 from va.llm import AnswerCache, CacheKey, Decoding, parse_answer
+from va.report import prompted_record_path
 from va.store import find_arm_runs, load_arm_run
 
 #: The format of a records file, which the viewer page checks.
 RECORDS_FORMAT = "va-records-1"
 
-#: The arms whose answers the table can show: those that write a ``p5.json`` beside the run.
-PROMPTED_ARMS = frozenset({"P5"})
+#: The arms whose answers the table can show: those that write a prompted run record beside
+#: the run (``p5.json`` or ``prompted.json``).
+PROMPTED_ARMS = frozenset({"P5", "P6.2.1", "P6.2.2"})
 
 #: How an answer went. The page filters on these words.
 ANSWERED = "answered"
@@ -77,7 +79,7 @@ def record_tables(
     check_records_allowed(dataset)
     tables = {}
     for model_id, directory in sorted(find_arm_runs(results, assignment.hash).items()):
-        if model_id not in PROMPTED_ARMS or not (directory / "p5.json").exists():
+        if model_id not in PROMPTED_ARMS or prompted_record_path(directory) is None:
             continue
         table = record_table(directory, dataset, assignment, cache=cache)
         tables[table["config_hash"]] = table
@@ -97,18 +99,27 @@ def record_table(
     directory = Path(directory)
     label_space = dataset.label_space
     run = load_arm_run(directory, label_space)
-    log = json.loads((directory / "p5.json").read_text(encoding="utf-8"))
+    record_path = prompted_record_path(directory)
+    if record_path is None:
+        raise RecordsError(f"{directory} holds no prompted arm's run record")
+    log = json.loads(record_path.read_text(encoding="utf-8"))
     config = log.get("config") or {}
+    # A fusion run's answers are keyed by the verbalisation rule each fit chose.
+    rule_hashes = {
+        rule["rule"]: rule["hash"] for rule in (config.get("verbalisation") or {}).get("rules", [])
+    }
+    chosen_by_fit = {fit.get("fold_id"): fit.get("chosen") for fit in log.get("fits") or []}
     decoding = Decoding(**(config.get("decoding") or {}))
     prompt_hash = (config.get("prompt") or {}).get("hash", "")
     by_id = {record.record_id: record for record in dataset.records}
     causes = label_space.causes
 
-    scored = [(f"outer-{k}", predictions) for k, predictions in enumerate(run.outer)]
+    scored = [(f"outer-{k}", f"outer-{k}", predictions) for k, predictions in enumerate(run.outer)]
     if run.holdout is not None:
-        scored.append(("holdout", run.holdout))
+        scored.append(("holdout", "holdout-model", run.holdout))
     rows = []
-    for fold_id, predictions in scored:
+    for fold_id, fit_id, predictions in scored:
+        inputs_hash = rule_hashes.get(chosen_by_fit.get(fit_id) or "", "")
         for i, record_id in enumerate(predictions.record_ids):
             record = by_id.get(record_id)
             if record is None or record.physician_cause is None:
@@ -120,10 +131,12 @@ def record_table(
                 schema_hash=str(config.get("schema_hash", "")),
                 decoding=decoding,
                 record_id=record_id,
+                inputs_hash=inputs_hash,
             )
-            rows.append(
-                _row(record, fold_id, predictions.probs[i], causes, cache.get(key), label_space)
-            )
+            row = _row(record, fold_id, predictions.probs[i], causes, cache.get(key), label_space)
+            if rule_hashes:
+                row["rule"] = chosen_by_fit.get(fit_id)
+            rows.append(row)
     rows.sort(key=lambda row: row["record_id"])
     return {
         "model_id": run.model_id,
