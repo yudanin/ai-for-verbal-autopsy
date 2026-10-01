@@ -443,6 +443,23 @@ cache, fallbacks, the run record and the selection log — is P6.2.1's. A win of
 P6.2.1 measures what the raw values add over the binarised symptoms; neither arm's comparison
 with P3 changes.
 
+**The first run** (2026-10-01, prompt v1, rules R1 and R3, 138 minutes at 48 requests in flight;
+config hash `08b68dfd9a613157`): **R3 was chosen in every fit** — narrowly on agreement
+(0.368–0.378 against R1's 0.362–0.370) and clearly on CSMF accuracy (0.666–0.668 against
+R1's 0.638–0.646; the constraint was 0.598–0.601), with R1 picked on two of the thirty selection
+folds. R3 also failed most of any rule so far: 9.1% of records cut off at the 2,000-token budget
+(R1: 4.5%, the fewest). Development-fold agreement **0.373**: above P5's 0.354, below P6.2.1's
+0.385 — the raw values did not add to what the binarised symptoms gave the model — and well
+below P3's 0.483. Development numbers only; nothing is frozen.
+
+**Where the reasoning went.** Under both P6.2 arms the model left the `reasoning` field empty
+in 39–59% of its answers (P5: 1%) and wrote a long `rationale` instead (median ~165 words
+against ~45 when the reasoning is present); those answers were *more* often right (top-1 0.41–0.43
+against 0.34–0.39), so it is a change of where the thinking is written, not a loss of it. The
+schema requires the key, not its length. A prompt v2 would either require a minimum length for
+`reasoning` in the schema or merge the two fields; the records table shows the rationale, so the
+thinking is on view either way.
+
 Why `trains=True`: the arm fits nothing, but it chooses between two configurations on labelled
 development records, and a choice made on labels is a fit — the runner must hand it labels and
 selection folds and build its out-of-fold set as it does for P3 and P4.1. It stays A6, not A5:
