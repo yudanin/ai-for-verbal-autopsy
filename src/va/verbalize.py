@@ -309,6 +309,10 @@ class Verbaliser:
                 lines.extend(self._statement(q, a) for q, a in members)
         return "\n".join(lines)
 
+    def questionnaire_of(self, record: Any) -> str:
+        """The QUESTIONNAIRE block for a dataset record (its harness answers)."""
+        return self.questionnaire(record.answers)
+
     def _sections(self, answers: Sequence[str]) -> list[tuple[str, list[tuple[str, str]]]]:
         """``(title, [(question, answer), …])`` per section, questionnaire order inside each;
         a column that belongs to no section goes under :data:`OTHER_SECTION`."""
@@ -354,6 +358,252 @@ def demographics_line(*, sex: str, age_years: float | None, site: str) -> str:
     age = "unknown age" if age_years is None else f"{int(age_years)}-year-old"
     who = f"{age} {sex}".strip() if sex else age
     return f"DEMOGRAPHICS: {who}, site {site}." if site else f"DEMOGRAPHICS: {who}."
+
+
+# -- the raw questionnaire (P6.2.2) ------------------------------------------------------------
+
+#: The two pinned rules over the raw questionnaire. R1 states the answers that carry
+#: information: every *yes*, every number above zero with its unit, every category given, every
+#: short text; *no*, zero, "don't know", "refused" and blanks are left out. R3 states every
+#: question with its answer as given.
+RAW_POSITIVES = "R1"
+RAW_FULL = "R3"
+RAW_RULES = (RAW_POSITIVES, RAW_FULL)
+
+RAW_ANSWER_WORDS = {
+    "Yes": "yes",
+    "No": "no",
+    "Don't Know": "not known",
+    "Refused to Answer": "not answered",
+    "": "not asked",
+}
+
+
+@dataclass(frozen=True)
+class RawQuestion:
+    """One raw column as the raw codebook describes it: text, type and unit."""
+
+    variable: str
+    question: str
+    kind: str  # "yes/no", "number", "category", "text"
+    unit: str = ""
+
+
+def read_raw_codebook(path: str | Path) -> tuple[RawQuestion, ...]:
+    """The raw export's codebook: ``variable, question, type, unit``, in questionnaire order."""
+    path = Path(path)
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as fh:
+            rows = list(csv.DictReader(fh))
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        raise VerbaliseError(f"cannot read the raw codebook {path}: {exc}") from exc
+    needed = {"variable", "question", "type", "unit"}
+    if not rows or not needed <= set(rows[0]):
+        raise VerbaliseError(f"{path} is not a raw codebook with columns {sorted(needed)}")
+    questions = tuple(
+        RawQuestion(
+            r["variable"], r["question"].strip(), r["type"].strip(), (r["unit"] or "").strip()
+        )
+        for r in rows
+    )
+    bad = [q.variable for q in questions if q.kind not in ("yes/no", "number", "category", "text")]
+    if bad:
+        raise VerbaliseError(f"unknown question type(s) in {path}: {bad[:5]}")
+    return questions
+
+
+def read_raw_answers(
+    path: str | Path, questions: Sequence[RawQuestion]
+) -> dict[str, dict[str, str]]:
+    """``record id -> {variable: value}`` from the raw export: ``sid`` plus the codebook's
+    columns."""
+    path = Path(path)
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as fh:
+            reader = csv.DictReader(fh)
+            missing = [q.variable for q in questions if q.variable not in (reader.fieldnames or [])]
+            if "sid" not in (reader.fieldnames or []) or missing:
+                raise VerbaliseError(
+                    f"{path} lacks 'sid' or {len(missing)} codebook column(s): {missing[:5]}"
+                )
+            table = {
+                row["sid"]: {q.variable: row[q.variable].strip() for q in questions}
+                for row in reader
+            }
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        raise VerbaliseError(f"cannot read the raw answers {path}: {exc}") from exc
+    return table
+
+
+def duration_text(value: str, unit: str) -> str:
+    """A number as the family would say it: days become hours or minutes below a day, months
+    above two months; other units keep their name."""
+    try:
+        number = float(value)
+    except ValueError:
+        return value
+    if unit != "days":
+        plain = f"{number:g}"
+        return f"{plain} {unit}".strip()
+    if number >= 60:
+        return f"{number:g} days (about {number / 30:.0f} months)"
+    if number >= 1:
+        return f"{number:g} days" if number != 1 else "1 day"
+    hours = number * 24
+    if hours >= 1:
+        return f"about {hours:.0f} hour{'s' if round(hours) != 1 else ''}"
+    return f"about {hours * 60:.0f} minutes"
+
+
+@dataclass(frozen=True)
+class RawVerbaliser:
+    """One pinned rule over the raw questionnaire, with the per-record answers it reads."""
+
+    rule: str
+    questions: tuple[RawQuestion, ...]
+    answers: Mapping[str, Mapping[str, str]]
+
+    def __post_init__(self) -> None:
+        if self.rule not in RAW_RULES:
+            raise VerbaliseError(
+                f"unknown raw verbalisation rule {self.rule!r}; use one of {RAW_RULES}"
+            )
+        if not self.questions:
+            raise VerbaliseError("the raw codebook names no questions")
+
+    @property
+    def hash(self) -> str:
+        """Over the rule and the codebook (texts, types, units) — not over the answers."""
+        payload = {
+            "rule": self.rule,
+            "sections": [*SECTIONS, ("", OTHER_SECTION)],
+            "questions": [[q.variable, q.question, q.kind, q.unit] for q in self.questions],
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()[:16]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"rule": self.rule, "hash": self.hash, "questions": len(self.questions)}
+
+    def check_covers(self, record_ids: Sequence[str]) -> None:
+        missing = [r for r in record_ids if r not in self.answers]
+        if missing:
+            raise VerbaliseError(
+                f"{len(missing)} record(s) have no raw questionnaire row: {missing[:5]}"
+            )
+
+    def questionnaire_of(self, record: Any) -> str:
+        row = self.answers.get(record.record_id)
+        if row is None:
+            raise VerbaliseError(f"record {record.record_id!r} has no raw questionnaire row")
+        return self.questionnaire(row)
+
+    def questionnaire(self, row: Mapping[str, str]) -> str:
+        lines = []
+        if self.rule == RAW_POSITIVES:
+            lines.append(
+                "QUESTIONNAIRE (the family's answers to a fixed list of questions; only the "
+                "answers that carry information are listed — yes answers, durations and amounts "
+                "above zero, choices made, and details given):"
+            )
+            for title, members in self._sections():
+                items = [s for q in members if (s := self._positive(q, row.get(q.variable, "")))]
+                if title == OTHER_SECTION and not items:
+                    continue
+                lines.append(f"- {title}: " + ("; ".join(items) + "." if items else "none."))
+        else:
+            lines.append(
+                "QUESTIONNAIRE (the family's answers to a fixed list of questions, as given):"
+            )
+            for title, members in self._sections():
+                if title == OTHER_SECTION and not members:
+                    continue
+                lines.append(f"[{title}]")
+                lines.extend(self._full(q, row.get(q.variable, "")) for q in members)
+        return "\n".join(lines)
+
+    def _sections(self) -> list[tuple[str, list[RawQuestion]]]:
+        groups: list[tuple[str, list[RawQuestion]]] = [(t, []) for _, t in SECTIONS]
+        other: list[RawQuestion] = []
+        for q in self.questions:
+            for (prefix, _), (_, members) in zip(SECTIONS, groups, strict=True):
+                if q.variable.startswith(prefix):
+                    members.append(q)
+                    break
+            else:
+                other.append(q)
+        return [*groups, (OTHER_SECTION, other)]
+
+    @staticmethod
+    def _text(q: RawQuestion) -> str:
+        return q.question.replace("[name]", "the deceased").rstrip("?").rstrip(".").strip()
+
+    def _positive(self, q: RawQuestion, value: str) -> str | None:
+        """The statement an informative answer makes under R1; ``None`` when it makes none."""
+        text = self._text(q)
+        if q.kind == "yes/no":
+            return text if value == "Yes" else None
+        if q.kind == "number":
+            try:
+                number = float(value)
+            except ValueError:
+                return None
+            return f"{text}: {duration_text(value, q.unit)}" if number > 0 else None
+        if value in RAW_ANSWER_WORDS:
+            return None
+        return f"{text}: {value}"
+
+    def _full(self, q: RawQuestion, value: str) -> str:
+        text = self._text(q)
+        if q.kind == "number":
+            if value == "":
+                return f"{text}: not asked"
+            try:
+                return f"{text}: {duration_text(value, q.unit)}"
+            except ValueError:
+                return f"{text}: {value}"
+        return f"{text}: {RAW_ANSWER_WORDS.get(value, value)}"
+
+
+#: Fabricated raw answers for the sample prompt (the same invented death as SAMPLE_RECORD).
+SAMPLE_RAW_ANSWERS: dict[str, str] = {
+    "a1_01_10": "Yes",
+    "a2_01": "14",
+    "a2_02": "Yes",
+    "a2_03": "10",
+    "a2_04": "Moderate",
+    "a2_05": "On and Off",
+    "a2_32": "Yes",
+    "a2_33": "12",
+    "a2_36": "Yes",
+    "a2_37": "5",
+    "a2_38": "Continuous",
+    "a2_39_1": "Lying",
+    "a2_40": "Yes",
+    "a4_01": "No",
+    "a5_01_8": "Yes",
+}
+
+
+def sample_raw_prompt(verbaliser: RawVerbaliser) -> str:
+    """The user message for the fabricated record under a raw rule: fabricated data only."""
+    row = {
+        q.variable: SAMPLE_RAW_ANSWERS.get(q.variable, "No" if q.kind == "yes/no" else "")
+        for q in verbaliser.questions
+    }
+    return "\n".join(
+        [
+            demographics_line(
+                sex=SAMPLE_RECORD["sex"],
+                age_years=SAMPLE_RECORD["age_years"],
+                site=SAMPLE_RECORD["site"],
+            ),
+            verbaliser.questionnaire(row),
+            "NARRATIVE:",
+            narrative_text(SAMPLE_RECORD["narrative"]),
+        ]
+    )
 
 
 #: A fabricated record for the sample prompt shown on the run viewer: no real death behind it.

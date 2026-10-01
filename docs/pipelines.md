@@ -430,6 +430,19 @@ agreement 0.385, 3 points above P5's 0.354 on the same records, with the best re
 accuracy of any arm so far (0.676); still well below P3's 0.483, the comparator the
 pre-registered H1 test reads. Development numbers only; the rules and the prompt are not frozen.
 
+### P6.2.2: the same arm on the raw questionnaire (built 2026-10-01)
+
+`va run p6.2.2` with `--raw-answers` and `--raw-codebook` ([running.md](running.md)). The
+structured input is the raw PHMRC questionnaire from a side table the data pack exports
+(`p6-2-2-raw-questionnaire`): 162 columns as the family answered them — durations in days,
+categories, counts and the short "other, specify" texts — rather than the 166 binarised
+symptoms. Rules **R1** (the informative answers: every *yes*, every amount above zero with its
+unit, every choice, every text) and **R3** (every question with its answer as given); the A6
+rule chooses between them exactly as for P6.2.1. Everything else — prompt, model, decoding,
+cache, fallbacks, the run record and the selection log — is P6.2.1's. A win of P6.2.2 over
+P6.2.1 measures what the raw values add over the binarised symptoms; neither arm's comparison
+with P3 changes.
+
 Why `trains=True`: the arm fits nothing, but it chooses between two configurations on labelled
 development records, and a choice made on labels is a fit — the runner must hand it labels and
 selection folds and build its out-of-fold set as it does for P3 and P4.1. It stays A6, not A5:

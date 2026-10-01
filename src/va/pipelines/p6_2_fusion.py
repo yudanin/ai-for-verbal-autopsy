@@ -49,7 +49,14 @@ from va.pipelines.base import (
 )
 from va.pipelines.p5_prompted import PromptedLLM, _hash
 from va.select_a6 import CSMF_MARGIN, Constraint, constraint_passes, csmf_resampled
-from va.verbalize import Verbaliser, demographics_line, narrative_text, sample_prompt
+from va.verbalize import (
+    RawVerbaliser,
+    Verbaliser,
+    demographics_line,
+    narrative_text,
+    sample_prompt,
+    sample_raw_prompt,
+)
 
 #: The selection log calls every rule a candidate of this family.
 FAMILY = "verbalisation"
@@ -76,7 +83,7 @@ class DataLevelFusion(PromptedLLM):
         backend: ChatBackend,
         prompt: Prompt,
         cache: AnswerCache,
-        verbalisers: Sequence[Verbaliser],
+        verbalisers: Sequence[Verbaliser | RawVerbaliser],
         constraints: Mapping[str, Constraint] | None = None,
         csmf_margin: float = CSMF_MARGIN,
         model: str = DEFAULT_MODEL,
@@ -137,7 +144,10 @@ class DataLevelFusion(PromptedLLM):
 
     def sample_prompts(self) -> dict[str, str]:
         """The user message each rule writes for the fabricated sample record — no real data."""
-        return {rule: sample_prompt(v) for rule, v in self.verbalisers.items()}
+        return {
+            rule: sample_raw_prompt(v) if isinstance(v, RawVerbaliser) else sample_prompt(v)
+            for rule, v in self.verbalisers.items()
+        }
 
     # -- lifecycle ---------------------------------------------------------------
 
@@ -246,7 +256,7 @@ class DataLevelFusion(PromptedLLM):
     def _predict_rule(self, data: Any, rule: str, stage_name: str) -> np.ndarray:
         """Every record of ``data`` answered under one rule: a uniform row where no answer."""
         verbaliser = self.verbalisers[rule]
-        if tuple(data.questions) != verbaliser.questions:
+        if isinstance(verbaliser, Verbaliser) and tuple(data.questions) != verbaliser.questions:
             raise PipelineError(
                 f"{self.id}: the data's questions differ from the ones rule {rule} was built on"
             )
@@ -258,7 +268,7 @@ class DataLevelFusion(PromptedLLM):
                 demographics=demographics_line(
                     sex=record.sex, age_years=record.age_years, site=record.site
                 ),
-                questionnaire=verbaliser.questionnaire(record.answers),
+                questionnaire=verbaliser.questionnaire_of(record),
                 narrative=narrative_text(record.narrative),
             )
             messages.append((i, record.record_id, user))
@@ -289,4 +299,29 @@ class DataLevelFusion(PromptedLLM):
         return max(self.verbalisers, key=lambda rule: scores[rule]["csmf_resampled"]), True
 
 
-__all__ = ["FAMILY", "DataLevelFusion", "_hash"]
+class RawDataLevelFusion(DataLevelFusion):
+    """P6.2.2: the raw PHMRC questionnaire — durations, categories, counts and short texts as
+    the family gave them — verbalised with the narrative. Same prompt, model, decoding and
+    selection as P6.2.1; the structured input is the raw export, not the binarised symptoms."""
+
+    id = "P6.2.2"
+    version = "0.1.0"
+    capabilities = Capabilities(
+        trains=True,
+        is_conventional=False,
+        consumes=frozenset({STRUCTURED, NARRATIVE}),
+        notes="Data-level fusion on the raw questionnaire: the family's answers as given, "
+        "written as text under a pinned rule, with the narrative, in one prompt. The only "
+        "learning is the choice of rule, made on the selection folds by the A6 rule.",
+    )
+
+    def config(self) -> dict[str, Any]:
+        base = super().config()
+        base["inputs"] = (
+            "demographics (age, sex, site), the raw questionnaire verbalised, and the narrative"
+        )
+        base["verbalisation"]["source"] = "raw questionnaire (export codebook)"
+        return base
+
+
+__all__ = ["FAMILY", "DataLevelFusion", "RawDataLevelFusion", "_hash"]

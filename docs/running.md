@@ -61,6 +61,7 @@ Times are on the 5,650-record PHMRC file, on a 12-core Mac. ✅ means measured e
 | P2 | ~3–4 h | worktree | 31 engine fits at a 40,000 base chain, 1 draw in 5 kept, each extending its own chain; one inner fold failing refuses the run |
 | P4.1 | ~2–4 h with `--jobs 8`, **estimated, not measured** | main + PYTHONPATH | an embedding pass first, then 2,000 fits |
 | P5 | 87 min for the whole run (measured 2026-09-30, prompt v1, 16 requests in flight on one A100; about $2.50 of GPU) | worktree | one request per narrated record, on a rented GPU; the OOF pass costs nothing (cache); more requests in flight should cut the time |
+| P6.2.2 | about P6.2.1's time (two passes, R1 and R3), **estimated**; R3 prompts are the longest in the project | worktree | as P6.2.1 |
 | P6.2.1 | 124 min for the whole run (measured 2026-10-01: V1 and V3 passes, 48 requests in flight on one A100; about $3.30 of GPU) | worktree | the rule is chosen inside each fit from the cached answers; the OOF sets and the holdout model's selection cost nothing more |
 
 Run them in that order: the cheap and certain ones first. **Do not run P2 at the same time as P3 or
@@ -153,6 +154,16 @@ cd "$WT" && ./.venv/bin/python -m va.cli run p6.2.1 --data "$DATA" --label-space
 `--rules V1 V3` (the default) names the rules the A6 rule chooses between; the comparator
 constraint comes from the P1, P2 and P3 runs stored under the same fold file, and the command
 says which it found. The run writes `prompted.json` and `selection.json` beside the stored run.
+
+### P6.2.2 — data-level fusion on the raw questionnaire
+
+Needs the raw export (`harness_export/export_phmrc_raw_for_p6_2_2.py` in the data pack writes
+`out/phmrc_raw_questionnaire.csv`, `out/phmrc_raw_codebook.csv` and `out/raw_manifest.yaml`).
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --arm p6.2.2 --rule R1 --data "$DATA" --label-space phmrc_adult_gs34 --raw-answers "$PACK/harness_export/out/phmrc_raw_questionnaire.csv" --raw-codebook "$PACK/harness_export/out/phmrc_raw_codebook.csv" --n 5
+cd "$WT" && ./.venv/bin/python -m va.cli run p6.2.2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --raw-answers "$PACK/harness_export/out/phmrc_raw_questionnaire.csv" --raw-codebook "$PACK/harness_export/out/phmrc_raw_codebook.csv" --results "$RESULTS" --concurrency 48
+```
 
 ### P5 — the prompted model
 

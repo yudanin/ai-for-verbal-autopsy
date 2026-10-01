@@ -130,6 +130,29 @@ P6.1 or P6.2 exists.
 Not yet frozen: the rules and the prompt are developed on `--stage oof`; the freeze records the
 config hash here, as for P5.
 
+### `p6-2-2-raw-questionnaire` — P6.2.2 reads the raw PHMRC answers through a side table, under rules R1 and R3
+
+**2026-10-01.** The second arm of P6.2 (`p6-2-verbalisation-v1`) reads the questionnaire as the
+family answered it. A new export in the data pack, `harness_export/export_phmrc_raw_for_p6_2_2.py`,
+writes a side table keyed by `sid` with the 162 raw columns of sections a1–a5, values verbatim
+(110 yes/no, 29 numbers — IHME's derived durations, in days — 19 categories, 4 short "other,
+specify" texts), with a codebook naming each column's question, type and unit, and a manifest
+with input and output hashes. The guards of the first export hold: never `word_*`, `gs_*`, `g*`,
+`a6_*` or `a7_*`; the script refuses any other column. The harness data file is unchanged — the
+arm takes the side table through `--raw-answers` and `--raw-codebook` and checks it covers every
+labelled record — so the fold file, the loader and every other arm are untouched.
+
+Two pinned rules (`RawVerbaliser`, hashed over the rule and the codebook, not the answers):
+**R1** states the answers that carry information — every *yes*, every number above zero with
+its unit, every category chosen, every short text; *no*, zero, "don't know", "refused" and
+blanks are left out — and **R3** states every question with its answer as given. Durations are
+written as the family would say them (90 days as "90 days (about 3 months)", 0.0417 days as
+"about 1 hour"). The "other, specify" texts are included: they are the family's words, like the
+narrative, and are what P6.2.2 exists to read; the first export dropped them only because openVA
+codes any text as *yes*. On the joined file R1 runs to a median of ~280 words and R3 to ~1,470;
+the worst prompt is ~2,300 words, inside the window. Same prompt, decoding, selection rule and
+fallbacks as P6.2.1; the sample prompt on the viewer is filled from the same fabricated death.
+
 ### `p6-2-prompt-v1` — the P6.2 prompt is P5's with the questionnaire added
 
 **2026-10-01.** `prompts/p6_2_v1.txt` (hash `ad360b7dad55d47a` with the `phmrc_adult_gs34`

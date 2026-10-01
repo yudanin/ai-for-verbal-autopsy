@@ -39,10 +39,19 @@ from va.llm import (
 from va.paths import REPO_ROOT, InsideRepositoryError
 from va.pipelines.base import FitContext, PipelineError
 from va.pipelines.p5_prompted import PromptedLLM
-from va.pipelines.p6_2_fusion import DataLevelFusion
+from va.pipelines.p6_2_fusion import DataLevelFusion, RawDataLevelFusion
 from va.select_a6 import comparator_constraints
 from va.store import find_arm_runs, save_arm_run
-from va.verbalize import RULES, VerbaliseError, Verbaliser, read_question_texts
+from va.verbalize import (
+    RAW_RULES,
+    RULES,
+    RawVerbaliser,
+    VerbaliseError,
+    Verbaliser,
+    read_question_texts,
+    read_raw_answers,
+    read_raw_codebook,
+)
 
 #: The prompt a run uses unless told otherwise. Its hash is what a run records.
 DEFAULT_PROMPT = REPO_ROOT / "prompts" / "p5_v1.txt"
@@ -84,6 +93,23 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
         "--overwrite", action="store_true", help="replace a stored run of the same configuration"
     )
 
+    p622 = run_sub.add_parser(
+        "p6.2.2",
+        help="P6.2.2: the raw questionnaire verbalised, with the narrative, in one prompt",
+    )
+    _common(p622, folds=True, fusion=True, raw=True)
+    p622.add_argument("--results", required=True, help="the result store's root folder")
+    p622.add_argument(
+        "--rules",
+        nargs="+",
+        default=list(RAW_RULES),
+        choices=list(RAW_RULES),
+        help=f"the raw verbalisation rules to choose between (default {' '.join(RAW_RULES)})",
+    )
+    p622.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run of the same configuration"
+    )
+
     llm = sub.add_parser("llm", help="the prompted model behind P5: check, smoke-test, repeat")
     llm_sub = llm.add_subparsers(dest="llm_command", required=True)
     check = llm_sub.add_parser(
@@ -97,11 +123,19 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
     _common(smoke, folds=False)
     smoke.add_argument("--n", type=int, default=5, help="how many labelled records (default 5)")
     smoke.add_argument(
-        "--arm", default="p5", choices=["p5", "p6.2.1"], help="which prompted arm (default p5)"
+        "--arm",
+        default="p5",
+        choices=["p5", "p6.2.1", "p6.2.2"],
+        help="which prompted arm (default p5)",
     )
     smoke.add_argument(
-        "--rule", default=RULES[0], choices=list(RULES), help="p6.2.1: the verbalisation rule"
+        "--rule",
+        default=None,
+        choices=[*RULES, *RAW_RULES],
+        help="p6.2.1: V1 or V3 (default V1); p6.2.2: R1 or R3 (default R1)",
     )
+    smoke.add_argument("--raw-answers", help="p6.2.2: the raw questionnaire export")
+    smoke.add_argument("--raw-codebook", help="p6.2.2: the raw export's codebook")
 
     repeat = llm_sub.add_parser(
         "repeat",
@@ -122,16 +156,25 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
     )
 
 
-def _common(parser: argparse.ArgumentParser, *, folds: bool, fusion: bool = False) -> None:
+def _common(
+    parser: argparse.ArgumentParser, *, folds: bool, fusion: bool = False, raw: bool = False
+) -> None:
     parser.add_argument("--data", required=True, help="the data file")
     parser.add_argument("--label-space", required=True, help="label space id")
     if folds:
         parser.add_argument("--folds", required=True, help="the fold file")
     parser.add_argument(
         "--codebook",
-        required=fusion,
-        help="the data file's codebook; the fusion arm reads the question texts from it",
+        required=fusion and not raw,
+        help="the data file's codebook; P6.2.1 reads the question texts from it",
     )
+    if raw:
+        parser.add_argument(
+            "--raw-answers", required=True, help="the raw questionnaire export (sid + columns)"
+        )
+        parser.add_argument(
+            "--raw-codebook", required=True, help="the raw export's codebook (texts, types, units)"
+        )
     default_prompt = DEFAULT_FUSION_PROMPT if fusion else DEFAULT_PROMPT
     parser.add_argument(
         "--prompt", default=str(default_prompt), help=f"prompt file (default {default_prompt.name})"
@@ -159,7 +202,7 @@ def dispatch(args: argparse.Namespace, progress: Callable[[str], None]) -> int |
     """Run the command the arguments name, or ``None`` when they name another command."""
     if args.command == "run" and args.arm == "p5":
         return run_p5(args, progress)
-    if args.command == "run" and args.arm == "p6.2.1":
+    if args.command == "run" and args.arm in ("p6.2.1", "p6.2.2"):
         return run_p6_2(args, progress)
     if args.command == "llm" and args.llm_command == "check":
         return llm_check(args)
@@ -242,16 +285,21 @@ def llm_smoke(args: argparse.Namespace) -> int:
     space = _load_space(args.label_space)
     if space is None:
         return 2
-    if args.arm == "p6.2.1" and args.prompt == str(DEFAULT_PROMPT):
+    fusion = args.arm in ("p6.2.1", "p6.2.2")
+    if fusion and args.prompt == str(DEFAULT_PROMPT):
         args.prompt = str(DEFAULT_FUSION_PROMPT)
+    if args.rule is None:
+        args.rule = {"p6.2.1": RULES[0], "p6.2.2": RAW_RULES[0]}.get(args.arm)
     try:
         backend = _backend()
         prompt = _prompt(args, space)
         cache = AnswerCache(args.cache)
         dataset = load_dataset(args.data, space, codebook=args.codebook)
-        if args.arm == "p6.2.1":
-            if not args.codebook:
+        if fusion:
+            if args.arm == "p6.2.1" and not args.codebook:
                 raise RunError("p6.2.1 needs --codebook for the question texts")
+            if args.arm == "p6.2.2" and not (args.raw_answers and args.raw_codebook):
+                raise RunError("p6.2.2 needs --raw-answers and --raw-codebook")
             arm = _fusion_arm(args, space, backend, prompt, cache, dataset, [args.rule])
             arm.chosen = args.rule
             arm._fitted = True
@@ -261,7 +309,7 @@ def llm_smoke(args: argparse.Namespace) -> int:
         ids = sorted(dataset.labelled_ids)[: max(1, args.n)]
         subset = dataset.subset(ids).blind()
         started = time.perf_counter()
-        if args.arm != "p6.2.1":
+        if not fusion:
             arm.fit(subset, context=FitContext(fold_id="smoke"))
         predictions = arm.predict(subset, stage=Stage.DEV, fold_id="smoke")
         seconds = time.perf_counter() - started
@@ -277,7 +325,7 @@ def llm_smoke(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     print(f"prompt {prompt.version} ({prompt.hash}); model {args.model} @ {args.revision}")
-    if args.arm == "p6.2.1":
+    if fusion:
         print(f"rule {args.rule} ({arm.verbalisers[args.rule].hash})")
     for i, record_id in enumerate(ids):
         row = predictions.probs[i]
@@ -369,9 +417,19 @@ def _fusion_arm(
     constraints: Mapping[str, Any] | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> DataLevelFusion:
-    texts = read_question_texts(args.codebook)
-    verbalisers = [Verbaliser(rule, tuple(dataset.questions), texts) for rule in rules]
-    return DataLevelFusion(
+    if args.arm == "p6.2.2":
+        questions = read_raw_codebook(args.raw_codebook)
+        answers = read_raw_answers(args.raw_answers, questions)
+        raw = [RawVerbaliser(rule, questions, answers) for rule in rules]
+        for v in raw:
+            v.check_covers(dataset.labelled_ids)
+        verbalisers: list[Any] = raw
+        cls: type[DataLevelFusion] = RawDataLevelFusion
+    else:
+        texts = read_question_texts(args.codebook)
+        verbalisers = [Verbaliser(rule, tuple(dataset.questions), texts) for rule in rules]
+        cls = DataLevelFusion
+    return cls(
         space,
         backend=backend,
         prompt=prompt,
@@ -387,8 +445,8 @@ def _fusion_arm(
 
 
 def run_p6_2(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
-    """Run P6.2.1 through every fold, choosing the verbalisation rule inside each fit by the A6
-    rule, store the run, and write its records beside it."""
+    """Run P6.2.1 or P6.2.2 through every fold, choosing the verbalisation rule inside each fit
+    by the A6 rule, store the run, and write its records beside it."""
     from va.cv import run_arm
 
     space = _load_space(args.label_space)
@@ -472,7 +530,7 @@ def run_p6_2(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
         return 1
     chosen = ", ".join(f"{arm.fold_id}: {arm.chosen}" for arm in made)
     print(
-        f"stored P6.2.1 in {directory}: {len(made)} fits, {total.asked} answers "
+        f"stored {made[0].id} in {directory}: {len(made)} fits, {total.asked} answers "
         f"({total.asked - total.cached} asked of the model, {total.cached} from the cache, "
         f"{total.retried} retried, {total.failed} failed), "
         f"{total.prompt_tokens + total.completion_tokens} tokens, {seconds / 60:.1f} min"
