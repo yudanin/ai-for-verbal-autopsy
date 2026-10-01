@@ -122,6 +122,13 @@ def test_p6_2_declares_data_level_fusion_and_hashes_its_rules(prompt, tmp_path, 
     assert set(samples) == {"V1", "V3"} and "DEMOGRAPHICS: 58-year-old female" in samples["V3"]
     with pytest.raises(PipelineError, match="same rule twice"):
         make_arm(prompt, tmp_path, dataset, rules=(FULL, FULL))
+    # P5's prompt has nowhere to put the questionnaire: refused, not silently narrative-only.
+    narrative_only = tmp_path / "p5_like.txt"
+    narrative_only.write_text(
+        "[system]\n{cause_list}\n[user]\nNarrative:\n{narrative}\n", encoding="utf-8"
+    )
+    with pytest.raises(PipelineError, match="user template carries"):
+        make_arm(load_prompt(narrative_only, SPACE.causes), tmp_path, dataset)
 
 
 def test_the_fit_chooses_the_rule_with_the_highest_agreement_and_builds_the_oof_set(
@@ -294,7 +301,18 @@ def test_va_run_p6_2_1_stores_the_run_its_record_and_its_selection_log(
     assert run["fits"][0]["csmf_resampled"]["V1"] is not None
     assert run["engine"] is None
 
-    # The smoke test under one rule.
+    # The smoke test under one rule — and without --prompt it takes the fusion prompt, not P5's.
+    smoke = [
+        "llm",
+        "smoke",
+        *common[:4],
+        "--codebook",
+        str(codebook),
+        "--cache",
+        str(tmp_path / "cache"),
+    ]
+    assert main([*smoke, "--arm", "p6.2.1", "--rule", "V1", "--n", "2"]) == 0
+    assert "prompt p6_2_v1" in capsys.readouterr().out
     assert (
         main(
             [

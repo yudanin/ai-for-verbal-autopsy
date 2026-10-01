@@ -242,6 +242,8 @@ def llm_smoke(args: argparse.Namespace) -> int:
     space = _load_space(args.label_space)
     if space is None:
         return 2
+    if args.arm == "p6.2.1" and args.prompt == str(DEFAULT_PROMPT):
+        args.prompt = str(DEFAULT_FUSION_PROMPT)
     try:
         backend = _backend()
         prompt = _prompt(args, space)

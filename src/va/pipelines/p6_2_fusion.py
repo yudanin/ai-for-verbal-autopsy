@@ -90,6 +90,12 @@ class DataLevelFusion(PromptedLLM):
             raise PipelineError(f"{self.id} needs at least one verbalisation rule")
         if len({v.rule for v in verbalisers}) != len(verbalisers):
             raise PipelineError(f"{self.id} was given the same rule twice")
+        for field in ("{demographics}", "{questionnaire}", "{narrative}"):
+            if field not in prompt.user_template:
+                raise PipelineError(
+                    f"{self.id} needs a prompt whose user template carries {field}; "
+                    f"{prompt.path} does not (P5's prompt is not P6.2's)"
+                )
         self.verbalisers = {v.rule: v for v in verbalisers}
         self.constraints = dict(constraints or {})
         self.csmf_margin = csmf_margin
