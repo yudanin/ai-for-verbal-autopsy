@@ -420,6 +420,16 @@ cache and fallbacks are P5's. P6.2.2, the same arm on the raw PHMRC questionnair
 | No narrative | asked anyway; the narrative line says none was recorded |
 | Record | `prompted.json` beside the run: configuration, prompt text, a sample user message per rule filled from a **fabricated** record (`SAMPLE_RECORD`, no real death behind it), the comparator constraints, per-fit counts and the rule chosen; `selection.json` with each fit's agreement and CSMF per rule and its pick |
 
+**The first run** (2026-10-01, prompt v1, rules V1 and V3, 124 minutes at 48 requests in flight;
+config hash `5fefd86b98c02217`): **V1 was chosen in every fit and on every selection fold** —
+on the development records V1 scored 0.378–0.391 agreement against V3's 0.367–0.377, and both
+passed the CSMF constraint with room (0.665–0.678 against P3's 0.647–0.651). V1 also failed
+less: 6.2% of records cut off at the 2,000-token budget against V3's 7.9%, and no abstentions
+under either rule (the questionnaire always gives the model something). Development-fold
+agreement 0.385, 3 points above P5's 0.354 on the same records, with the best resampled CSMF
+accuracy of any arm so far (0.676); still well below P3's 0.483, the comparator the
+pre-registered H1 test reads. Development numbers only; the rules and the prompt are not frozen.
+
 Why `trains=True`: the arm fits nothing, but it chooses between two configurations on labelled
 development records, and a choice made on labels is a fit — the runner must hand it labels and
 selection folds and build its out-of-fold set as it does for P3 and P4.1. It stays A6, not A5:

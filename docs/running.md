@@ -61,7 +61,7 @@ Times are on the 5,650-record PHMRC file, on a 12-core Mac. ✅ means measured e
 | P2 | ~3–4 h | worktree | 31 engine fits at a 40,000 base chain, 1 draw in 5 kept, each extending its own chain; one inner fold failing refuses the run |
 | P4.1 | ~2–4 h with `--jobs 8`, **estimated, not measured** | main + PYTHONPATH | an embedding pass first, then 2,000 fits |
 | P5 | 87 min for the whole run (measured 2026-09-30, prompt v1, 16 requests in flight on one A100; about $2.50 of GPU) | worktree | one request per narrated record, on a rented GPU; the OOF pass costs nothing (cache); more requests in flight should cut the time |
-| P6.2.1 | about 2 × P5 (one pass per verbalisation rule, V1 and V3), **estimated**; longer prompts, same output budget | worktree | the rule is chosen inside each fit from the cached answers; the OOF sets and the holdout model's selection cost nothing more |
+| P6.2.1 | 124 min for the whole run (measured 2026-10-01: V1 and V3 passes, 48 requests in flight on one A100; about $3.30 of GPU) | worktree | the rule is chosen inside each fit from the cached answers; the OOF sets and the holdout model's selection cost nothing more |
 
 Run them in that order: the cheap and certain ones first. **Do not run P2 at the same time as P3 or
 P4.1** — P2 is a Java sampler, the others would be holding 8 cores, and both sides would suffer.
