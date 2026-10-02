@@ -67,7 +67,13 @@ def graphql(query: str, variables: dict | None = None) -> dict:
     return payload["data"]
 
 
-def start_command(tag: str) -> str:
+#: Where the weights go: the network volume (persist across pods, 60 GB in this account) or the
+#: container disk (gone with the pod, but as large as the pod was created or edited with).
+VOLUME_DIR = "/workspace/hf"
+CONTAINER_DIR = "/hf"
+
+
+def start_command(tag: str, download_dir: str = VOLUME_DIR) -> str:
     """The container start command for a model: the arguments after the image's ``vllm serve``."""
     served = MODELS[tag]
     key = os.environ.get("VA_LLM_API_KEY")
@@ -84,7 +90,7 @@ def start_command(tag: str) -> str:
         "--api-key",
         key,
         "--download-dir",
-        "/workspace/hf",
+        download_dir,
         "--dtype",
         "bfloat16",
         "--max-model-len",
@@ -153,14 +159,17 @@ def cmd_create(tag: str, name: str, volume: str | None, gpu: str, disk: int) -> 
     print(f"serving {served.model} @ {served.revision[:8]} ({tag})")
 
 
-def cmd_serve(pod_id: str, tag: str) -> None:
+def cmd_serve(pod_id: str, tag: str, disk: int, download_dir: str) -> None:
+    """Point a pod at a model. The container is restarted with the model's image and command;
+    with ``download_dir`` on the container disk the weights go there (``disk`` GB), leaving the
+    network volume as it is."""
     served = MODELS[tag]
     variables = {
         "input": {
             "podId": pod_id,
             "imageName": served.image,
-            "dockerArgs": start_command(tag),
-            "containerDiskInGb": 80,
+            "dockerArgs": start_command(tag, download_dir),
+            "containerDiskInGb": disk,
             "volumeInGb": 0,
             "ports": f"{PORT}/http",
             "env": env_for(tag),
@@ -234,6 +243,13 @@ def main(argv: list[str] | None = None) -> int:
     sv = sub.add_parser("serve")
     sv.add_argument("pod_id")
     sv.add_argument("tag", choices=sorted(MODELS))
+    sv.add_argument("--disk", type=int, default=100, help="container disk GB (default 100)")
+    sv.add_argument(
+        "--download-dir",
+        default=CONTAINER_DIR,
+        help=f"where the weights go (default {CONTAINER_DIR}, the container disk; "
+        f"{VOLUME_DIR} is the network volume)",
+    )
     w = sub.add_parser("wait")
     w.add_argument("pod_id")
     w.add_argument("--minutes", type=int, default=40)
@@ -254,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "create":
         cmd_create(args.tag, args.name, args.volume, args.gpu, args.disk)
     elif args.command == "serve":
-        cmd_serve(args.pod_id, args.tag)
+        cmd_serve(args.pod_id, args.tag, args.disk, args.download_dir)
     elif args.command == "wait":
         cmd_wait(args.pod_id, args.minutes)
     elif args.command == "url":
