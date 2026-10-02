@@ -89,7 +89,7 @@ a { color: var(--accent); }
 #tip {
   position: fixed; z-index: 50; max-width: 320px; background: var(--card); color: var(--fg);
   border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; font: 400 .82rem/1.45 inherit;
-  white-space: normal; box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+  white-space: pre-line; box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
 }
 [hidden] { display: none !important; }
 @media (max-width: 560px) { dl { grid-template-columns: 1fr; } dt { margin-top: 6px; } }
@@ -404,6 +404,15 @@ const OVERVIEW_TIPS = {
   "CCCSMF": RESULT_TIPS["CCCSMF"],
   "ECE": RESULT_TIPS["ECE"],
 };
+const SCORING_TIP = "The rule for scoring the predictions. The predictions are the same under both rules; only the rule for reporting them differs.\n\nanswer-always: the model always names its top cause, so Coverage is 1.000. The hypotheses are decided on this rule.\n\nanchor-0.4: the model answers only when its top cause reaches a probability of 0.4 and abstains below it, as the anchor study does. An abstention counts as a disagreement in Agreement, and Coverage is the share of records the model answered.";
+// Why each record set has the number of records it has, from the data file's own counts.
+function recordSetTip() {
+  const d = DATA.runs[0].data;
+  return `Which records the figures cover. The data file has ${d.labelled} records with a physician's cause, and each one is in exactly one of the two sets.\n\n`
+    + `Holdout: ${d.holdout} records, one fifth, set aside before any run. They are scored once, by a model fitted on all the other records.\n\n`
+    + `Pooled outer folds: the other ${d.labelled - d.holdout} records. They are cut into ${d.outer_folds} folds, each fold is scored by a model fitted without it, and the folds are pooled, so each of these records is scored once.\n\n`
+    + "The Records column shows the size of the set you chose.";
+}
 const VIEW = { policy: DEFAULT_POLICY, records: "outer", sort: "agreement", descending: true, selected: null };
 
 function runsOf(modelId) {
@@ -463,11 +472,11 @@ function sortBy(column) {
   if (button) button.focus();
 }
 
-function picker(label, id, options, current, onPick) {
+function picker(label, tip, id, options, current, onPick) {
   const select = el("select", { id }, options.map(([value, text]) => el("option", { value }, text)));
   select.value = current;
   select.onchange = () => onPick(select.value);
-  return el("label", {}, label, select);
+  return el("label", {}, el("span", {}, label, info(tip)), select);
 }
 
 function drawOverview() {
@@ -503,9 +512,9 @@ function drawOverview() {
   }
   parts.push(section("Pipelines",
     el("div", { class: "overview-controls" },
-      picker("Scoring", "scoring", policies.map((p) => [p, p]), VIEW.policy,
+      picker("Scoring", SCORING_TIP, "scoring", policies.map((p) => [p, p]), VIEW.policy,
         (value) => { VIEW.policy = value; drawOverview(); }),
-      picker("Records", "record-set", Object.entries(RECORD_SETS), VIEW.records,
+      picker("Records", recordSetTip(), "record-set", Object.entries(RECORD_SETS), VIEW.records,
         (value) => { VIEW.records = value; drawOverview(); })),
     el("p", { class: "muted" }, "Click a row to see the run. Click a column heading to sort. Each row is the newest run of that pipeline."),
     el("div", { class: "scroll" }, el("table", { id: "pipelines" }, el("thead", {}, head), el("tbody", {}, body)))));

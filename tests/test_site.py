@@ -376,6 +376,11 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     # Every column sorts, and a learned arm is named by the family its selection kept.
     assert "function sortBy(column)" in page and '"aria-sort"' in page
     assert "function methodOf(run, base, tag)" in page and 'fit.fold_id === "holdout-model"' in page
+    # The two switches explain their options, and the record sets say why they have their sizes.
+    assert "const SCORING_TIP" in page and "function recordSetTip()" in page
+    assert 'picker("Scoring", SCORING_TIP, "scoring"' in page
+    assert 'picker("Records", recordSetTip(), "record-set"' in page
+    assert "${d.labelled - d.holdout} records" in page and "${d.holdout} records, one fifth" in page
     # Stand-in numbers are marked above the table too, not only in a run's details.
     assert page.count("These numbers are not results and must never be reported.") == 2
 
