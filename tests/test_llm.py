@@ -284,3 +284,93 @@ def test_the_pod_script_builds_the_start_command_and_masks_the_key(monkeypatch, 
     assert module.env_for("gemma4-26b-a4b")[0]["key"] == "HF_HUB_ENABLE_HF_TRANSFER"
     with pytest.raises(SystemExit, match="refusing"):
         module.main(["stop", "pod1"])
+
+
+def _sse(*chunks, done=True):
+    lines = [f"data: {json.dumps(chunk)}" for chunk in chunks]
+    if done:
+        lines.append("data: [DONE]")
+    return ("\n\n".join(lines) + "\n\n").encode("utf-8")
+
+
+def _chunk(text=None, finish=None, **more):
+    choice = {"index": 0, "delta": {} if text is None else {"content": text}}
+    choice["finish_reason"] = finish
+    return {"model": "m", "choices": [choice], **more}
+
+
+class RawTransport:
+    """Answers scripted raw bodies, for the streamed path."""
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def __call__(self, url, headers, body, timeout):
+        self.requests.append(json.loads(body.decode("utf-8")))
+        return self.responses.pop(0)
+
+
+def test_a_streamed_answer_is_joined_into_the_same_reply():
+    whole = _sse(
+        _chunk(""),
+        _chunk('{"causes"'),
+        _chunk(": []}"),
+        _chunk("", finish="stop"),
+        {
+            "model": "m",
+            "choices": [],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 12},
+            "system_fingerprint": "vllm-0.29.0-abc",
+        },
+    )
+    transport = RawTransport([(200, whole)])
+    backend = ChatBackend("https://host/v1", "k", transport=transport, stream=True)
+    reply = backend.chat("m", "sys", "usr", decoding=Decoding(), schema=answer_schema(CAUSES))
+    sent = transport.requests[0]
+    assert sent["stream"] is True and sent["stream_options"] == {"include_usage": True}
+    # Everything else in the request is what the unstreamed path sends.
+    assert sent["temperature"] == 0.0 and sent["seed"] == 0 and "response_format" in sent
+    assert (reply.content, reply.finish_reason, reply.system_fingerprint) == (
+        '{"causes": []}',
+        "stop",
+        "vllm-0.29.0-abc",
+    )
+    assert (reply.prompt_tokens, reply.completion_tokens, reply.model) == (40, 12, "m")
+    # A cut-off answer keeps its finish reason, so the arm still retries it with the larger budget.
+    cut = RawTransport([(200, _sse(_chunk("{"), _chunk("", finish="length")))])
+    assert (
+        ChatBackend("https://host/v1", None, transport=cut, stream=True)
+        .chat("m", "s", "u", decoding=Decoding())
+        .finish_reason
+        == "length"
+    )
+
+
+def test_a_broken_stream_is_sent_again_and_never_taken_for_a_short_answer():
+    pauses = []
+    whole = _sse(_chunk("ok"), _chunk("", finish="stop"))
+    for broken in (
+        _sse(_chunk("half an ans")),  # no finish reason
+        _sse(_chunk("x"), _chunk("", finish="stop"), done=False),  # no [DONE]
+        _sse(_chunk("x"), {"error": {"message": "engine died"}}),
+        b"data: {not json\n\n",
+    ):
+        transport = RawTransport([(200, broken), (200, whole)])
+        backend = ChatBackend(
+            "https://host/v1", None, transport=transport, sleep=pauses.append, stream=True
+        )
+        assert backend.chat("m", "s", "u", decoding=Decoding()).content == "ok"
+        assert len(transport.requests) == 2
+    never = RawTransport([(200, _sse(_chunk("half")))] * llm.ATTEMPTS)
+    backend = ChatBackend(
+        "https://host/v1", None, transport=never, sleep=lambda s: None, stream=True
+    )
+    with pytest.raises(LLMError, match="broken stream"):
+        backend.chat("m", "s", "u", decoding=Decoding())
+
+
+def test_the_backend_from_the_environment_streams_and_the_plain_one_does_not():
+    assert backend_from_env({llm.BASE_URL_VAR: "https://x/v1"}).stream is True
+    assert backend_from_env({llm.BASE_URL_VAR: "https://x/v1"}, stream=False).stream is False
+    assert ChatBackend("https://x/v1", None).stream is False

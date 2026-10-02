@@ -24,6 +24,7 @@ a larger budget when the answer was cut off (docs/decisions.md, ``p5-prompt-v1``
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -284,6 +285,50 @@ def _urllib_transport(url: str, headers: Mapping[str, str], body: bytes, timeout
             return response.status, response.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()
+    except http.client.HTTPException as exc:
+        # A stream that breaks off mid-answer (IncompleteRead) is a connection error: retried.
+        raise OSError(f"{type(exc).__name__}: {exc}") from exc
+
+
+class _BrokenStream(Exception):
+    """A streamed answer that did not arrive whole; the request is sent again."""
+
+
+def read_stream(raw: bytes) -> dict[str, Any]:
+    """A streamed chat completion (server-sent events) put back into the shape of an unstreamed
+    one: the content joined, the finish reason, the model, the fingerprint and the usage.
+
+    A stream is whole only when it carries a finish reason and ends with ``[DONE]``; anything
+    less is a broken stream, never a short answer."""
+    content: list[str] = []
+    answer: dict[str, Any] = {}
+    finish = None
+    done = False
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            done = True
+            continue
+        try:
+            chunk = json.loads(data)
+        except ValueError as exc:
+            raise _BrokenStream(f"a stream chunk is not JSON: {exc}") from exc
+        if chunk.get("error"):
+            raise _BrokenStream(f"the stream carries an error: {str(chunk['error'])[:300]}")
+        for key in ("model", "system_fingerprint", "usage"):
+            if chunk.get(key):
+                answer[key] = chunk[key]
+        for choice in chunk.get("choices") or []:
+            if choice.get("index", 0) != 0:
+                continue
+            content.append((choice.get("delta") or {}).get("content") or "")
+            finish = choice.get("finish_reason") or finish
+    if not done or finish is None:
+        raise _BrokenStream("the stream ended before the answer did")
+    answer["choices"] = [{"message": {"content": "".join(content)}, "finish_reason": finish}]
+    return answer
 
 
 class ChatBackend:
@@ -292,6 +337,11 @@ class ChatBackend:
     Retries connection errors and 5xx answers :data:`ATTEMPTS` times with a growing pause; a 4xx
     answer is the caller's mistake and is raised at once, with the server's message and never
     the key.
+
+    With ``stream`` the answer is asked for as a stream and joined here. The request and the
+    answer are the same; only the transport differs. A proxy in front of the server (RunPod's)
+    drops a request that stays silent for about 100 seconds, which a long answer does when many
+    requests share the GPU; a stream is never silent. A stream that breaks off is sent again.
     """
 
     def __init__(
@@ -302,12 +352,14 @@ class ChatBackend:
         timeout: float = 180.0,
         transport: Transport = _urllib_transport,
         sleep: Callable[[float], None] = time.sleep,
+        stream: bool = False,
     ) -> None:
         if not base_url:
             raise LLMError(f"no backend address; set {BASE_URL_VAR}")
         self.base_url = base_url.rstrip("/")
         self._api_key = api_key
         self.timeout = timeout
+        self.stream = stream
         self._transport = transport
         self._sleep = sleep
 
@@ -317,7 +369,12 @@ class ChatBackend:
             headers["Authorization"] = f"Bearer {self._api_key}"
         return headers
 
-    def _post(self, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    def _post(
+        self,
+        path: str,
+        payload: Mapping[str, Any],
+        parse: Callable[[bytes], dict[str, Any]] = lambda raw: json.loads(raw.decode("utf-8")),
+    ) -> dict[str, Any]:
         body = json.dumps(payload).encode("utf-8")
         url = f"{self.base_url}{path}"
         last = "no attempt made"
@@ -330,7 +387,11 @@ class ChatBackend:
                 continue
             if 200 <= status < 300:
                 try:
-                    return json.loads(raw.decode("utf-8"))
+                    return parse(raw)
+                except _BrokenStream as exc:
+                    last = f"broken stream: {exc}"
+                    self._sleep(BACKOFF_SECONDS * (2**attempt))
+                    continue
                 except ValueError as exc:
                     raise LLMError(
                         f"the backend answered {status} with something not JSON: {exc}"
@@ -391,7 +452,12 @@ class ChatBackend:
         if extra:
             payload.update(extra)
         started = time.perf_counter()
-        answer = self._post("/chat/completions", payload)
+        if self.stream:
+            payload["stream"] = True
+            payload["stream_options"] = {"include_usage": True}
+            answer = self._post("/chat/completions", payload, parse=read_stream)
+        else:
+            answer = self._post("/chat/completions", payload)
         seconds = time.perf_counter() - started
         try:
             choice = answer["choices"][0]
@@ -432,7 +498,8 @@ class CacheOnlyBackend:
 
 
 def backend_from_env(environ: Mapping[str, str] | None = None, **kwargs: Any) -> ChatBackend:
-    """The backend the environment names. Fails clearly when the address is missing."""
+    """The backend the environment names, streaming its answers (see :class:`ChatBackend`).
+    Fails clearly when the address is missing."""
     env = os.environ if environ is None else environ
     base_url = env.get(BASE_URL_VAR, "")
     if not base_url:
@@ -441,6 +508,7 @@ def backend_from_env(environ: Mapping[str, str] | None = None, **kwargs: Any) ->
             "https://<pod>-8000.proxy.runpod.net/v1), and "
             f"{API_KEY_VAR} its key. See docs/running.md."
         )
+    kwargs.setdefault("stream", True)
     return ChatBackend(base_url, env.get(API_KEY_VAR) or None, **kwargs)
 
 

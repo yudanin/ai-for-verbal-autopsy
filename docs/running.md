@@ -228,6 +228,14 @@ cached outside the repository, so a pass interrupted by the pod being pre-empted
 stopped, and a repeated pass asks nothing. While a prompt is being developed, read only the
 `--stage oof` figures; the outer and holdout figures are read once the prompt is frozen.
 
+The harness asks for each answer as a stream and joins it (`va/llm.py`, `read_stream`). The
+request and the answer are unchanged; only the transport differs. The reason is RunPod's proxy:
+it drops a request that stays silent for about 100 seconds with HTTP 524, and a long answer
+stays silent that long when many requests share the GPU (measured 2026-10-02 on MedGemma 27B:
+the same 4,000-token request failed at 125 s unstreamed and finished in 148 s streamed). A
+stream that breaks off before its finish reason and `[DONE]` is sent again, never taken for a
+short answer.
+
 ## Seeing the results
 
 In the terminal, for every arm in the store:

@@ -355,6 +355,7 @@ def test_va_run_p5_stores_the_run_and_its_record(tmp_path, monkeypatch, capsys):
     )
     assert len(backend.calls) == calls
     capsys.readouterr()
+    monkeypatch.setattr(cli_llm, "backend_from_env", lambda: backend)
 
     # The repeatability check asks again on purpose and writes its record beside the run.
     assert (
