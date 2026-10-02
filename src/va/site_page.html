@@ -9,13 +9,13 @@
 :root {
   --bg: #f7f7f4; --fg: #1c1c1a; --muted: #5e5e58; --card: #ffffff; --line: #e2e2dc;
   --accent: #2d5b8a; --accent-fg: #ffffff; --warn-bg: #fff3d1; --warn-fg: #634600;
-  --good: #22764a; --bar: #2d5b8a; --error: #b3261e;
+  --good: #22764a; --bar: #2d5b8a; --error: #b3261e; --sel: #e4edf7;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #151514; --fg: #ebebe6; --muted: #a2a29b; --card: #1f1f1d; --line: #33332f;
     --accent: #8cb5e2; --accent-fg: #10243a; --warn-bg: #3b2f0e; --warn-fg: #f2d589;
-    --good: #7fcf9f; --bar: #8cb5e2; --error: #f2958d;
+    --good: #7fcf9f; --bar: #8cb5e2; --error: #f2958d; --sel: #22354a;
   }
 }
 * { box-sizing: border-box; }
@@ -58,6 +58,16 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--lin
 th { font-size: .8rem; color: var(--muted); font-weight: 600; }
 .num { text-align: right; }
 .chosen { color: var(--good); font-weight: 600; }
+tr.pick { cursor: pointer; }
+tr.pick:hover td, tr.pick[aria-current="true"] td { background: var(--sel); }
+tr.pick[aria-current="true"] td { font-weight: 600; }
+tr.pick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+button.sort { background: none; border: 0; border-radius: 4px; padding: 0; color: inherit; font-weight: inherit; }
+button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+th[aria-sort] button.sort { color: var(--fg); }
+.sort-mark { display: inline-block; width: 1.1em; text-align: center; font-size: .7em; }
+#pipelines td:nth-child(2) { white-space: normal; min-width: 11rem; }
+.overview-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 0 0 10px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
@@ -99,8 +109,8 @@ a { color: var(--accent); }
   </section>
 
   <section id="viewer" hidden>
-    <div class="card pickers">
-      <label>Pipeline <select id="pipeline"></select></label>
+    <div id="overview"></div>
+    <div class="card pickers" id="run-picker" hidden>
       <label>Run <select id="run"></select></label>
     </div>
     <div id="content"></div>
@@ -282,7 +292,7 @@ $("login-form").addEventListener("submit", async (event) => {
     $("login").hidden = true;
     $("viewer").hidden = false;
     $("generated").textContent = "Summaries generated " + DATA.generated_at + ".";
-    fillPipelines();
+    showOverview();
   } catch (error) {
     status.className = "error";
     status.textContent = error.message;
@@ -368,24 +378,168 @@ function section(title, ...children) {
   return el("section", {}, el("h2", {}, title), el("div", { class: "card" }, children));
 }
 
-function fillPipelines() {
-  const ids = [...new Set(DATA.runs.map((run) => run.model_id))].sort();
-  $("pipeline").replaceChildren(...ids.map((id) => el("option", { value: id }, id)));
-  $("pipeline").onchange = fillRuns;
-  if (!ids.length) {
-    $("content").replaceChildren(section("No runs", el("p", { class: "muted" }, "This site holds no stored runs.")));
-    return;
-  }
-  fillRuns();
-}
+// The pipelines table: one row per pipeline, or per pipeline and model, from its newest run.
+// Engines and nulls are named here; a learned arm is named by the family its selection kept,
+// and a prompted arm by its language model.
+const METHOD_NAMES = { "P1": "InterVA", "P2": "InSilicoVA", "P0_null_uniform": "Uniform", "P0_null_random": "Random" };
+const RECORD_SETS = { outer: "Pooled outer folds", holdout: "Holdout" };
+const DEFAULT_POLICY = "answer-always";
+const OVERVIEW_COLUMNS = [
+  { key: "pipeline", label: "Pipeline", text: true },
+  { key: "method", label: "Method/Model", text: true },
+  { key: "n", label: "Records", digits: 0 },
+  { key: "agreement", label: "Agreement" },
+  { key: "coverage", label: "Coverage" },
+  { key: "csmf_accuracy_resampled", label: "CSMF accuracy" },
+  { key: "cccsmf_resampled", label: "CCCSMF" },
+  { key: "ece", label: "ECE", lowerIsBetter: true },
+];
+const OVERVIEW_TIPS = {
+  "Pipeline": "The pipeline. A prompted pipeline has one row for each language model it ran on.",
+  "Method/Model": "What produced the predictions: the engine, the language model, or the classifier family that selection kept. When the fits of a run kept different families, the cell names the holdout model's family and how many fits kept it. The families that lost are in the run's details.",
+  "Records": RESULT_TIPS["n"],
+  "Agreement": RESULT_TIPS["Agreement"],
+  "Coverage": RESULT_TIPS["Coverage"],
+  "CSMF accuracy": RESULT_TIPS["CSMF accuracy"],
+  "CCCSMF": RESULT_TIPS["CCCSMF"],
+  "ECE": RESULT_TIPS["ECE"],
+};
+const VIEW = { policy: DEFAULT_POLICY, records: "outer", sort: "agreement", descending: true, selected: null };
 
 function runsOf(modelId) {
   return DATA.runs.filter((run) => run.model_id === modelId)
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
+const keptFamily = (fit) => (fit && fit.chosen ? fit.chosen.family || familyOf(fit.chosen.name) : null);
+
+function methodOf(run, base, tag) {
+  if (run.llm) return (MODEL_NOTES[tag] || {}).name || run.llm.model || "—";
+  const kept = run.fits.map(keptFamily).filter((family) => family);
+  if (!kept.length) return METHOD_NAMES[base] || (PIPELINES[base] || {}).title || "—";
+  const counts = new Map();
+  for (const family of kept) counts.set(family, (counts.get(family) || 0) + 1);
+  const family = keptFamily(run.fits.find((fit) => fit.fold_id === "holdout-model"))
+    || [...counts].sort((a, b) => b[1] - a[1])[0][0];
+  const embedder = run.config && run.config.embedder;
+  return (FAMILY_NAMES[family] || family)
+    + (embedder ? ` on ${String(embedder.model_id).split("/").pop()}` : "")
+    + (counts.get(family) < kept.length ? `, ${counts.get(family)} of ${kept.length} fits` : "");
+}
+
+function overviewRows() {
+  const ids = [...new Set(DATA.runs.map((run) => run.model_id))];
+  return ids.map((id) => {
+    const run = runsOf(id)[0];
+    const dash = id.indexOf("-");
+    const tagged = dash > 0 && PIPELINES[id.slice(0, dash)];
+    const base = tagged ? id.slice(0, dash) : id;
+    const result = run.results.find((r) => r.policy === VIEW.policy);
+    return { id, pipeline: base, method: methodOf(run, base, tagged ? id.slice(dash + 1) : null),
+      scores: (result && result[VIEW.records]) || {} };
+  });
+}
+
+function sortedRows() {
+  const column = OVERVIEW_COLUMNS.find((c) => c.key === VIEW.sort);
+  const value = (row) => (column.text ? row[column.key] : row.scores[column.key]);
+  const missing = (v) => v === null || v === undefined;
+  const byId = (a, b) => a.id.localeCompare(b.id, undefined, { numeric: true });
+  return overviewRows().sort((a, b) => {
+    const x = value(a), y = value(b);
+    // A pipeline with no figure for this record set goes last, whichever way the column is sorted.
+    if (missing(x) || missing(y)) return (missing(x) - missing(y)) || byId(a, b);
+    const order = column.text ? x.localeCompare(y, undefined, { numeric: true }) : x - y;
+    return (VIEW.descending ? -order : order) || byId(a, b);
+  });
+}
+
+function sortBy(column) {
+  if (VIEW.sort === column.key) VIEW.descending = !VIEW.descending;
+  // A first click puts the best value on top: the lowest ECE, the highest of the other figures.
+  else { VIEW.sort = column.key; VIEW.descending = !(column.text || column.lowerIsBetter); }
+  drawOverview();
+  const button = $("overview").querySelector(`button.sort[data-key="${column.key}"]`);
+  if (button) button.focus();
+}
+
+function picker(label, id, options, current, onPick) {
+  const select = el("select", { id }, options.map(([value, text]) => el("option", { value }, text)));
+  select.value = current;
+  select.onchange = () => onPick(select.value);
+  return el("label", {}, label, select);
+}
+
+function drawOverview() {
+  const policies = [...new Set(DATA.runs.flatMap((run) => run.results.map((r) => r.policy)))];
+  const head = el("tr", {}, OVERVIEW_COLUMNS.map((column) => {
+    const active = VIEW.sort === column.key;
+    const button = el("button", { type: "button", class: "sort", "data-key": column.key,
+      title: `Sort by ${column.label}` }, column.label,
+      el("span", { class: "sort-mark", "aria-hidden": "true" }, active ? (VIEW.descending ? "▼" : "▲") : ""));
+    button.addEventListener("click", () => sortBy(column));
+    const attributes = { scope: "col", class: column.text ? "" : "num" };
+    if (active) attributes["aria-sort"] = VIEW.descending ? "descending" : "ascending";
+    return el("th", attributes, button, info(OVERVIEW_TIPS[column.label]));
+  }));
+  const body = sortedRows().map((row) => {
+    const tr = el("tr", { class: "pick", tabindex: "0", "data-id": row.id },
+      OVERVIEW_COLUMNS.map((column) => (column.text
+        ? el("td", {}, row[column.key])
+        : el("td", { class: "num" }, fmt(row.scores[column.key], column.digits ?? 3)))));
+    if (row.id === VIEW.selected) tr.setAttribute("aria-current", "true");
+    tr.addEventListener("click", () => selectPipeline(row.id));
+    tr.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      selectPipeline(row.id);
+    });
+    return tr;
+  });
+  const parts = [];
+  if (DATA.runs.some((run) => run.stand_in)) {
+    parts.push(el("div", { class: "banner", role: "note" },
+      "Stand-in data (format twin): a plumbing check. These numbers are not results and must never be reported."));
+  }
+  parts.push(section("Pipelines",
+    el("div", { class: "overview-controls" },
+      picker("Scoring", "scoring", policies.map((p) => [p, p]), VIEW.policy,
+        (value) => { VIEW.policy = value; drawOverview(); }),
+      picker("Records", "record-set", Object.entries(RECORD_SETS), VIEW.records,
+        (value) => { VIEW.records = value; drawOverview(); })),
+    el("p", { class: "muted" }, "Click a row to see the run. Click a column heading to sort. Each row is the newest run of that pipeline."),
+    el("div", { class: "scroll" }, el("table", { id: "pipelines" }, el("thead", {}, head), el("tbody", {}, body)))));
+  $("overview").replaceChildren(...parts);
+}
+
+function selectPipeline(modelId) {
+  VIEW.selected = modelId;
+  for (const tr of $("overview").querySelectorAll("tr.pick")) {
+    if (tr.dataset.id === modelId) tr.setAttribute("aria-current", "true");
+    else tr.removeAttribute("aria-current");
+  }
+  fillRuns();
+}
+
+// Called once the summaries are open: the table, sorted by agreement, with its best row selected.
+function showOverview() {
+  if (!DATA.runs.length) {
+    $("run-picker").hidden = true;
+    $("overview").replaceChildren();
+    $("content").replaceChildren(section("No runs", el("p", { class: "muted" }, "This site holds no stored runs.")));
+    return;
+  }
+  const policies = new Set(DATA.runs.flatMap((run) => run.results.map((r) => r.policy)));
+  Object.assign(VIEW, { policy: policies.has(DEFAULT_POLICY) ? DEFAULT_POLICY : [...policies][0],
+    records: "outer", sort: "agreement", descending: true });
+  VIEW.selected = sortedRows()[0].id;
+  drawOverview();
+  fillRuns();
+}
+
 function fillRuns() {
-  const runs = runsOf($("pipeline").value);
+  const runs = runsOf(VIEW.selected);
+  $("run-picker").hidden = false;
   $("run").replaceChildren(...runs.map((run, i) => el("option", { value: String(i) },
     `${run.created_at.slice(0, 16).replace("T", " ")} · config ${run.config_hash} · folds ${run.fold_scheme_hash}${run.stand_in ? " · stand-in" : ""}`)));
   $("run").onchange = render;
@@ -393,7 +547,7 @@ function fillRuns() {
 }
 
 function render() {
-  const run = runsOf($("pipeline").value)[Number($("run").value)];
+  const run = runsOf(VIEW.selected)[Number($("run").value)];
   const parts = [pipelineHeader(run)];
   if (run.stand_in) {
     parts.push(el("div", { class: "banner", role: "note" },
