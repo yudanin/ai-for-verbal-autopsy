@@ -42,6 +42,7 @@ PROMPTED_PREFIXES = ("P5", "P6.2.1", "P6.2.2")
 def is_prompted_arm(model_id: str) -> bool:
     return any(model_id == p or model_id.startswith(p + "-") for p in PROMPTED_PREFIXES)
 
+
 #: How an answer went. The page filters on these words.
 ANSWERED = "answered"
 CUT_OFF = "cut off"

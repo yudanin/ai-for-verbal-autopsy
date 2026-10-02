@@ -267,7 +267,12 @@ class PromptedLLM(Pipeline):
             self.stats.cached += 1
             replies = [Reply(**reply) for reply in cached.replies]
         else:
-            replies = self._ask(user)
+            try:
+                replies = self._ask(user)
+            except PipelineError as exc:
+                # Name the record: one that fails every time is a different fault from a
+                # server that went away, and only the id tells them apart.
+                raise PipelineError(f"{exc} (record {record_id})") from exc
             self.cache.put(key, replies)
         self.stats.asked += 1
         final = replies[-1]

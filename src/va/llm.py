@@ -114,8 +114,9 @@ MAX_CAUSES = 5
 #: Where answers are cached unless the caller says otherwise: outside every repository.
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "va" / "llm"
 
-#: Attempts at one request on a connection error or a server error, with growing pauses.
-ATTEMPTS = 4
+#: Attempts at one request on a connection error or a server error, with growing pauses
+#: (2, 4, 8, 16, 32 s: about a minute in all, so a short network break does not end a long run).
+ATTEMPTS = 6
 BACKOFF_SECONDS = 2.0
 
 #: Sent with every request. Hosting proxies (RunPod's is Cloudflare) answer the standard
