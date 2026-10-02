@@ -346,8 +346,10 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     # The table replaces the Pipeline dropdown; the Run dropdown stays, under the table.
     assert 'id="pipeline"' not in page and '$("pipeline")' not in page
     assert '<div id="overview"></div>' in page and '<select id="run"></select>' in page
-    assert page.index('<div id="overview">') < page.index('id="run-picker"') < page.index(
-        '<div id="content">'
+    assert (
+        page.index('<div id="overview">')
+        < page.index('id="run-picker"')
+        < page.index('<div id="content">')
     )
     for label in (
         "Pipeline",
