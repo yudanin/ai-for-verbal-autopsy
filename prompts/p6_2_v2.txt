@@ -1,4 +1,5 @@
-# Prompt v2 (proposed, not frozen): LA-VA's plan (Chen et al. 2025, Appendix A) with a sourced
+# Prompt v2 — FROZEN 2026-10-03 (docs/decisions.md, prompt-v2-frozen); hash c726f8b60f0f927f with the
+# phmrc_adult_gs34 causes. Do not edit; a change is a v3. LA-VA's plan (Chen et al. 2025, Appendix A) with a sourced
 # guidance block; every pair's sources are in prompts/v2_README.md. The reasoning is not written
 # out; the answer is a rationale and up to five causes with probabilities. Lines starting with "#"
 # are notes and are not part of the prompt. The [answer] section names the JSON fields the server

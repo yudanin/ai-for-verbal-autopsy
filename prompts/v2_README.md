@@ -1,7 +1,7 @@
 # Prompt v2: the guidance block and its sources
 
-Companion to `prompts/p5_v2.txt` and `prompts/p6_2_v2.txt` (proposed, not yet frozen).
-2026-10-02.
+Companion to `prompts/p5_v2.txt` and `prompts/p6_2_v2.txt`, frozen 2026-10-03 (decision
+`prompt-v2-frozen`). Written 2026-10-02.
 
 The two files carry the same text. They differ only where the inputs force it: the INPUTS
 paragraph, the input lines of the worked example, and the user message. A test
@@ -29,8 +29,8 @@ a JSON answer with those two fields and no written reasoning.
    from the WHO repository, ICD-10 Volume 2 from the WHO site, and the ICD-10 2019 blocks and
    categories from the WHO ICD-10 browser's own data.
 
-The clinical content is still a draft for a physician's review. A citation shows where a
-statement comes from; it does not make the pair the right one for this cause list.
+No physician reviewed the block; Michael decided to proceed without that review. A citation
+shows where a statement comes from; it does not make the pair the right one for this cause list.
 
 ## Part 2. Sources
 

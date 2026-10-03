@@ -219,6 +219,33 @@ budget, another wording — is a new version with its own hash, run and row in t
 developed on `--stage oof` before its own freeze. What the first run found is in pipelines.md
 (P5): 93.0% answered, 5.5% cut off (almost all the model repeating itself), 1.5% abstentions.
 
+### `prompt-v2-frozen` — prompt v2 is frozen before any run; v1 stays the baseline and both are reported
+
+**2026-10-03.** Michael froze prompt v2 for the three prompted arms before a single full-run
+answer was seen (path A of the two discussed: the alternative was to run v2 unfrozen, revise
+into a v3 on the development figures, and freeze that). `prompts/p5_v2.txt` (hash
+`94101552eb929e46`) and `prompts/p6_2_v2.txt` (hash `c726f8b60f0f927f`), both with the
+`phmrc_adult_gs34` causes. The two files carry one text and differ only where the inputs force
+it (the INPUTS paragraph, the example's input lines, the user message); a test holds them
+together. The text follows LA-VA's plan (Chen et al. 2025, Appendix A): coder role, the task in
+four steps, the causes on one line, an analysis framework, an adult guidance block of eleven
+pairwise differentials, a cause hierarchy, one invented example. The reasoning is not written
+out: the `[answer]` section fixes the server-enforced JSON to `rationale` and `causes`, so the
+schema hash differs from v1's. Decoding is v1's (temperature 0, seed 0, 1,000 tokens, retry at
+2,000). Every statement in the guidance block has a published source (`prompts/v2_README.md`:
+Murray 2011's gold-standard definitions and cause list, ICD-10 Volumes 1 and 2, WHO fact
+sheets and specialty definitions, NICE NG12); none comes from our own confusion counts, which
+Michael ruled out as a leak that would travel badly to other data. No physician reviewed the
+block; Michael decided to proceed without that review.
+
+The only check before the freeze was mechanical: a five-record smoke test on MedGemma for each
+arm, confirming the two-field answers parse and nothing loops; no score was read. From this
+point the outer folds and the holdout of the v2 configurations may be read and shown. **v1
+stays the pre-registered baseline and v2 is reported beside it** (Michael may revise this
+reporting choice). Any change to the v2 text is a v3 with its own hash, run and row. The nine
+v2 runs (P5, P6.2.1, P6.2.2 on Ministral 3 14B, MedGemma 27B and Gemma 4 26B-A4B) start on
+2026-10-03, MedGemma first.
+
 ### `viewer-phmrc-records` — the viewer shows the prompted arm's answers per record, for public data only
 
 **2026-09-30.** Michael's decision, taken with the two limits in view: the standing rule that
