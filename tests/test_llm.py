@@ -374,3 +374,79 @@ def test_the_backend_from_the_environment_streams_and_the_plain_one_does_not():
     assert backend_from_env({llm.BASE_URL_VAR: "https://x/v1"}).stream is True
     assert backend_from_env({llm.BASE_URL_VAR: "https://x/v1"}, stream=False).stream is False
     assert ChatBackend("https://x/v1", None).stream is False
+
+
+def _v2_prompts():
+    from va.labels import get_label_space
+    from va.paths import REPO_ROOT
+
+    causes = get_label_space("phmrc_adult_gs34").causes
+    return (
+        load_prompt(REPO_ROOT / "prompts" / "p5_v2.txt", causes),
+        load_prompt(REPO_ROOT / "prompts" / "p6_2_v2.txt", causes),
+        causes,
+    )
+
+
+def test_the_v2_prompts_load_with_the_causes_on_one_line_and_a_two_field_answer():
+    p5, p62, causes = _v2_prompts()
+    for prompt in (p5, p62):
+        assert prompt.answer_fields == ("rationale", "causes")
+        assert "ALLOWED CAUSES FOR ADULTS: " + "; ".join(causes) in prompt.system
+        assert "ADULT GUIDANCE" in prompt.system and "PRIMARY CAUSE HIERARCHY" in prompt.system
+        # The notes at the top of the file are not part of the prompt.
+        assert "not frozen" not in prompt.system
+        # The server-enforced answer has no reasoning field.
+        schema = answer_schema(causes, prompt.answer_fields)
+        assert list(schema["properties"]) == ["rationale", "causes"]
+        assert schema["required"] == ["rationale", "causes"]
+    assert p5.user_template == "NARRATIVE:\n{narrative}"
+    assert p62.user_template == "{demographics}\n{questionnaire}\nNARRATIVE:\n{narrative}"
+    assert p5.hash != p62.hash
+    # The worked example's answer is a valid answer under the schema's cause list.
+    import re
+
+    example = re.search(r'^(\{"rationale".*\})$', p62.system, re.M).group(1)
+    assert parse_answer(example, causes) == {
+        "TB": 0.6,
+        "AIDS": 0.25,
+        "Lung Cancer": 0.1,
+        "Pneumonia": 0.05,
+    }
+
+
+def test_the_two_v2_prompts_differ_only_where_the_inputs_force_it():
+    p5, p62, _ = _v2_prompts()
+
+    def shared(system):
+        lines = system.splitlines()
+        # Drop the INPUTS paragraph and the example's input lines; everything else must match.
+        start = lines.index("INPUTS")
+        end = lines.index("ANALYSIS FRAMEWORK")
+        kept = lines[:start] + lines[end:]
+        return [
+            line
+            for line in kept
+            if not line.startswith(("DEMOGRAPHICS:", "QUESTIONNAIRE:", "NARRATIVE:"))
+        ]
+
+    assert shared(p5.system) == shared(p62.system)
+    assert p5.answer_fields == p62.answer_fields
+
+
+def test_the_answer_section_is_checked_and_v1_keeps_its_schema(tmp_path):
+    base = "[system]\n{cause_list}\n[user]\n{narrative}\n"
+    for bad in ("[answer]\ncauses rationale\n", "[answer]\nverdict causes\n", "[answer]\n\n"):
+        (tmp_path / "p.txt").write_text(base + bad, encoding="utf-8")
+        with pytest.raises(LLMError, match="answer"):
+            load_prompt(tmp_path / "p.txt", CAUSES)
+    (tmp_path / "p.txt").write_text(base, encoding="utf-8")
+    assert load_prompt(tmp_path / "p.txt", CAUSES).answer_fields == (
+        "reasoning",
+        "rationale",
+        "causes",
+    )
+    # v1's schema is unchanged by the new parameter.
+    assert answer_schema(CAUSES)["required"] == ["reasoning", "rationale", "causes"]
+    # A cause list on its own line stays one per line (v1's hash must not move).
+    assert "AIDS\nMalaria" in load_prompt(tmp_path / "p.txt", CAUSES).system

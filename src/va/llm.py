@@ -143,6 +143,12 @@ class Decoding:
         return asdict(self)
 
 
+#: The answer's JSON fields when a prompt file names none: v1's written reasoning, the
+#: one-sentence rationale, and the causes. ``causes`` is always last and always required.
+DEFAULT_ANSWER_FIELDS = ("reasoning", "rationale", "causes")
+ANSWER_FIELDS = {"reasoning": {"type": "string"}, "rationale": {"type": "string"}}
+
+
 @dataclass(frozen=True)
 class Prompt:
     """A prompt file, read and filled: the system message, and the user template with
@@ -152,6 +158,8 @@ class Prompt:
     version: str
     system: str
     user_template: str
+    #: The JSON fields the server enforces, in order (the ``[answer]`` section; v1's default).
+    answer_fields: tuple[str, ...] = DEFAULT_ANSWER_FIELDS
 
     def user(self, narrative: str) -> str:
         return self.user_template.replace("{narrative}", narrative)
@@ -182,9 +190,15 @@ def load_prompt(
 ) -> Prompt:
     """Read a prompt file and fill ``{cause_list}`` and ``{redaction_tokens}``.
 
-    The file has ``[system]`` and ``[user]`` sections; lines starting with ``#`` are notes and are
-    not part of the prompt. The user section must contain ``{narrative}``; nothing else is filled
-    there, so no record enters the hash. The version is the file's stem (``p5_v1``).
+    The file has ``[system]`` and ``[user]`` sections and an optional ``[answer]`` section; lines
+    starting with ``#`` are notes and are not part of the prompt. The user section must contain
+    ``{narrative}``; nothing else is filled there, so no record enters the hash. The version is
+    the file's stem (``p5_v1``).
+
+    ``{cause_list}`` on a line of its own becomes one cause per line (v1); after other text on
+    the line it becomes one line, the causes separated by semicolons (LA-VA's form). The
+    ``[answer]`` section names the JSON fields the server enforces, in order, from ``reasoning``,
+    ``rationale`` and ``causes``; ``causes`` must be last. Without it the fields are v1's three.
     """
     path = Path(path)
     if not path.exists():
@@ -194,7 +208,7 @@ def load_prompt(
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("#"):
             continue
-        header = re.fullmatch(r"\[(system|user)\]", line.strip())
+        header = re.fullmatch(r"\[(system|user|answer)\]", line.strip())
         if header:
             current = header.group(1)
             sections[current] = []
@@ -211,10 +225,27 @@ def load_prompt(
         raise LLMError(f"{path}: the [system] section must contain {{cause_list}}")
     tokens = list(redaction_tokens)
     token_text = ", ".join(tokens[:-1]) + f" and {tokens[-1]}" if len(tokens) > 1 else tokens[0]
-    system = system.replace("{cause_list}", "\n".join(causes)).replace(
-        "{redaction_tokens}", token_text
+    inline = any(
+        "{cause_list}" in line and line.strip() != "{cause_list}" for line in system.splitlines()
     )
-    return Prompt(path=_display_path(path), version=path.stem, system=system, user_template=user)
+    cause_text = "; ".join(causes) if inline else "\n".join(causes)
+    system = system.replace("{cause_list}", cause_text).replace("{redaction_tokens}", token_text)
+    fields = DEFAULT_ANSWER_FIELDS
+    if "answer" in sections:
+        fields = tuple(" ".join(sections["answer"]).split())
+        unknown = [f for f in fields if f not in ANSWER_FIELDS and f != "causes"]
+        if unknown or not fields or fields[-1] != "causes" or len(set(fields)) != len(fields):
+            raise LLMError(
+                f"{path}: the [answer] section names the JSON fields in order, from "
+                f"{', '.join(ANSWER_FIELDS)} and causes, with causes last; got {fields}"
+            )
+    return Prompt(
+        path=_display_path(path),
+        version=path.stem,
+        system=system,
+        user_template=user,
+        answer_fields=fields,
+    )
 
 
 def _display_path(path: Path) -> str:
@@ -227,14 +258,16 @@ def _display_path(path: Path) -> str:
         return str(path)
 
 
-def answer_schema(causes: Sequence[str]) -> dict[str, Any]:
-    """The JSON schema the server enforces: reasoning, a one-sentence rationale, and one to
-    :data:`MAX_CAUSES` causes from the list, each with a probability."""
+def answer_schema(
+    causes: Sequence[str], fields: Sequence[str] = DEFAULT_ANSWER_FIELDS
+) -> dict[str, Any]:
+    """The JSON schema the server enforces: the prompt's answer fields in order (by default
+    reasoning, a one-sentence rationale, and the causes), with one to :data:`MAX_CAUSES` causes
+    from the list, each with a probability."""
     return {
         "type": "object",
         "properties": {
-            "reasoning": {"type": "string"},
-            "rationale": {"type": "string"},
+            **{name: ANSWER_FIELDS[name] for name in fields if name != "causes"},
             "causes": {
                 "type": "array",
                 "minItems": 1,
@@ -250,7 +283,7 @@ def answer_schema(causes: Sequence[str]) -> dict[str, Any]:
                 },
             },
         },
-        "required": ["reasoning", "rationale", "causes"],
+        "required": list(fields),
         "additionalProperties": False,
     }
 

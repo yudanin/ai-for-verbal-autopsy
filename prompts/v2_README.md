@@ -1,6 +1,13 @@
 # Prompt v2: the guidance block and its sources
 
-Companion to `prompts/p6_2_v2.txt` (proposed, not yet frozen). 2026-10-02.
+Companion to `prompts/p5_v2.txt` and `prompts/p6_2_v2.txt` (proposed, not yet frozen).
+2026-10-02.
+
+The two files carry the same text. They differ only where the inputs force it: the INPUTS
+paragraph, the input lines of the worked example, and the user message. A test
+(`tests/test_llm.py`) checks that every other line is identical, so the two cannot drift apart.
+Both name their answer fields in an `[answer]` section (`rationale causes`): the server enforces
+a JSON answer with those two fields and no written reasoning.
 
 ## Part 1. Rules this block was written under
 
@@ -179,7 +186,7 @@ Clinical descriptions, by cause
 
 ## Part 3. The guidance block, pair by pair
 
-The text in each box is what goes into `p6_2_v2.txt`, under the heading `ADULT GUIDANCE`.
+The text in each box is what is in both v2 files, under the heading `ADULT GUIDANCE`.
 Under each box: the source of each statement. Cause names are PHMRC's 34 adult analysis
 causes [S1-L].
 

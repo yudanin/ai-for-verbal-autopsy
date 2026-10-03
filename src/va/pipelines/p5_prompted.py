@@ -148,7 +148,7 @@ class PromptedLLM(Pipeline):
         #: same question again on purpose and must not read the run's cached answer.
         self.repeat = repeat
         self._progress = progress
-        self.schema = answer_schema(label_space.causes)
+        self.schema = answer_schema(label_space.causes, prompt.answer_fields)
         self.stats = AnswerStats()
         super().__init__(label_space, config_hash=_hash(self.config()))
 
