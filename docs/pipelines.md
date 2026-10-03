@@ -405,7 +405,7 @@ probability to 0 on narratives it judged to carry no medical content. Both kinds
 vector, as the answer rule says. The model's reasoning ran to a median of 220 words, three to
 four times the narrative, although the prompt asked for about the narrative's length.
 
-The reference point on this data: Chu et al. (2025) report GPT-5 at 48.6% top-1 on PHMRC adults
+The reference point on this data: Chen et al. (2025, LAVA, arXiv:2509.09602) report GPT-5 at 48.6% top-1 on PHMRC adults
 with demographics, the symptom responses and the narrative; our P3 sits at 0.487 from the
 questions alone. P5 reads the narrative alone with a 14B model, and its number is expected below
 that — the arm exists to measure what the narrative carries on its own, and to feed the fusion
