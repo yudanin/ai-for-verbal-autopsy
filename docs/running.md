@@ -228,6 +228,16 @@ cached outside the repository, so a pass interrupted by the pod being pre-empted
 stopped, and a repeated pass asks nothing. While a prompt is being developed, read only the
 `--stage oof` figures; the outer and holdout figures are read once the prompt is frozen.
 
+**Browsing the cases.** `scripts/phmrc_browser.html` is a local page for reading the PHMRC
+adult records one at a time with the arrow keys: demographics, the reference cause, the
+narrative with its redaction tokens marked, and the questionnaire, as the actual answers
+(durations, categories) when `phmrc_raw_questionnaire.csv` and `phmrc_raw_codebook.csv` are
+loaded. Open it in a browser and choose the files from `Data/phmrc-ghdx/harness_export/out/`
+(and `data/folds/phmrc_adult_gs34_v1.csv` for the folds); it parses them in the browser and
+uploads nothing. Filters: cause, site, sex, fold, and a text search in the narrative. The
+position is kept in the address (`#sid=`). The joined outputs are internal to the team, so the
+page stays local; it holds no data itself.
+
 **Thinking mode (Gemma 4 only).** `va run p5|p6.2.1|p6.2.2 --llm gemma4-26b-a4b --thinking on`
 lets the model reason privately before it answers (Google's description:
 <https://ai.google.dev/gemma/docs/capabilities/thinking>); the default, and the only setting the
