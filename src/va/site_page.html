@@ -410,8 +410,8 @@ const OVERVIEW_COLUMNS = [
   { key: "n", label: "Records", digits: 0 },
   { key: "agreement", label: "Agreement" },
   { key: "coverage", label: "Coverage" },
-  { key: "csmf_accuracy_resampled", label: "CSMF accuracy" },
-  { key: "cccsmf_resampled", label: "CCCSMF" },
+  { key: "csmf_shown", label: "CSMF accuracy" },
+  { key: "cccsmf_shown", label: "CCCSMF" },
   { key: "ece", label: "ECE", lowerIsBetter: true },
 ];
 const OVERVIEW_TIPS = {
@@ -435,7 +435,13 @@ function recordSetTip() {
     + `Pooled outer folds: the other ${d.labelled - d.holdout} records. They are cut into ${d.outer_folds} folds, each fold is scored by a model fitted without it, and the folds are pooled, so each of these records is scored once.\n\n`
     + "The Records column shows the size of the set you chose.";
 }
-const VIEW = { policy: DEFAULT_POLICY, records: "outer", sort: "agreement", descending: true, selected: null };
+// The two CSMF accuracy formulas the table can show. Both are in every run's summary.
+const CSMF_FORMULAS = { resampled: "Resampled (ours)", natural: "Natural (Chu 2025)" };
+const CSMF_FORMULA_TIP = "Which CSMF accuracy and CCCSMF the table shows. Both use Murray et al.'s (2011) formula: 1 − Σ |true fraction − predicted fraction| / (2 × (1 − smallest true fraction)), with the predicted fractions taken from the averaged probability vectors, and both chance-correct it to CCCSMF = (CSMF accuracy − 0.632) / (1 − 0.632), with Flaxman et al.'s (2015) constant. They differ in the cause mix the predictions are tested against."
+  + "\n\nResampled (ours, the default): the records are reweighted to 500 random cause mixes, drawn from a flat Dirichlet, and the accuracy is averaged over them (Murray et al. 2011). Every cause weighs the same, rare or common, and a model that only reproduces the training cause mix scores poorly. H5 is decided on this figure."
+  + "\n\nNatural (Chu 2025): the test records' own cause mix, scored once, as in Chu's thesis (one stratified 20% hold-out) and LA-VA (each held-out site). Use it to compare with published figures. On stratified folds it saturates: any classifier trained on the same mix scores near 1.000 without reading a record (P3 and P4.1 here), so a high value is not evidence of skill."
+  + "\n\nAccuracy does not change with the switch: Chu's accuracy is the Agreement column, the share of records whose top cause is the physician's.";
+const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", sort: "agreement", descending: true, selected: null };
 
 // A table row is one pipeline under one prompt version: a prompted pipeline gets a row for each
 // prompt it ran with, so v1 and v2 sit side by side. The row key is "<model id>|<prompt version>".
@@ -476,8 +482,22 @@ function overviewRows() {
     const result = run.results.find((r) => r.policy === VIEW.policy);
     const prompt = run.llm && run.llm.prompt ? run.llm.prompt.version : null;
     return { id: key, run, pipeline: base, method: methodOf(run, base, tagged ? id.slice(dash + 1) : null),
-      prompt, thinking: thinkingOf(run) || "n/a", scores: (result && result[VIEW.records]) || {} };
+      prompt, thinking: thinkingOf(run) || "n/a", scores: shownScores((result && result[VIEW.records]) || {}) };
   });
+}
+
+// The figures a row shows: the CSMF pair the formula switch picks, beside everything else.
+function shownScores(m) {
+  const natural = VIEW.csmf === "natural";
+  return { ...m, csmf_shown: natural ? m.csmf_accuracy : m.csmf_accuracy_resampled,
+    cccsmf_shown: natural ? m.cccsmf : m.cccsmf_resampled };
+}
+
+// A column's tooltip; the CSMF pair explains the formula the switch picked.
+function columnTip(label) {
+  if (VIEW.csmf === "natural" && label === "CSMF accuracy") return RESULT_TIPS["CSMF accuracy (natural)"];
+  if (VIEW.csmf === "natural" && label === "CCCSMF") return RESULT_TIPS["CCCSMF (natural)"];
+  return OVERVIEW_TIPS[label];
 }
 
 function sortedRows() {
@@ -520,7 +540,7 @@ function drawOverview() {
     button.addEventListener("click", () => sortBy(column));
     const attributes = { scope: "col", class: column.text ? "" : "num" };
     if (active) attributes["aria-sort"] = VIEW.descending ? "descending" : "ascending";
-    return el("th", attributes, button, info(OVERVIEW_TIPS[column.label]));
+    return el("th", attributes, button, info(columnTip(column.label)));
   }));
   const body = sortedRows().map((row) => {
     const tr = el("tr", { class: "pick", tabindex: "0", "data-id": row.id },
@@ -549,6 +569,8 @@ function drawOverview() {
     el("div", { class: "overview-controls" },
       picker("Scoring", SCORING_TIP, "scoring", policies.map((p) => [p, p]), VIEW.policy,
         (value) => { VIEW.policy = value; drawOverview(); }),
+      picker("CSMF formula", CSMF_FORMULA_TIP, "csmf-formula", Object.entries(CSMF_FORMULAS), VIEW.csmf,
+        (value) => { VIEW.csmf = value; drawOverview(); }),
       picker("Records", recordSetTip(), "record-set", Object.entries(RECORD_SETS), VIEW.records,
         (value) => { VIEW.records = value; drawOverview(); })),
     el("p", { class: "muted" }, "Click a row to see the run. Click a column heading to sort. Each row is the newest run of that pipeline under that prompt."),
@@ -605,7 +627,7 @@ function showOverview() {
   }
   const policies = new Set(DATA.runs.flatMap((run) => run.results.map((r) => r.policy)));
   Object.assign(VIEW, { policy: policies.has(DEFAULT_POLICY) ? DEFAULT_POLICY : [...policies][0],
-    records: "outer", sort: "agreement", descending: true });
+    records: "outer", csmf: "resampled", sort: "agreement", descending: true });
   VIEW.selected = sortedRows()[0].id;
   drawOverview();
   fillRuns();

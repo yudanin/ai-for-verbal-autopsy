@@ -20,8 +20,11 @@ The pipelines table:
   with the system message as sent, the cause list filled in, and the user message template.
   The window names the file and the hash the run recorded.
 - **Figures.** One scoring rule on one record set, chosen above the table: answer-always on the
-  pooled outer folds at first; anchor-0.4 and the holdout are the other choices. CSMF accuracy
-  and CCCSMF are the resampled figures.
+  pooled outer folds at first; anchor-0.4 and the holdout are the other choices. A third switch
+  picks the CSMF formula: resampled over 500 random cause mixes (ours, the default, the figure H5
+  is decided on) or the test records' natural cause mix (Chu 2025, also LA-VA's), for comparison
+  with published figures. Both use Murray's formula on the averaged probability vectors and
+  Flaxman's 0.632 chance constant; the natural one saturates on stratified folds.
 - **Order.** Best agreement first, and that row is selected when the page opens. A click on a
   column heading sorts by it; a second click reverses the order. A pipeline with no figure for
   the record set goes last.

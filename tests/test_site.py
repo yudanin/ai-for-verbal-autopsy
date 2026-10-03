@@ -364,12 +364,21 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     ):
         assert f'label: "{label}"' in page, label
     # CSMF accuracy and CCCSMF are the resampled figures, the ones the hypotheses use.
-    assert 'key: "csmf_accuracy_resampled", label: "CSMF accuracy"' in page
-    assert 'key: "cccsmf_resampled", label: "CCCSMF"' in page
+    assert 'key: "csmf_shown", label: "CSMF accuracy"' in page
+    assert 'key: "cccsmf_shown", label: "CCCSMF"' in page
+    # A switch picks the CSMF formula: resampled (ours, the default, what H5 is decided on) or
+    # the natural composition (Chu 2025); its tip states both, and the column tips follow it.
+    assert (
+        'const CSMF_FORMULAS = { resampled: "Resampled (ours)", natural: "Natural (Chu 2025)" };'
+        in page
+    )
+    assert 'picker("CSMF formula", CSMF_FORMULA_TIP, "csmf-formula"' in page
+    assert "natural ? m.csmf_accuracy : m.csmf_accuracy_resampled" in page
+    assert "Flaxman" in page and "500 random cause mixes" in page and 'csmf: "resampled"' in page
     # Best agreement first, on answer-always over the pooled outer folds, and its row selected.
     assert (
-        'const VIEW = { policy: DEFAULT_POLICY, records: "outer", sort: "agreement", '
-        "descending: true, selected: null };" in page
+        'const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", '
+        'sort: "agreement", descending: true, selected: null };' in page
     )
     assert 'const DEFAULT_POLICY = "answer-always";' in page
     assert "VIEW.selected = sortedRows()[0].id;" in page
