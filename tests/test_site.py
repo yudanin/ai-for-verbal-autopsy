@@ -388,6 +388,8 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
         in page
     )
     # The Thinking mode column: n/a, on or off, with Google's description linked.
+    # Script-level constants are read at load: the URL must be defined before the tips that use it.
+    assert page.index("const THINKING_URL") < page.index("const OVERVIEW_TIPS")
     assert (
         'label: "Thinking mode"' in page
         and 'const THINKING_URL = "https://ai.google.dev/gemma/docs/capabilities/thinking"' in page

@@ -399,6 +399,8 @@ function section(title, ...children) {
 // and a prompted arm by its language model.
 const METHOD_NAMES = { "P1": "InterVA", "P2": "InSilicoVA", "P0_null_uniform": "Uniform", "P0_null_random": "Random" };
 const RECORD_SETS = { outer: "Pooled outer folds", holdout: "Holdout" };
+// Google's description of Gemma's thinking mode, linked from the table and its tooltip.
+const THINKING_URL = "https://ai.google.dev/gemma/docs/capabilities/thinking";
 const DEFAULT_POLICY = "answer-always";
 const OVERVIEW_COLUMNS = [
   { key: "pipeline", label: "Pipeline", text: true },
@@ -441,7 +443,6 @@ const promptVersionOf = (run) => (run.llm && run.llm.prompt ? run.llm.prompt.ver
 // "on", "off", or "" for a model with no thinking switch (and for every pipeline without a model).
 const thinkingOf = (run) => (run.llm && run.llm.thinking) || "";
 const rowKeyOf = (run) => `${run.model_id}|${promptVersionOf(run)}|${thinkingOf(run)}`;
-const THINKING_URL = "https://ai.google.dev/gemma/docs/capabilities/thinking";
 
 function runsOf(rowKey) {
   return DATA.runs.filter((run) => rowKeyOf(run) === rowKey)
