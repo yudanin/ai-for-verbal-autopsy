@@ -232,9 +232,11 @@ stopped, and a repeated pass asks nothing. While a prompt is being developed, re
 adult records one at a time with the arrow keys: demographics, the reference cause, the
 narrative with its redaction tokens marked, and the questionnaire, as the actual answers
 (durations, categories) when `phmrc_raw_questionnaire.csv` and `phmrc_raw_codebook.csv` are
-loaded. Open it in a browser and choose the files from `Data/phmrc-ghdx/harness_export/out/`
-(and `data/folds/phmrc_adult_gs34_v1.csv` for the folds); it parses them in the browser and
-uploads nothing. Filters: cause, site, sex, fold, and a text search in the narrative. The
+loaded. `scripts/phmrc_browser.sh` opens it with the data loaded: it serves the page and links
+to the files from a temporary folder on 127.0.0.1 only, opens the browser, and the page loads
+the files itself and shows the first case (Ctrl-C stops it; a data folder other than the Drive
+pack's can be passed as the first argument). Opened directly as a file, the page asks you to
+choose the files instead. Either way it parses them in the browser and uploads nothing. Filters: cause, site, sex, fold, and a text search in the narrative. The
 position is kept in the address (`#sid=`). The joined outputs are internal to the team, so the
 page stays local; it holds no data itself.
 

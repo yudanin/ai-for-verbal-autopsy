@@ -213,7 +213,9 @@ const drop = $("drop");
 drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
 drop.addEventListener("dragleave", () => drop.classList.remove("over"));
 drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); readFiles(e.dataTransfer.files); });
-$("fromFolder").addEventListener("click", async () => {
+// Fetch the files from the page's own folder: what scripts/phmrc_browser.sh serves. Returns how
+// many were found.
+async function loadFromFolder() {
   let found = 0;
   for (const k of Object.values(KINDS)) {
     try {
@@ -221,7 +223,18 @@ $("fromFolder").addEventListener("click", async () => {
       if (r.ok) { setStatus(`Reading ${k.name}…`); addLoaded(k.name, await r.text()); found++; }
     } catch (err) { /* not served next to the page */ }
   }
-  if (!found) setStatus("No data files next to this page. Choose them instead.");
+  return found;
+}
+$("fromFolder").addEventListener("click", async () => {
+  if (!(await loadFromFolder())) setStatus("No data files next to this page. Choose them instead.");
+});
+// Opened through the launcher (http://127.0.0.1:...), the files are next to the page: load them
+// and go straight to the first case. Opened as a file, the picker stays.
+window.addEventListener("DOMContentLoaded", async () => {
+  if (!location.protocol.startsWith("http")) return;
+  setStatus("Loading the data files…");
+  await loadFromFolder();
+  if (LOADED.harness) build(); else setStatus("No data files next to this page. Choose them instead.");
 });
 
 // ---- the case model -------------------------------------------------------------------------
