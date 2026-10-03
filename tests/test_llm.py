@@ -281,7 +281,13 @@ def test_the_pod_script_builds_the_start_command_and_masks_the_key(monkeypatch, 
     monkeypatch.delenv("HF_TOKEN", raising=False)
     with pytest.raises(SystemExit, match="gated"):
         module.env_for("medgemma-27b")
-    assert module.env_for("gemma4-26b-a4b")[0]["key"] == "HF_HUB_ENABLE_HF_TRANSFER"
+    assert [e["key"] for e in module.env_for("gemma4-26b-a4b")] == ["HF_HUB_ENABLE_HF_TRANSFER"]
+    # The token goes to every model when set: the Hub throttles anonymous downloads.
+    monkeypatch.setenv("HF_TOKEN", "hf-secret")
+    assert [e["key"] for e in module.env_for("gemma4-26b-a4b")] == [
+        "HF_HUB_ENABLE_HF_TRANSFER",
+        "HF_TOKEN",
+    ]
     with pytest.raises(SystemExit, match="refusing"):
         module.main(["stop", "pod1"])
 

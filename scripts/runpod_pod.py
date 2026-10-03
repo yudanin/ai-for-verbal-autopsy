@@ -102,13 +102,17 @@ def start_command(tag: str, download_dir: str = VOLUME_DIR) -> str:
 
 
 def env_for(tag: str) -> list[dict[str, str]]:
+    """The container's environment: the Hugging Face token whenever one is set, not only for a
+    gated model. Every image switch downloads the weights afresh (the container disk is
+    recreated), and the Hub throttles anonymous downloads: the pod's own log warned
+    "unauthenticated requests ... set a HF_TOKEN to enable higher rate limits and faster
+    downloads", Ministral took 28 minutes to download, and Gemma 4's download never finished
+    (2026-10-03). A gated model still requires the token."""
     env = [{"key": "HF_HUB_ENABLE_HF_TRANSFER", "value": "0"}]
-    if MODELS[tag].gated:
-        token = os.environ.get("HF_TOKEN")
-        if not token:
-            sys.exit(
-                f"{tag} is gated on Hugging Face: set HF_TOKEN (accept the model's terms first)"
-            )
+    token = os.environ.get("HF_TOKEN")
+    if MODELS[tag].gated and not token:
+        sys.exit(f"{tag} is gated on Hugging Face: set HF_TOKEN (accept the model's terms first)")
+    if token:
         env.append({"key": "HF_TOKEN", "value": token})
     return env
 
