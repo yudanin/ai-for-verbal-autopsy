@@ -67,8 +67,10 @@ def graphql(query: str, variables: dict | None = None) -> dict:
     return payload["data"]
 
 
-#: Where the weights go: the network volume (persist across pods, 60 GB in this account) or the
-#: container disk (gone with the pod, but as large as the pod was created or edited with).
+#: Where the weights go. The network volume (200 GB since 2026-10-03, mounted at /workspace)
+#: keeps every model across restarts and image switches, so a switch costs a load, not a
+#: download. The container disk is recreated whenever the image changes, which made every
+#: switch download 50 to 56 GB again (2026-10-02/03).
 VOLUME_DIR = "/workspace/hf"
 CONTAINER_DIR = "/hf"
 
@@ -165,8 +167,8 @@ def cmd_create(tag: str, name: str, volume: str | None, gpu: str, disk: int) -> 
 
 def cmd_serve(pod_id: str, tag: str, disk: int, download_dir: str) -> None:
     """Point a pod at a model. The container is restarted with the model's image and command;
-    with ``download_dir`` on the container disk the weights go there (``disk`` GB), leaving the
-    network volume as it is."""
+    the weights go to ``download_dir``, by default the network volume, where every model stays
+    for the next switch."""
     served = MODELS[tag]
     variables = {
         "input": {
@@ -247,12 +249,12 @@ def main(argv: list[str] | None = None) -> int:
     sv = sub.add_parser("serve")
     sv.add_argument("pod_id")
     sv.add_argument("tag", choices=sorted(MODELS))
-    sv.add_argument("--disk", type=int, default=100, help="container disk GB (default 100)")
+    sv.add_argument("--disk", type=int, default=50, help="container disk GB (default 50)")
     sv.add_argument(
         "--download-dir",
-        default=CONTAINER_DIR,
-        help=f"where the weights go (default {CONTAINER_DIR}, the container disk; "
-        f"{VOLUME_DIR} is the network volume)",
+        default=VOLUME_DIR,
+        help=f"where the weights go (default {VOLUME_DIR}, the network volume; "
+        f"{CONTAINER_DIR} is the container disk, recreated at every image switch)",
     )
     w = sub.add_parser("wait")
     w.add_argument("pod_id")

@@ -228,6 +228,17 @@ cached outside the repository, so a pass interrupted by the pod being pre-empted
 stopped, and a repeated pass asks nothing. While a prompt is being developed, read only the
 `--stage oof` figures; the outer and holdout figures are read once the prompt is frozen.
 
+**Unattended sweeps.** `~/work/llm-sweep.sh POD [--models ...] [--arms ...] [--prompt-version v2]`
+runs the prompted arms model after model on one pod: it points the pod at each model
+(`scripts/runpod_pod.py serve`), waits for the server, runs the arms with `--overwrite` (a run
+already stored is re-stored from the cache in minutes, so a restart never fails on finished
+work), tries a failed arm once more, and points the pod at a model a second time if its server
+does not come up within an hour. The weights live on the pod's 200 GB network volume
+(`/workspace/hf`), so a switch loads a model rather than downloading it; the Hugging Face token
+goes with every model, because the Hub throttles anonymous downloads. The pod is never stopped
+by the script. What still needs a person: a pod that RunPod takes away, and the laptop the
+sweep runs from.
+
 The harness asks for each answer as a stream and joins it (`va/llm.py`, `read_stream`). The
 request and the answer are unchanged; only the transport differs. The reason is RunPod's proxy:
 it drops a request that stays silent for about 100 seconds with HTTP 524, and a long answer
