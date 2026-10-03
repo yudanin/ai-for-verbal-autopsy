@@ -75,8 +75,11 @@ VOLUME_DIR = "/workspace/hf"
 CONTAINER_DIR = "/hf"
 
 
-def start_command(tag: str, download_dir: str = VOLUME_DIR) -> str:
-    """The container start command for a model: the arguments after the image's ``vllm serve``."""
+def start_command(
+    tag: str, download_dir: str = VOLUME_DIR, max_model_len: int | None = None
+) -> str:
+    """The container start command for a model: the arguments after the image's ``vllm serve``.
+    ``max_model_len`` overrides the registry's window (a thinking run needs a longer one)."""
     served = MODELS[tag]
     key = os.environ.get("VA_LLM_API_KEY")
     if not key:
@@ -96,7 +99,7 @@ def start_command(tag: str, download_dir: str = VOLUME_DIR) -> str:
         "--dtype",
         "bfloat16",
         "--max-model-len",
-        str(served.max_model_len),
+        str(max_model_len or served.max_model_len),
         "--gpu-memory-utilization",
         "0.90",
     ]
@@ -169,7 +172,9 @@ def cmd_create(tag: str, name: str, volume: str | None, gpu: str, disk: int) -> 
     print(f"serving {served.model} @ {served.revision[:8]} ({tag})")
 
 
-def cmd_serve(pod_id: str, tag: str, disk: int, download_dir: str) -> None:
+def cmd_serve(
+    pod_id: str, tag: str, disk: int, download_dir: str, max_model_len: int | None = None
+) -> None:
     """Point a pod at a model. The container is restarted with the model's image and command;
     the weights go to ``download_dir``, by default the network volume, where every model stays
     for the next switch."""
@@ -178,7 +183,7 @@ def cmd_serve(pod_id: str, tag: str, disk: int, download_dir: str) -> None:
         "input": {
             "podId": pod_id,
             "imageName": served.image,
-            "dockerArgs": start_command(tag, download_dir),
+            "dockerArgs": start_command(tag, download_dir, max_model_len),
             "containerDiskInGb": disk,
             "volumeInGb": 0,
             "ports": f"{PORT}/http",
@@ -260,6 +265,12 @@ def main(argv: list[str] | None = None) -> int:
         help=f"where the weights go (default {VOLUME_DIR}, the network volume; "
         f"{CONTAINER_DIR} is the container disk, recreated at every image switch)",
     )
+    sv.add_argument(
+        "--max-model-len",
+        type=int,
+        default=None,
+        help="the server's context window in tokens (default: the registry's, 8192)",
+    )
     w = sub.add_parser("wait")
     w.add_argument("pod_id")
     w.add_argument("--minutes", type=int, default=40)
@@ -280,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "create":
         cmd_create(args.tag, args.name, args.volume, args.gpu, args.disk)
     elif args.command == "serve":
-        cmd_serve(args.pod_id, args.tag, args.disk, args.download_dir)
+        cmd_serve(args.pod_id, args.tag, args.disk, args.download_dir, args.max_model_len)
     elif args.command == "wait":
         cmd_wait(args.pod_id, args.minutes)
     elif args.command == "url":

@@ -299,7 +299,12 @@ class PromptedLLM(Pipeline):
 
     def _ask(self, user: str) -> list[Reply]:
         replies = []
-        for budget in (self.decoding.max_tokens, self.decoding.retry_max_tokens):
+        budgets = [self.decoding.max_tokens]
+        if self.decoding.retry_max_tokens > self.decoding.max_tokens:
+            # A retry at the same budget would only repeat a cut-off answer; a run that sets them
+            # equal (one generous budget, as the thinking runs do) asks once.
+            budgets.append(self.decoding.retry_max_tokens)
+        for budget in budgets:
             try:
                 reply = self.backend.chat(
                     self.model,

@@ -445,3 +445,24 @@ def test_thinking_on_is_its_own_configuration_and_only_for_a_model_with_the_swit
             model="google/medgemma-27b-text-it",
             thinking=True,
         )
+
+
+def test_equal_budgets_mean_one_attempt_and_a_larger_retry_budget_means_two(tmp_path):
+    from va.llm import AnswerCache, Decoding, Prompt
+    from va.pipelines.p5_prompted import PromptedLLM
+
+    prompt = Prompt(path="p", version="p5_vX", system="s", user_template="Narrative:\n{narrative}")
+    text = "Narrative:\ncut me off"
+    for decoding, attempts in (
+        (Decoding(max_tokens=500, retry_max_tokens=500), 1),
+        (Decoding(), 2),
+    ):
+        backend = FakeBackend(broken={"cut me off"})
+        arm = PromptedLLM(
+            SPACE,
+            backend=backend,
+            prompt=prompt,
+            cache=AnswerCache(tmp_path / str(attempts)),
+            decoding=decoding,
+        )
+        assert len(arm._ask(text)) == attempts
