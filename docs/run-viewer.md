@@ -141,7 +141,21 @@ It never goes on `main`.
    git -C ~/work/va-pages push -u origin gh-pages
    ```
 
-   For a later update, build again with `--overwrite`, copy the files, commit and push.
+   For a later update, build again with `--overwrite` and publish the result as a single fresh
+   commit that replaces the branch, not as a commit on top of the old ones:
+
+   ```bash
+   cd ~/work/va-pages && git checkout --orphan gh-pages-fresh && git rm -rq --cached .
+   rm -rf index.html data.enc .nojekyll records
+   cp ~/work/va-site/index.html ~/work/va-site/data.enc ~/work/va-site/.nojekyll . && cp -R ~/work/va-site/records .
+   git add -A index.html data.enc .nojekyll records && git commit -m "Run viewer: <date>"
+   git branch -D gh-pages && git branch -m gh-pages && git push --force -u origin gh-pages
+   ```
+
+   Every build encrypts the per-record tables afresh (about 20 MB a run), so a commit per
+   build would add that much to the repository's history each time; the history is shared with
+   every worktree and lives in the Drive checkout. Old builds have no value: the store rebuilds
+   any of them. `git gc --prune=now` in the main checkout drops the replaced objects.
 3. Give the site address and the code to the team, outside the repository.
 
 ## Without Pages
