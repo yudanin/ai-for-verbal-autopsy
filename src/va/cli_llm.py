@@ -42,7 +42,7 @@ from va.pipelines.base import FitContext, PipelineError
 from va.pipelines.p5_prompted import PromptedLLM
 from va.pipelines.p6_2_fusion import DataLevelFusion, RawDataLevelFusion
 from va.select_a6 import comparator_constraints
-from va.store import find_arm_runs, save_arm_run
+from va.store import arm_run, find_arm_runs, save_arm_run
 from va.verbalize import (
     RAW_RULES,
     RULES,
@@ -617,8 +617,9 @@ def llm_repeat(args: argparse.Namespace, progress: Callable[[str], None]) -> int
         print(json.dumps({k: v for k, v in report.items() if k != "config"}, indent=1))
         if args.results:
             stored = find_arm_runs(args.results, assignment.hash)
-            if arm.id in stored:
-                path = Path(stored[arm.id]) / REPEAT_RECORD
+            directory = arm_run(stored, arm.id, arm.config_hash)
+            if directory is not None:
+                path = Path(directory) / REPEAT_RECORD
                 path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
                 print(f"written {path}")
     except (LLMError, PipelineError, ValueError, RunError, OSError, InsideRepositoryError) as exc:

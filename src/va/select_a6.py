@@ -30,7 +30,7 @@ from va.ingest import Dataset
 from va.labels import LabelSpace
 from va.metrics import csmf_accuracy_resampled, individual_agreement
 from va.policy import ANSWER_ALWAYS
-from va.store import find_arm_runs, load_arm_run
+from va.store import arm_run, find_arm_runs, load_arm_run
 
 #: The arms a comparator may be: the structured-only arms A1–A3.
 COMPARATOR_ARMS = ("P1", "P2", "P3")
@@ -68,8 +68,12 @@ def comparator_constraints(
     comparator runs. Empty when no comparator arm is stored under the fold scheme."""
     label_space = dataset.label_space
     stored = find_arm_runs(results, assignment.hash)
+    # A comparator stored under two configurations is an error, never a silent pick (arm_run).
+    directories = {name: arm_run(stored, name) for name in COMPARATOR_ARMS}
     candidates = {
-        name: load_arm_run(stored[name], label_space) for name in COMPARATOR_ARMS if name in stored
+        name: load_arm_run(directory, label_space)
+        for name, directory in directories.items()
+        if directory is not None
     }
     if not candidates:
         return {}
@@ -129,7 +133,7 @@ def constraint_passes(
 def arm_runs_present(results: str | Path, assignment: FoldAssignment) -> list[str]:
     """Which comparator arms are stored under the fold scheme — for the run record."""
     stored = find_arm_runs(results, assignment.hash)
-    return [name for name in COMPARATOR_ARMS if name in stored]
+    return [name for name in COMPARATOR_ARMS if arm_run(stored, name) is not None]
 
 
 __all__ = [

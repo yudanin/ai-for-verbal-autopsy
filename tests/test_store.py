@@ -76,3 +76,41 @@ def test_reading_under_another_cause_order_is_refused(run, tmp_path):
 def test_a_model_id_that_is_not_a_safe_folder_name_is_refused(run, tmp_path):
     with pytest.raises(StoreError, match="path segment"):
         save_arm_run(replace(run, model_id="../escape"), tmp_path / "results")
+
+
+def test_an_arm_under_two_configs_is_listed_twice_and_never_picked_silently(run, tmp_path):
+    from dataclasses import replace
+
+    from va.store import arm_run
+
+    first = save_arm_run(run, tmp_path / "results")
+    other_sets = [
+        replace(s, provenance=replace(s.provenance, config_hash="feedfacefeedface"))
+        for s in run.sets()
+    ]
+    second_run = replace(
+        run,
+        outer=[s for s in other_sets if s.provenance.stage.value == "outer"],
+        oof=[s for s in other_sets if s.provenance.stage.value == "oof"],
+        holdout=next((s for s in other_sets if s.provenance.stage.value == "holdout"), None),
+    )
+    second = save_arm_run(second_run, tmp_path / "results")
+    stored = find_arm_runs(tmp_path / "results", run.fold_scheme_hash)
+    assert set(stored) == {
+        f"{run.model_id}@{first.parent.name}",
+        f"{run.model_id}@feedfacefeedface",
+    }
+    assert arm_run(stored, run.model_id, "feedfacefeedface") == second
+    assert arm_run(stored, run.model_id, first.parent.name) == first
+    assert arm_run(stored, "P-not-stored") is None
+    with pytest.raises(StoreError, match="2 config hashes"):
+        arm_run(stored, run.model_id)
+    # One configuration: the plain key, found by id alone or by its hash.
+    one = find_arm_runs(tmp_path / "results", run.fold_scheme_hash)
+    del one[f"{run.model_id}@feedfacefeedface"]
+    one = {run.model_id: first}
+    assert (
+        arm_run(one, run.model_id) == first
+        and arm_run(one, run.model_id, first.parent.name) == first
+    )
+    assert arm_run(one, run.model_id, "feedfacefeedface") is None
