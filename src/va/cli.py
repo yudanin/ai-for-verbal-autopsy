@@ -967,6 +967,12 @@ def _show_folds(path: str) -> int:
     return 0
 
 
+def _labelled(line: str, model_id: str, key: str) -> str:
+    """A score line with the store key in place of the model id when an arm is stored under
+    several configurations (``P5-x@<config hash>``), so two configurations read apart."""
+    return line if key == model_id else line.replace(model_id, key, 1)
+
+
 def _oof_lines(run, truth, space) -> list[str]:
     """One line per outer fold's out-of-fold set, in the answer-always run, and their mean."""
     from va.metrics import evaluate
@@ -1034,12 +1040,12 @@ def _score(
             )
             for model in sorted(runs):
                 for line in _oof_lines(runs[model], truth, space):
-                    print(line)
+                    print(_labelled(line, runs[model].model_id, model))
             return 0
         for model in sorted(runs):
             for scores in score_arm(runs[model], truth, space):
                 for line in scores.lines():
-                    print(line)
+                    print(_labelled(line, runs[model].model_id, model))
         if family or comparators:
             decisions = decide(
                 {name: runs[model] for name, model in family.items()},
