@@ -47,6 +47,8 @@ from va.llm import (
     model_tag,
     parse_answer,
     schema_hash,
+    thinking_mode,
+    thinking_request_extra,
 )
 from va.pipelines.base import NARRATIVE, Capabilities, Pipeline, PipelineError
 
@@ -130,6 +132,7 @@ class PromptedLLM(Pipeline):
         concurrency: int = 16,
         repeat: int = 0,
         progress: Callable[[str], None] | None = None,
+        thinking: bool | None = None,
     ) -> None:
         if concurrency < 1:
             raise PipelineError("concurrency must be at least 1")
@@ -142,6 +145,13 @@ class PromptedLLM(Pipeline):
         self.id = f"{self.base_id}-{self.model_tag}"
         served = MODELS.get(self.model_tag)
         self.request_extra = dict(served.request_extra) if served else {}
+        if thinking is not None:
+            if not (served and served.thinking_switch):
+                raise PipelineError(f"{self.model_tag} has no thinking switch")
+            self.request_extra.update(thinking_request_extra(thinking))
+        #: Separates a thinking run's cached answers from a plain run's: same prompt, same
+        #: decoding, a different way of answering.
+        self.cache_mode = "thinking" if thinking_mode(self.request_extra) == "on" else ""
         self.decoding = Decoding() if decoding is None else decoding
         self.concurrency = concurrency
         #: Which repeat pass this is: 0 for a run, 1.. for the repeatability check, which asks the
@@ -261,6 +271,7 @@ class PromptedLLM(Pipeline):
             record_id=record_id,
             repeat=self.repeat,
             inputs_hash=inputs_hash,
+            mode=self.cache_mode,
         )
         cached = self.cache.get(key)
         if cached is not None and cached.final is not None:

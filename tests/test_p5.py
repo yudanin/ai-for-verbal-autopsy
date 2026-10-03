@@ -419,3 +419,29 @@ def test_va_run_p5_refuses_a_backend_that_serves_another_model(tmp_path, monkeyp
     )
     assert code == 1 and "pinned to" in capsys.readouterr().err
     assert main(["llm", "check"]) == 1
+
+
+def test_thinking_on_is_its_own_configuration_and_only_for_a_model_with_the_switch(tmp_path):
+    from va.llm import AnswerCache, Prompt
+    from va.pipelines.p5_prompted import PromptedLLM
+
+    prompt = Prompt(path="p", version="p5_vX", system="s", user_template="{narrative}")
+    cache = AnswerCache(tmp_path / "cache")
+    gemma = "google/gemma-4-26B-A4B-it"
+    off = PromptedLLM(SPACE, backend=FakeBackend(), prompt=prompt, cache=cache, model=gemma)
+    on = PromptedLLM(
+        SPACE, backend=FakeBackend(), prompt=prompt, cache=cache, model=gemma, thinking=True
+    )
+    assert off.config()["request_extra"] == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert on.config()["request_extra"] == {"chat_template_kwargs": {"enable_thinking": True}}
+    assert on.config_hash != off.config_hash and on.id == off.id
+    assert (off.cache_mode, on.cache_mode) == ("", "thinking")
+    with pytest.raises(PipelineError, match="no thinking switch"):
+        PromptedLLM(
+            SPACE,
+            backend=FakeBackend(),
+            prompt=prompt,
+            cache=cache,
+            model="google/medgemma-27b-text-it",
+            thinking=True,
+        )

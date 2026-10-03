@@ -228,6 +228,16 @@ cached outside the repository, so a pass interrupted by the pod being pre-empted
 stopped, and a repeated pass asks nothing. While a prompt is being developed, read only the
 `--stage oof` figures; the outer and holdout figures are read once the prompt is frozen.
 
+**Thinking mode (Gemma 4 only).** `va run p5|p6.2.1|p6.2.2 --llm gemma4-26b-a4b --thinking on`
+lets the model reason privately before it answers (Google's description:
+<https://ai.google.dev/gemma/docs/capabilities/thinking>); the default, and the only setting the
+other two models have, is off. It is its own configuration: the request extras change, so the
+config hash changes, and the cache keeps thinking answers apart from plain ones. The pod must
+serve Gemma 4 with `--reasoning-parser gemma4` (the pod script adds it), so the JSON schema is
+enforced on the answer after the reasoning. Thinking tokens count against the budgets; the
+sweep's `--thinking on` sets 3,000 and a 4,000 retry, which keeps the longest raw-questionnaire
+prompt inside the 8,192-token window. The viewer shows the mode in its own column: n/a, on, off.
+
 **Unattended sweeps.** `~/work/llm-sweep.sh POD [--models ...] [--arms ...] [--prompt-version v2]`
 runs the prompted arms model after model on one pod: it points the pod at each model
 (`scripts/runpod_pod.py serve`), waits for the server, runs the arms with `--overwrite` (a run

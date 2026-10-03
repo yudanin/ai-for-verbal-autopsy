@@ -199,6 +199,13 @@ def _common(
         help="answer from the cache alone, without a server; a record not cached is an error",
     )
     parser.add_argument(
+        "--thinking",
+        choices=["on", "off"],
+        default=None,
+        help="switch the model's private reasoning on or off (Gemma 4 only; default off). "
+        "Thinking tokens count against the budgets, so raise --max-tokens with it",
+    )
+    parser.add_argument(
         "--max-tokens", type=int, default=Decoding().max_tokens, help="first-attempt budget"
     )
     parser.add_argument(
@@ -275,6 +282,7 @@ def _arm(
         concurrency=args.concurrency,
         repeat=repeat,
         progress=progress,
+        thinking=None if args.thinking is None else args.thinking == "on",
     )
 
 
@@ -470,6 +478,7 @@ def _fusion_arm(
         decoding=_decoding(args),
         concurrency=args.concurrency,
         progress=progress,
+        thinking=None if args.thinking is None else args.thinking == "on",
     )
 
 

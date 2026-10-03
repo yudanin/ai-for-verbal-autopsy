@@ -404,6 +404,7 @@ const OVERVIEW_COLUMNS = [
   { key: "pipeline", label: "Pipeline", text: true },
   { key: "method", label: "Method/Model", text: true },
   { key: "prompt", label: "Prompt", text: true },
+  { key: "thinking", label: "Thinking mode", text: true },
   { key: "n", label: "Records", digits: 0 },
   { key: "agreement", label: "Agreement" },
   { key: "coverage", label: "Coverage" },
@@ -412,9 +413,10 @@ const OVERVIEW_COLUMNS = [
   { key: "ece", label: "ECE", lowerIsBetter: true },
 ];
 const OVERVIEW_TIPS = {
-  "Pipeline": "The pipeline. A prompted pipeline has one row for each language model it ran on and, for each, one row per prompt version.",
+  "Pipeline": "The pipeline. A prompted pipeline has one row for each language model it ran on and, for each, one row per prompt version and thinking mode.",
   "Method/Model": "What produced the predictions: the engine, the language model, or the classifier family that selection kept. When the fits of a run kept different families, the cell names the holdout model's family and how many fits kept it. The families that lost are in the run's details.",
   "Prompt": "The prompt file the run used, by its version (the file's name). Click it to read the prompt: the system message with the cause list filled in, and the template of the user message. The hash in the window is what the run recorded. Blank for a pipeline that uses no prompt.",
+  "Thinking mode": "Whether the model was allowed to reason privately before answering. on: the model wrote a hidden chain of thought first, and only the answer was constrained to the JSON schema; its thinking tokens count against the token budget. off: the model answered directly. n/a: the model has no such switch, or the pipeline uses no language model. Of the three models only Gemma 4 has the switch (Google's description: " + THINKING_URL + ").",
   "Records": RESULT_TIPS["n"],
   "Agreement": RESULT_TIPS["Agreement"],
   "Coverage": RESULT_TIPS["Coverage"],
@@ -436,7 +438,10 @@ const VIEW = { policy: DEFAULT_POLICY, records: "outer", sort: "agreement", desc
 // A table row is one pipeline under one prompt version: a prompted pipeline gets a row for each
 // prompt it ran with, so v1 and v2 sit side by side. The row key is "<model id>|<prompt version>".
 const promptVersionOf = (run) => (run.llm && run.llm.prompt ? run.llm.prompt.version : "");
-const rowKeyOf = (run) => `${run.model_id}|${promptVersionOf(run)}`;
+// "on", "off", or "" for a model with no thinking switch (and for every pipeline without a model).
+const thinkingOf = (run) => (run.llm && run.llm.thinking) || "";
+const rowKeyOf = (run) => `${run.model_id}|${promptVersionOf(run)}|${thinkingOf(run)}`;
+const THINKING_URL = "https://ai.google.dev/gemma/docs/capabilities/thinking";
 
 function runsOf(rowKey) {
   return DATA.runs.filter((run) => rowKeyOf(run) === rowKey)
@@ -470,7 +475,7 @@ function overviewRows() {
     const result = run.results.find((r) => r.policy === VIEW.policy);
     const prompt = run.llm && run.llm.prompt ? run.llm.prompt.version : null;
     return { id: key, run, pipeline: base, method: methodOf(run, base, tagged ? id.slice(dash + 1) : null),
-      prompt, scores: (result && result[VIEW.records]) || {} };
+      prompt, thinking: thinkingOf(run) || "n/a", scores: (result && result[VIEW.records]) || {} };
   });
 }
 
@@ -520,6 +525,8 @@ function drawOverview() {
     const tr = el("tr", { class: "pick", tabindex: "0", "data-id": row.id },
       OVERVIEW_COLUMNS.map((column) => (column.key === "prompt"
         ? el("td", {}, row.prompt ? promptLink(row.run) : "—")
+        : column.key === "thinking" && row.thinking !== "n/a"
+          ? el("td", {}, el("a", { href: THINKING_URL, target: "_blank", rel: "noopener noreferrer", title: "Google's description of thinking mode" }, row.thinking))
         : column.text
           ? el("td", {}, row[column.key])
           : el("td", { class: "num" }, fmt(row.scores[column.key], column.digits ?? 3)))));
@@ -828,6 +835,7 @@ function promptedModel(run) {
   const parts = [];
   const rows = [
     ["Prompt", l.prompt ? `${l.prompt.version} (${l.prompt.hash}), ${l.prompt.file}` : "—"],
+    ["Thinking mode", l.thinking ? l.thinking : "n/a (no switch)"],
     ["Model", `${l.model || "—"} at revision ${l.revision || "—"}`],
     ["Server", (l.backend && l.backend.fingerprints && l.backend.fingerprints.length) ? l.backend.fingerprints.join(", ") : "—"],
     ["Decoding", `temperature ${d.temperature}, seed ${d.seed}, ${d.max_tokens} tokens, one retry at ${d.retry_max_tokens}`],

@@ -383,7 +383,16 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     assert 'picker("Records", recordSetTip(), "record-set"' in page
     assert "${d.labelled - d.holdout} records" in page and "${d.holdout} records, one fifth" in page
     # One row per pipeline and prompt version, so v1 and v2 sit side by side.
-    assert "const rowKeyOf = (run) => `${run.model_id}|${promptVersionOf(run)}`;" in page
+    assert (
+        "const rowKeyOf = (run) => `${run.model_id}|${promptVersionOf(run)}|${thinkingOf(run)}`;"
+        in page
+    )
+    # The Thinking mode column: n/a, on or off, with Google's description linked.
+    assert (
+        'label: "Thinking mode"' in page
+        and 'const THINKING_URL = "https://ai.google.dev/gemma/docs/capabilities/thinking"' in page
+    )
+    assert '"Thinking mode": "Whether the model was allowed to reason privately' in page
     assert "function runsOf(rowKey)" in page and "DATA.runs.map(rowKeyOf)" in page
     # The Prompt column links to the prompt text in a window over the page.
     assert '<dialog id="prompt-modal"' in page and "function showPrompt(run)" in page

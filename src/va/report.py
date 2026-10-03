@@ -26,6 +26,7 @@ import yaml
 from va.cv import check_fold_file
 from va.folds import FoldAssignment
 from va.ingest import Dataset
+from va.llm import thinking_mode
 from va.metrics import ArmReport
 from va.score import score_arm
 from va.store import find_arm_runs, load_arm_run
@@ -239,6 +240,7 @@ def _llm_record(directory: Path) -> dict[str, Any] | None:
         "prompt_text": log.get("prompt_text"),
         "model": config.get("model"),
         "revision": config.get("revision"),
+        "thinking": thinking_mode(config.get("request_extra")),
         "decoding": config.get("decoding"),
         "schema_hash": config.get("schema_hash"),
         "max_causes": config.get("max_causes"),

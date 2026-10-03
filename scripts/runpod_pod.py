@@ -100,6 +100,10 @@ def start_command(tag: str, download_dir: str = VOLUME_DIR) -> str:
         "--gpu-memory-utilization",
         "0.90",
     ]
+    if served.reasoning_parser:
+        # Splits the model's private reasoning from its answer, so the JSON schema is enforced on
+        # the answer alone. Harmless when a run keeps thinking off.
+        parts += ["--reasoning-parser", served.reasoning_parser]
     return " ".join(shlex.quote(p) for p in parts)
 
 

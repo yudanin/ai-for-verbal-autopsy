@@ -456,3 +456,34 @@ def test_the_answer_section_is_checked_and_v1_keeps_its_schema(tmp_path):
     assert answer_schema(CAUSES)["required"] == ["reasoning", "rationale", "causes"]
     # A cause list on its own line stays one per line (v1's hash must not move).
     assert "AIDS\nMalaria" in load_prompt(tmp_path / "p.txt", CAUSES).system
+
+
+def test_thinking_is_a_registry_switch_with_its_own_cache_key_and_server_flag(monkeypatch):
+    import importlib.util
+
+    from va.llm import MODELS, thinking_mode, thinking_request_extra
+    from va.paths import REPO_ROOT
+
+    assert MODELS["gemma4-26b-a4b"].thinking_switch and MODELS["gemma4-26b-a4b"].reasoning_parser
+    assert (
+        not MODELS["medgemma-27b"].thinking_switch and not MODELS["ministral3-14b"].thinking_switch
+    )
+    assert thinking_mode(MODELS["gemma4-26b-a4b"].request_extra) == "off"
+    assert thinking_mode(thinking_request_extra(True)) == "on"
+    assert thinking_mode({}) is None and thinking_mode(None) is None
+    # A thinking answer never serves a plain run, and the plain key is unchanged.
+    plain = CacheKey("m", "rev", "p1", "s1", Decoding(), "r001")
+    assert (
+        CacheKey("m", "rev", "p1", "s1", Decoding(), "r001", mode="thinking").digest()
+        != plain.digest()
+    )
+    assert CacheKey("m", "rev", "p1", "s1", Decoding(), "r001", mode="").digest() == plain.digest()
+    # The server for a model with a switch is started with its reasoning parser.
+    spec = importlib.util.spec_from_file_location(
+        "runpod_pod", REPO_ROOT / "scripts" / "runpod_pod.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setenv("VA_LLM_API_KEY", "k")
+    assert "--reasoning-parser gemma4" in module.start_command("gemma4-26b-a4b")
+    assert "--reasoning-parser" not in module.start_command("medgemma-27b")

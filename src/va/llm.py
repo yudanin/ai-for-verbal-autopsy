@@ -63,6 +63,25 @@ class ServedModel:
     request_extra: Mapping[str, Any] = field(default_factory=dict)
     gated: bool = False
     max_model_len: int = 8192
+    #: The model can reason privately before it answers (Gemma 4's thinking mode): a run may ask
+    #: for it with ``thinking=True``; the server then needs ``reasoning_parser`` so the JSON
+    #: schema is enforced on the answer, after the reasoning.
+    thinking_switch: bool = False
+    reasoning_parser: str | None = None
+
+
+#: The request fields that switch thinking on or off for a model that has the switch.
+def thinking_request_extra(on: bool) -> dict[str, Any]:
+    return {"chat_template_kwargs": {"enable_thinking": bool(on)}}
+
+
+def thinking_mode(request_extra: Mapping[str, Any] | None) -> str | None:
+    """``"on"``, ``"off"`` or ``None`` (the model has no switch), read from a run's request
+    extras — the one place a run records it."""
+    kwargs = (request_extra or {}).get("chat_template_kwargs") or {}
+    if "enable_thinking" not in kwargs:
+        return None
+    return "on" if kwargs["enable_thinking"] else "off"
 
 
 #: The three models of the P5 / P6.2 comparison, by tag.
@@ -89,8 +108,10 @@ MODELS: dict[str, ServedModel] = {
         revision="4d7ae4984b7db7de8f8457170b3f1a419ee76d52",
         image="vllm/vllm-openai:v0.30.0",
         note="the reasoning arm: Google's Gemma 4 26B mixture of experts (3.8B active), "
-        "Apache 2.0; thinking mode pinned off",
+        "Apache 2.0; thinking mode off unless a run asks for it",
         request_extra={"chat_template_kwargs": {"enable_thinking": False}},
+        thinking_switch=True,
+        reasoning_parser="gemma4",
     ),
 }
 DEFAULT_LLM = "ministral3-14b"
@@ -562,6 +583,10 @@ class CacheKey:
     #: Empty for P5, whose message is the narrative alone — and left out of the digest then, so
     #: P5's cached answers keep their keys.
     inputs_hash: str = ""
+    #: How the model was allowed to answer beyond the decoding: ``"thinking"`` when its private
+    #: reasoning was switched on. Empty otherwise and left out of the digest, so every earlier
+    #: key stays the same.
+    mode: str = ""
 
     def digest(self) -> str:
         fields: dict[str, Any] = {
@@ -575,6 +600,8 @@ class CacheKey:
         }
         if self.inputs_hash:
             fields["inputs"] = self.inputs_hash
+        if self.mode:
+            fields["mode"] = self.mode
         payload = json.dumps(fields, sort_keys=True)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

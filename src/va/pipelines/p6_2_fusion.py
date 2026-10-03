@@ -93,6 +93,7 @@ class DataLevelFusion(PromptedLLM):
         concurrency: int = 16,
         repeat: int = 0,
         progress: Callable[[str], None] | None = None,
+        thinking: bool | None = None,
     ) -> None:
         if not verbalisers:
             raise PipelineError(f"{self.id} needs at least one verbalisation rule")
@@ -121,6 +122,7 @@ class DataLevelFusion(PromptedLLM):
             concurrency=concurrency,
             repeat=repeat,
             progress=progress,
+            thinking=thinking,
         )
 
     # -- identity ----------------------------------------------------------------
