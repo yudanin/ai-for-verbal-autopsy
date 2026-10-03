@@ -12,7 +12,8 @@ The page asks for the code and decrypts the summaries in the browser.
 
 The pipelines table:
 
-- **Rows.** The newest run of each pipeline. The Method/Model cell names the engine, the
+- **Rows.** The newest run of each pipeline under each prompt version: a prompted pipeline
+  has a row per model and, for each model, a row per prompt it ran with. The Method/Model cell names the engine, the
   language model, or the classifier family that selection kept (for a run whose fits kept
   different families: the holdout model's family and how many fits kept it).
 - **Prompt.** For a prompted pipeline, the prompt file's version as a link. It opens a window

@@ -382,6 +382,9 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     assert 'picker("Scoring", SCORING_TIP, "scoring"' in page
     assert 'picker("Records", recordSetTip(), "record-set"' in page
     assert "${d.labelled - d.holdout} records" in page and "${d.holdout} records, one fifth" in page
+    # One row per pipeline and prompt version, so v1 and v2 sit side by side.
+    assert "const rowKeyOf = (run) => `${run.model_id}|${promptVersionOf(run)}`;" in page
+    assert "function runsOf(rowKey)" in page and "DATA.runs.map(rowKeyOf)" in page
     # The Prompt column links to the prompt text in a window over the page.
     assert '<dialog id="prompt-modal"' in page and "function showPrompt(run)" in page
     assert "l.prompt_text.system" in page and "dialog.showModal()" in page
