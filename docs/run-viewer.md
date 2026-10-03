@@ -1,12 +1,27 @@
 # Run viewer
 
-The run viewer is a web page for the team. It shows the stored runs: select a pipeline, then a
-run, and the page shows the run's metadata and results.
+The run viewer is a web page for the team. It opens on a table of the pipelines, one row per
+pipeline (a prompted pipeline has one row per language model), with the newest run's records,
+agreement, coverage, CSMF accuracy, CCCSMF and ECE. Click a row and the run's metadata and
+results load under the table; the Run dropdown under the table lists that pipeline's other runs.
 
 It is a static site on GitHub Pages. The run summaries in it are encrypted with an access code.
 The page asks for the code and decrypts the summaries in the browser.
 
 ## What the page shows
+
+The pipelines table:
+
+- **Rows.** The newest run of each pipeline. The Method/Model cell names the engine, the
+  language model, or the classifier family that selection kept (for a run whose fits kept
+  different families: the holdout model's family and how many fits kept it).
+- **Figures.** One scoring rule on one record set, chosen above the table: answer-always on the
+  pooled outer folds at first; anchor-0.4 and the holdout are the other choices. CSMF accuracy
+  and CCCSMF are the resampled figures.
+- **Order.** Best agreement first, and that row is selected when the page opens. A click on a
+  column heading sorts by it; a second click reverses the order. A pipeline with no figure for
+  the record set goes last.
+- **Stand-in data.** The stand-in banner is above the table as well as in the run's details.
 
 For each run:
 

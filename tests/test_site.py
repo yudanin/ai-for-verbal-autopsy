@@ -341,6 +341,50 @@ def test_the_page_explains_the_pipeline_the_columns_and_the_empty_narrative_rule
     assert "Nabukalu" in page and "function runNote()" in page
 
 
+def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown():
+    page = PAGE.read_text(encoding="utf-8")
+    # The table replaces the Pipeline dropdown; the Run dropdown stays, under the table.
+    assert 'id="pipeline"' not in page and '$("pipeline")' not in page
+    assert '<div id="overview"></div>' in page and '<select id="run"></select>' in page
+    assert (
+        page.index('<div id="overview">')
+        < page.index('id="run-picker"')
+        < page.index('<div id="content">')
+    )
+    for label in (
+        "Pipeline",
+        "Method/Model",
+        "Records",
+        "Agreement",
+        "Coverage",
+        "CSMF accuracy",
+        "CCCSMF",
+        "ECE",
+    ):
+        assert f'label: "{label}"' in page, label
+    # CSMF accuracy and CCCSMF are the resampled figures, the ones the hypotheses use.
+    assert 'key: "csmf_accuracy_resampled", label: "CSMF accuracy"' in page
+    assert 'key: "cccsmf_resampled", label: "CCCSMF"' in page
+    # Best agreement first, on answer-always over the pooled outer folds, and its row selected.
+    assert (
+        'const VIEW = { policy: DEFAULT_POLICY, records: "outer", sort: "agreement", '
+        "descending: true, selected: null };" in page
+    )
+    assert 'const DEFAULT_POLICY = "answer-always";' in page
+    assert "VIEW.selected = sortedRows()[0].id;" in page
+    assert "Click a row to see the run." in page
+    # Every column sorts, and a learned arm is named by the family its selection kept.
+    assert "function sortBy(column)" in page and '"aria-sort"' in page
+    assert "function methodOf(run, base, tag)" in page and 'fit.fold_id === "holdout-model"' in page
+    # The two switches explain their options, and the record sets say why they have their sizes.
+    assert "const SCORING_TIP" in page and "function recordSetTip()" in page
+    assert 'picker("Scoring", SCORING_TIP, "scoring"' in page
+    assert 'picker("Records", recordSetTip(), "record-set"' in page
+    assert "${d.labelled - d.holdout} records" in page and "${d.holdout} records, one fifth" in page
+    # Stand-in numbers are marked above the table too, not only in a run's details.
+    assert page.count("These numbers are not results and must never be reported.") == 2
+
+
 def test_a_summary_carries_a_link_to_the_data_file_only_when_one_is_given(store):
     data, dataset, assignment, results = store
     plain = summarize_store(results, dataset, assignment, data_path=data)
