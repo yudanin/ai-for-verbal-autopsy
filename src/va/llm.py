@@ -658,6 +658,7 @@ class AnswerCache:
                 "record_id": key.record_id,
                 "repeat": key.repeat,
                 "inputs_hash": key.inputs_hash,
+                "mode": key.mode,
             },
             replies=[reply.as_dict() for reply in replies],
             created_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
