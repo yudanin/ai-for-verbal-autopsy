@@ -355,6 +355,8 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
         "Pipeline",
         "Method/Model",
         "Prompt",
+        "Thinking mode",
+        "Decoding",
         "Records",
         "Agreement",
         "Coverage",
@@ -393,7 +395,7 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     assert "${d.labelled - d.holdout} records" in page and "${d.holdout} records, one fifth" in page
     # One row per pipeline and prompt version, so v1 and v2 sit side by side.
     assert (
-        "const rowKeyOf = (run) => `${run.model_id}|${promptVersionOf(run)}|${thinkingOf(run)}`;"
+        "const rowKeyOf = (run) => `${run.model_id}|${promptVersionOf(run)}|${thinkingOf(run)}|${decodingOf(run)}`;"
         in page
     )
     # The Thinking mode column: n/a, on or off, with Google's description linked.

@@ -159,9 +159,14 @@ class Decoding:
     #: The budget of the single retry when the first answer was cut off (``finish_reason``
     #: ``length``). After that the record gets a uniform vector and is counted.
     retry_max_tokens: int = 2000
+    #: Nucleus and top-k truncation for sampled decoding (Google's setting for Gemma 4 is
+    #: temperature 1.0, top_p 0.95, top_k 64). ``None`` means the server's default, i.e. no
+    #: truncation, and leaves the field out of the cache key, so every earlier key is unchanged.
+    top_p: float | None = None
+    top_k: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return {k: v for k, v in asdict(self).items() if v is not None}
 
 
 #: The answer's JSON fields when a prompt file names none: v1's written reasoning, the
@@ -499,6 +504,10 @@ class ChatBackend:
             "seed": decoding.seed,
             "max_tokens": decoding.max_tokens if max_tokens is None else max_tokens,
         }
+        if decoding.top_p is not None:
+            payload["top_p"] = decoding.top_p
+        if decoding.top_k is not None:
+            payload["top_k"] = decoding.top_k
         if schema is not None:
             payload["response_format"] = {
                 "type": "json_schema",

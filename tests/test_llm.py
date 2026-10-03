@@ -487,3 +487,26 @@ def test_thinking_is_a_registry_switch_with_its_own_cache_key_and_server_flag(mo
     monkeypatch.setenv("VA_LLM_API_KEY", "k")
     assert "--reasoning-parser gemma4" in module.start_command("gemma4-26b-a4b")
     assert "--reasoning-parser" not in module.start_command("medgemma-27b")
+
+
+def test_sampled_decoding_goes_into_the_request_and_the_key_and_greedy_keys_stay_put():
+    greedy = Decoding()
+    assert greedy.as_dict() == {
+        "temperature": 0.0,
+        "seed": 0,
+        "max_tokens": 1000,
+        "retry_max_tokens": 2000,
+    }
+    sampled = Decoding(
+        temperature=1.0, top_p=0.95, top_k=64, max_tokens=8000, retry_max_tokens=8000
+    )
+    assert sampled.as_dict()["top_p"] == 0.95 and sampled.as_dict()["top_k"] == 64
+    key = CacheKey("m", "rev", "p1", "s1", greedy, "r001")
+    assert CacheKey("m", "rev", "p1", "s1", sampled, "r001").digest() != key.digest()
+    transport = FakeTransport([(200, _reply("x"))])
+    ChatBackend("https://host/v1", None, transport=transport).chat("m", "s", "u", decoding=sampled)
+    body = transport.requests[0][2]
+    assert (body["temperature"], body["top_p"], body["top_k"]) == (1.0, 0.95, 64)
+    plain = FakeTransport([(200, _reply("x"))])
+    ChatBackend("https://host/v1", None, transport=plain).chat("m", "s", "u", decoding=greedy)
+    assert "top_p" not in plain.requests[0][2] and "top_k" not in plain.requests[0][2]

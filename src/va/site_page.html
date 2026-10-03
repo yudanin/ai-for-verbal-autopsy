@@ -407,6 +407,7 @@ const OVERVIEW_COLUMNS = [
   { key: "method", label: "Method/Model", text: true },
   { key: "prompt", label: "Prompt", text: true },
   { key: "thinking", label: "Thinking mode", text: true },
+  { key: "decoding", label: "Decoding", text: true },
   { key: "n", label: "Records", digits: 0 },
   { key: "agreement", label: "Agreement" },
   { key: "coverage", label: "Coverage" },
@@ -415,10 +416,11 @@ const OVERVIEW_COLUMNS = [
   { key: "ece", label: "ECE", lowerIsBetter: true },
 ];
 const OVERVIEW_TIPS = {
-  "Pipeline": "The pipeline. A prompted pipeline has one row for each language model it ran on and, for each, one row per prompt version and thinking mode.",
+  "Pipeline": "The pipeline. A prompted pipeline has one row for each language model it ran on and, for each, one row per prompt version, thinking mode and decoding.",
   "Method/Model": "What produced the predictions: the engine, the language model, or the classifier family that selection kept. When the fits of a run kept different families, the cell names the holdout model's family and how many fits kept it. The families that lost are in the run's details.",
   "Prompt": "The prompt file the run used, by its version (the file's name). Click it to read the prompt: the system message with the cause list filled in, and the template of the user message. The hash in the window is what the run recorded. Blank for a pipeline that uses no prompt.",
   "Thinking mode": "Whether the model was allowed to reason privately before answering. on: the model wrote a hidden chain of thought first, and only the answer was constrained to the JSON schema; its thinking tokens count against the token budget. off: the model answered directly. n/a: the model has no such switch, or the pipeline uses no language model. Of the three models only Gemma 4 has the switch (Google's description: " + THINKING_URL + ").",
+  "Decoding": "How the model chose each token. greedy: temperature 0, always the most likely token, so a rerun repeats the answer (apart from small server-side variation). T, p, k: sampled at that temperature, keeping only the tokens within the top-p probability mass and the top-k most likely; Google's setting for Gemma 4 is T 1.0, p 0.95, k 64. Sampling breaks the endless reasoning loops greedy decoding can fall into, at the cost of answers that vary between reruns. n/a: no language model.",
   "Records": RESULT_TIPS["n"],
   "Agreement": RESULT_TIPS["Agreement"],
   "Coverage": RESULT_TIPS["Coverage"],
@@ -448,7 +450,14 @@ const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", sort
 const promptVersionOf = (run) => (run.llm && run.llm.prompt ? run.llm.prompt.version : "");
 // "on", "off", or "" for a model with no thinking switch (and for every pipeline without a model).
 const thinkingOf = (run) => (run.llm && run.llm.thinking) || "";
-const rowKeyOf = (run) => `${run.model_id}|${promptVersionOf(run)}|${thinkingOf(run)}`;
+// "greedy" at temperature 0, else the sampling settings; "" for a pipeline with no language model.
+function decodingOf(run) {
+  const d = run.llm && run.llm.decoding;
+  if (!d) return "";
+  if (!d.temperature) return "greedy";
+  return [`T ${d.temperature}`, d.top_p != null ? `p ${d.top_p}` : null, d.top_k != null ? `k ${d.top_k}` : null].filter((x) => x).join(", ");
+}
+const rowKeyOf = (run) => `${run.model_id}|${promptVersionOf(run)}|${thinkingOf(run)}|${decodingOf(run)}`;
 
 function runsOf(rowKey) {
   return DATA.runs.filter((run) => rowKeyOf(run) === rowKey)
@@ -482,7 +491,7 @@ function overviewRows() {
     const result = run.results.find((r) => r.policy === VIEW.policy);
     const prompt = run.llm && run.llm.prompt ? run.llm.prompt.version : null;
     return { id: key, run, pipeline: base, method: methodOf(run, base, tagged ? id.slice(dash + 1) : null),
-      prompt, thinking: thinkingOf(run) || "n/a", scores: shownScores((result && result[VIEW.records]) || {}) };
+      prompt, thinking: thinkingOf(run) || "n/a", decoding: decodingOf(run) || "n/a", scores: shownScores((result && result[VIEW.records]) || {}) };
   });
 }
 

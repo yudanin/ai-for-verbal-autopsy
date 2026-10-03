@@ -206,6 +206,15 @@ def _common(
         "Thinking tokens count against the budgets, so raise --max-tokens with it",
     )
     parser.add_argument(
+        "--temperature",
+        type=float,
+        default=Decoding().temperature,
+        help="sampling temperature (default 0, greedy). Google's Gemma 4 setting: 1.0 with "
+        "--top-p 0.95 --top-k 64",
+    )
+    parser.add_argument("--top-p", type=float, default=None, help="nucleus truncation")
+    parser.add_argument("--top-k", type=int, default=None, help="top-k truncation")
+    parser.add_argument(
         "--max-tokens", type=int, default=Decoding().max_tokens, help="first-attempt budget"
     )
     parser.add_argument(
@@ -258,7 +267,13 @@ def _prompt(args: argparse.Namespace, space: LabelSpace) -> Prompt:
 
 
 def _decoding(args: argparse.Namespace) -> Decoding:
-    return Decoding(max_tokens=args.max_tokens, retry_max_tokens=args.retry_max_tokens)
+    return Decoding(
+        temperature=args.temperature,
+        max_tokens=args.max_tokens,
+        retry_max_tokens=args.retry_max_tokens,
+        top_p=args.top_p,
+        top_k=args.top_k,
+    )
 
 
 def _arm(
