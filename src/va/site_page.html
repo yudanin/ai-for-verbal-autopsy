@@ -67,6 +67,15 @@ button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 th[aria-sort] button.sort { color: var(--fg); }
 .sort-mark { display: inline-block; width: 1.1em; text-align: center; font-size: .7em; }
 #pipelines td:nth-child(2) { white-space: normal; min-width: 11rem; }
+button.linkish { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
+button.linkish:focus-visible { outline: 2px solid var(--accent); border-radius: 3px; }
+dialog#prompt-modal { max-width: min(820px, 92vw); max-height: 88vh; border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--card); color: var(--fg); }
+dialog#prompt-modal::backdrop { background: rgba(0, 0, 0, .45); }
+.modal-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--card); }
+.modal-head h2 { margin: 0; font-size: 1.05rem; flex: 1; }
+.modal-head .muted { font-size: .85rem; }
+.modal-body { padding: 12px 18px 18px; overflow: auto; }
+.modal-body h3 { font-size: .9rem; margin: 12px 0 4px; color: var(--muted); }
 .overview-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 0 0 10px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 0; }
 dt { color: var(--muted); }
@@ -115,6 +124,13 @@ a { color: var(--accent); }
     </div>
     <div id="content"></div>
     <p class="muted" id="generated"></p>
+    <dialog id="prompt-modal" aria-labelledby="prompt-modal-title">
+      <div class="modal-head">
+        <h2 id="prompt-modal-title"></h2>
+        <button type="button" id="prompt-modal-close">Close</button>
+      </div>
+      <div class="modal-body" id="prompt-modal-body"></div>
+    </dialog>
   </section>
 </main>
 <script>
@@ -387,6 +403,7 @@ const DEFAULT_POLICY = "answer-always";
 const OVERVIEW_COLUMNS = [
   { key: "pipeline", label: "Pipeline", text: true },
   { key: "method", label: "Method/Model", text: true },
+  { key: "prompt", label: "Prompt", text: true },
   { key: "n", label: "Records", digits: 0 },
   { key: "agreement", label: "Agreement" },
   { key: "coverage", label: "Coverage" },
@@ -397,6 +414,7 @@ const OVERVIEW_COLUMNS = [
 const OVERVIEW_TIPS = {
   "Pipeline": "The pipeline. A prompted pipeline has one row for each language model it ran on.",
   "Method/Model": "What produced the predictions: the engine, the language model, or the classifier family that selection kept. When the fits of a run kept different families, the cell names the holdout model's family and how many fits kept it. The families that lost are in the run's details.",
+  "Prompt": "The prompt file the run used, by its version (the file's name). Click it to read the prompt: the system message with the cause list filled in, and the template of the user message. The hash in the window is what the run recorded. Blank for a pipeline that uses no prompt.",
   "Records": RESULT_TIPS["n"],
   "Agreement": RESULT_TIPS["Agreement"],
   "Coverage": RESULT_TIPS["Coverage"],
@@ -444,8 +462,9 @@ function overviewRows() {
     const tagged = dash > 0 && PIPELINES[id.slice(0, dash)];
     const base = tagged ? id.slice(0, dash) : id;
     const result = run.results.find((r) => r.policy === VIEW.policy);
-    return { id, pipeline: base, method: methodOf(run, base, tagged ? id.slice(dash + 1) : null),
-      scores: (result && result[VIEW.records]) || {} };
+    const prompt = run.llm && run.llm.prompt ? run.llm.prompt.version : null;
+    return { id, run, pipeline: base, method: methodOf(run, base, tagged ? id.slice(dash + 1) : null),
+      prompt, scores: (result && result[VIEW.records]) || {} };
   });
 }
 
@@ -493,9 +512,11 @@ function drawOverview() {
   }));
   const body = sortedRows().map((row) => {
     const tr = el("tr", { class: "pick", tabindex: "0", "data-id": row.id },
-      OVERVIEW_COLUMNS.map((column) => (column.text
-        ? el("td", {}, row[column.key])
-        : el("td", { class: "num" }, fmt(row.scores[column.key], column.digits ?? 3)))));
+      OVERVIEW_COLUMNS.map((column) => (column.key === "prompt"
+        ? el("td", {}, row.prompt ? promptLink(row.run) : "—")
+        : column.text
+          ? el("td", {}, row[column.key])
+          : el("td", { class: "num" }, fmt(row.scores[column.key], column.digits ?? 3)))));
     if (row.id === VIEW.selected) tr.setAttribute("aria-current", "true");
     tr.addEventListener("click", () => selectPipeline(row.id));
     tr.addEventListener("keydown", (event) => {
@@ -520,6 +541,36 @@ function drawOverview() {
     el("div", { class: "scroll" }, el("table", { id: "pipelines" }, el("thead", {}, head), el("tbody", {}, body)))));
   $("overview").replaceChildren(...parts);
 }
+
+// The prompt column: the version as a link that opens the prompt in a window over the page.
+function promptLink(run) {
+  const button = el("button", { type: "button", class: "linkish",
+    title: "Read the prompt" }, run.llm.prompt.version);
+  button.addEventListener("click", (event) => { event.stopPropagation(); showPrompt(run); });
+  return button;
+}
+
+function showPrompt(run) {
+  const l = run.llm;
+  const dialog = $("prompt-modal");
+  $("prompt-modal-title").textContent = `${run.model_id}: prompt ${l.prompt.version}`;
+  const parts = [el("p", { class: "muted" }, `${l.prompt.file}, hash ${l.prompt.hash}. ` +
+    "The system message as sent, with the cause list filled in; then the user message template, filled per record.")];
+  if (l.prompt_text) {
+    parts.push(el("h3", {}, "System message"), el("pre", { class: "prompt" }, l.prompt_text.system),
+      el("h3", {}, "User message template"), el("pre", { class: "prompt" }, l.prompt_text.user));
+  } else {
+    parts.push(el("p", { class: "muted" }, "This run's record predates the stored prompt text."));
+  }
+  $("prompt-modal-body").replaceChildren(...parts);
+  dialog.showModal();
+}
+$("prompt-modal-close").addEventListener("click", () => $("prompt-modal").close());
+$("prompt-modal").addEventListener("click", (event) => {
+  // A click on the backdrop, outside the window's box, closes it.
+  const box = $("prompt-modal").getBoundingClientRect();
+  if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) $("prompt-modal").close();
+});
 
 function selectPipeline(modelId) {
   VIEW.selected = modelId;

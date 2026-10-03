@@ -15,6 +15,9 @@ The pipelines table:
 - **Rows.** The newest run of each pipeline. The Method/Model cell names the engine, the
   language model, or the classifier family that selection kept (for a run whose fits kept
   different families: the holdout model's family and how many fits kept it).
+- **Prompt.** For a prompted pipeline, the prompt file's version as a link. It opens a window
+  with the system message as sent, the cause list filled in, and the user message template.
+  The window names the file and the hash the run recorded.
 - **Figures.** One scoring rule on one record set, chosen above the table: answer-always on the
   pooled outer folds at first; anchor-0.4 and the holdout are the other choices. CSMF accuracy
   and CCCSMF are the resampled figures.
