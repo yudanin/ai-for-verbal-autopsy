@@ -221,7 +221,7 @@ developed on `--stage oof` before its own freeze. What the first run found is in
 
 ### `prompt-v2-frozen` — prompt v2 is frozen before any run; v1 stays the baseline and both are reported
 
-**2026-10-03.** Michael froze prompt v2 for the three prompted arms before a single full-run
+**2026-10-02.** Michael froze prompt v2 for the three prompted arms before a single full-run
 answer was seen (path A of the two discussed: the alternative was to run v2 unfrozen, revise
 into a v3 on the development figures, and freeze that). `prompts/p5_v2.txt` (hash
 `94101552eb929e46`) and `prompts/p6_2_v2.txt` (hash `c726f8b60f0f927f`), both with the
@@ -243,8 +243,8 @@ arm, confirming the two-field answers parse and nothing loops; no score was read
 point the outer folds and the holdout of the v2 configurations may be read and shown. **v1
 stays the pre-registered baseline and v2 is reported beside it** (Michael may revise this
 reporting choice). Any change to the v2 text is a v3 with its own hash, run and row. The nine
-v2 runs (P5, P6.2.1, P6.2.2 on Ministral 3 14B, MedGemma 27B and Gemma 4 26B-A4B) start on
-2026-10-03, MedGemma first.
+v2 runs (P5, P6.2.1, P6.2.2 on Ministral 3 14B, MedGemma 27B and Gemma 4 26B-A4B) started at
+22:46 on 2026-10-02, MedGemma first.
 
 ### `viewer-phmrc-records` — the viewer shows the prompted arm's answers per record, for public data only
 

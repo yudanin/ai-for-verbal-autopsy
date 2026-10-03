@@ -1,6 +1,6 @@
 # Prompt v2: the guidance block and its sources
 
-Companion to `prompts/p5_v2.txt` and `prompts/p6_2_v2.txt`, frozen 2026-10-03 (decision
+Companion to `prompts/p5_v2.txt` and `prompts/p6_2_v2.txt`, frozen 2026-10-02 (decision
 `prompt-v2-frozen`). Written 2026-10-02.
 
 The two files carry the same text. They differ only where the inputs force it: the INPUTS
