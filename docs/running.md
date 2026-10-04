@@ -166,6 +166,39 @@ image too. `stop` and `terminate` refuse without `--yes`: a stopped pod often ca
 again (decision `pod-control`). `~/work/llm-sweep.sh` strings the models and arms together for an
 unattended sweep; it never stops the pod unless asked.
 
+### The hosted backend (Claude): off until RHSP rules
+
+P5's card names two backends behind one interface, local and hosted. The hosted one is
+`AnthropicBackend` in `va/llm.py`, for the models in `HOSTED_MODELS` (`--llm claude-opus-5-5 |
+claude-fable-5-1`). It takes the same `chat()` / `models()` calls and returns the same `Reply`, so
+P5, P6.2 and the answer cache need no change.
+
+It is **off**. Whether a hosted model may read the narratives is RHSP's ruling
+(`rhsp-processing-environment` in `docs/decisions.md`), still open; until then every call refuses
+before anything is sent. Only after that ruling allows it:
+
+```bash
+export VA_ALLOW_HOSTED_LLM=yes      # anything else, or unset: off
+export ANTHROPIC_API_KEY=...        # never written anywhere by the harness
+va llm check --llm claude-opus-5-5
+va run p5 --llm claude-opus-5-5 --temperature 1 ...
+```
+
+Two differences from the served models, both recorded rather than hidden:
+
+* **No greedy decoding, no seed.** Claude models newer than Opus 4.6 accept only the default
+  sampling (temperature 1.0, no top-p or top-k), and the Messages API has no seed. The backend
+  refuses any other setting, so a hosted run must say `--temperature 1`, and its configuration
+  hash records that. The repeatability check (`va llm repeat`) carries more weight for it.
+* **The schema, less its bounds.** The server enforces the answer schema (`output_config.format`)
+  with the cause list as an enum, but does not accept `minItems`, `maxItems`, `minimum` or
+  `maximum`; those are removed from what is sent. `parse_answer` still refuses a negative
+  probability or a cause outside the list. The arm keeps the hash of the full schema; the reply's
+  fingerprint records the API version and the hash of the schema the server enforced.
+
+A refusal (`stop_reason` `refusal`) is not an answer: the record gets the uniform vector and is
+counted as failed, as a cut-off answer is after its retry.
+
 ### P6.2.1 — data-level fusion on the coded questionnaire
 
 The same pod and environment as P5. The codebook is required: the question texts come from it.

@@ -27,13 +27,16 @@ from va.labels import LabelSpace, get_label_space
 from va.llm import (
     DEFAULT_CACHE_DIR,
     DEFAULT_LLM,
+    HOSTED_MODELS,
     MODELS,
     AnswerCache,
+    AnthropicBackend,
     CacheOnlyBackend,
     ChatBackend,
     Decoding,
     LLMError,
     Prompt,
+    anthropic_backend_from_env,
     backend_from_env,
     load_prompt,
 )
@@ -64,6 +67,10 @@ REPEAT_PASSES = 3
 
 #: The run record written beside a stored P5 run, and beside a stored fusion run.
 RUN_RECORD = "p5.json"
+
+#: Every model ``--llm`` may name: the open-weight models served by vLLM, and the hosted ones,
+#: which stay off until hosted processing is allowed (va.llm.ALLOW_HOSTED_VAR).
+LLM_CHOICES = sorted([*MODELS, *HOSTED_MODELS])
 FUSION_RECORD = "prompted.json"
 REPEAT_RECORD = "repeatability.json"
 
@@ -116,9 +123,7 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
     check = llm_sub.add_parser(
         "check", help="does the backend answer, and does it serve the pinned model?"
     )
-    check.add_argument(
-        "--llm", default=DEFAULT_LLM, choices=sorted(MODELS), help="which pinned model"
-    )
+    check.add_argument("--llm", default=DEFAULT_LLM, choices=LLM_CHOICES, help="which pinned model")
     check.add_argument("--model", default=None, help="override the model id")
 
     smoke = llm_sub.add_parser(
@@ -186,8 +191,9 @@ def _common(
     parser.add_argument(
         "--llm",
         default=DEFAULT_LLM,
-        choices=sorted(MODELS),
-        help=f"which pinned model (default {DEFAULT_LLM}); sets the model id and revision",
+        choices=LLM_CHOICES,
+        help=f"which pinned model (default {DEFAULT_LLM}); sets the model id and revision. "
+        "The hosted ones (claude-*) are off unless VA_ALLOW_HOSTED_LLM=yes",
     )
     parser.add_argument("--model", default=None, help="override the model id (expert use)")
     parser.add_argument(
@@ -249,16 +255,24 @@ def dispatch(args: argparse.Namespace, progress: Callable[[str], None]) -> int |
 
 def _resolve_model(args: argparse.Namespace) -> None:
     """Fill ``args.model`` and ``args.revision`` from ``--llm`` unless overridden."""
-    served = MODELS[getattr(args, "llm", DEFAULT_LLM)]
+    tag = getattr(args, "llm", DEFAULT_LLM)
+    served = MODELS.get(tag) or HOSTED_MODELS[tag]
     if getattr(args, "model", None) is None:
         args.model = served.model
     if getattr(args, "revision", None) is None:
         args.revision = served.revision
 
 
-def _backend(args: argparse.Namespace | None = None) -> ChatBackend | CacheOnlyBackend:
+def _backend(
+    args: argparse.Namespace | None = None,
+) -> ChatBackend | AnthropicBackend | CacheOnlyBackend:
+    """The backend for ``--llm``: the cache alone with ``--cache-only``; Anthropic's API for a
+    hosted model (off unless allowed: it refuses every call then); otherwise the vLLM server
+    the environment names."""
     if args is not None and getattr(args, "cache_only", False):
         return CacheOnlyBackend([args.model])
+    if args is not None and getattr(args, "llm", None) in HOSTED_MODELS:
+        return anthropic_backend_from_env()
     return backend_from_env()
 
 
@@ -316,7 +330,7 @@ def llm_check(args: argparse.Namespace) -> int:
     """Reach the backend and say what it serves."""
     _resolve_model(args)
     try:
-        backend = _backend()
+        backend = _backend(args)
         served = backend.models()
     except LLMError as exc:
         print(str(exc), file=sys.stderr)

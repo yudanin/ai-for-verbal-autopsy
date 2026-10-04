@@ -7,6 +7,9 @@ module holds everything that is not the arm itself:
   rented GPU today, another server or a hosted API later — through the standard library, so the
   harness gains no dependency. The address and the key come from the environment
   (:func:`backend_from_env`); the key is never written anywhere by this code.
+* :class:`AnthropicBackend` offers the same interface for the P5 card's hosted backend (Claude,
+  :data:`HOSTED_MODELS`). It is off unless ``VA_ALLOW_HOSTED_LLM=yes``: whether a hosted model
+  may read the narratives is RHSP's ruling, still open (``rhsp-processing-environment``).
 * :func:`load_prompt` reads a prompt file with ``[system]`` and ``[user]`` sections and fills its
   placeholders — the cause list from the label space, the redaction tokens the data pack uses —
   so the hash of the filled prompt (:func:`prompt_hash`) covers the exact names the model saw.
@@ -574,6 +577,289 @@ def backend_from_env(environ: Mapping[str, str] | None = None, **kwargs: Any) ->
         )
     kwargs.setdefault("stream", True)
     return ChatBackend(base_url, env.get(API_KEY_VAR) or None, **kwargs)
+
+
+# -- hosted models: Anthropic's Claude, behind the same interface ------------------------------
+
+#: The hosted backend is off unless this variable is ``yes``. Whether a hosted model may read the
+#: narratives at all is RHSP's ruling (docs/decisions.md, ``rhsp-processing-environment``), still
+#: open; until it is made, nothing in this module sends a record to a hosted service.
+ALLOW_HOSTED_VAR = "VA_ALLOW_HOSTED_LLM"
+ANTHROPIC_KEY_VAR = "ANTHROPIC_API_KEY"
+ANTHROPIC_BASE_URL_VAR = "VA_ANTHROPIC_BASE_URL"
+ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
+#: The Messages API version header every request carries.
+ANTHROPIC_VERSION = "2023-06-01"
+
+#: JSON-schema keywords Anthropic's structured outputs do not accept. They are removed from the
+#: schema the server enforces; :func:`parse_answer` still checks the probabilities, and the arm
+#: keeps the hash of the full schema, so the configuration is the same one P5 pre-registered.
+UNSUPPORTED_SCHEMA_KEYWORDS = frozenset(
+    {
+        "minItems",
+        "maxItems",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minLength",
+        "maxLength",
+        "multipleOf",
+    }
+)
+
+
+@dataclass(frozen=True)
+class HostedModel:
+    """One hosted model the prompted arms may run on, once hosted processing is allowed.
+
+    There is no checkpoint to pin: the API model id is the pin (``revision`` stays ``None``).
+    ``fixed_sampling`` means the model accepts no sampling settings but the default (Claude
+    models newer than Opus 4.6 reject a temperature other than 1.0, and top-p and top-k), so a
+    run on it must say ``--temperature 1`` and is not greedy; the repeatability check matters
+    more for it, and there is no seed to pin."""
+
+    tag: str
+    model: str
+    provider: str
+    note: str
+    fixed_sampling: bool = True
+    revision: str | None = None
+
+
+#: The hosted models of the P5 card's "hosted" backend, by tag.
+HOSTED_MODELS: dict[str, HostedModel] = {
+    "claude-opus-5-5": HostedModel(
+        tag="claude-opus-5-5",
+        model="claude-opus-5-5",
+        provider="anthropic",
+        note="the hosted arm: Anthropic's Claude Opus 5.5; off until RHSP rules on hosted "
+        "processing",
+    ),
+    "claude-fable-5-1": HostedModel(
+        tag="claude-fable-5-1",
+        model="claude-fable-5-1",
+        provider="anthropic",
+        note="the hosted alternative: Anthropic's Claude Fable 5.1; off until RHSP rules on "
+        "hosted processing",
+    ),
+}
+
+
+def hosted_allowed(environ: Mapping[str, str] | None = None) -> bool:
+    env = os.environ if environ is None else environ
+    return env.get(ALLOW_HOSTED_VAR, "").strip().lower() == "yes"
+
+
+def anthropic_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """The answer schema as Anthropic's structured outputs accept it: the keywords in
+    :data:`UNSUPPORTED_SCHEMA_KEYWORDS` removed, everything else (the cause enum, the required
+    fields, ``additionalProperties: false``) kept."""
+
+    def strip(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {k: strip(v) for k, v in node.items() if k not in UNSUPPORTED_SCHEMA_KEYWORDS}
+        if isinstance(node, list):
+            return [strip(v) for v in node]
+        return node
+
+    return strip(dict(schema))
+
+
+#: Anthropic's stop reasons in the vocabulary the arm reads: ``length`` is the one it retries.
+STOP_REASONS = {"end_turn": "stop", "max_tokens": "length", "stop_sequence": "stop"}
+
+#: ``(method, url, headers, body or None, timeout) -> (status, body)``.
+MethodTransport = Callable[[str, str, Mapping[str, str], bytes | None, float], tuple[int, bytes]]
+
+
+def _urllib_method_transport(
+    method: str, url: str, headers: Mapping[str, str], body: bytes | None, timeout: float
+):
+    request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
+    except http.client.HTTPException as exc:
+        raise OSError(f"{type(exc).__name__}: {exc}") from exc
+
+
+class AnthropicBackend:
+    """Anthropic's Messages API, behind the interface :class:`ChatBackend` offers the arms:
+    ``models()``, and ``chat()`` returning a :class:`Reply`. Standard library only.
+
+    Off by default: every call raises unless the backend was made with ``allow_hosted=True``
+    (:func:`anthropic_backend_from_env` sets it from :data:`ALLOW_HOSTED_VAR`). Nothing is sent
+    before that check, so a hosted run cannot start by accident.
+
+    The pinned decoding is honoured or refused, never changed in silence: a model with fixed
+    sampling refuses any temperature but 1.0, and any top-p or top-k. Anthropic has no seed;
+    the ``seed`` in :class:`Decoding` is not sent. The answer schema is enforced by the server
+    (``output_config.format``), with the keywords it does not accept removed
+    (:func:`anthropic_schema`). The reply's ``system_fingerprint`` records the API version and
+    the hash of the schema the server enforced. Retries follow :class:`ChatBackend`: connection
+    errors, 429 and 5xx answers :data:`ATTEMPTS` times; any other 4xx at once, without the key.
+    """
+
+    provider = "anthropic"
+
+    def __init__(
+        self,
+        api_key: str | None,
+        *,
+        base_url: str = ANTHROPIC_BASE_URL,
+        allow_hosted: bool = False,
+        timeout: float = 180.0,
+        transport: MethodTransport = _urllib_method_transport,
+        sleep: Callable[[float], None] = time.sleep,
+        fixed_sampling: Callable[[str], bool] | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self.allow_hosted = allow_hosted
+        self.timeout = timeout
+        self._transport = transport
+        self._sleep = sleep
+        self._fixed_sampling = fixed_sampling or _fixed_sampling
+
+    def _require_allowed(self) -> None:
+        if not self.allow_hosted:
+            raise LLMError(
+                "hosted models are off: whether a hosted model may read the narratives is "
+                "RHSP's ruling (docs/decisions.md, rhsp-processing-environment). Set "
+                f"{ALLOW_HOSTED_VAR}=yes only once it allows it."
+            )
+        if not self._api_key:
+            raise LLMError(f"no key for the hosted backend; set {ANTHROPIC_KEY_VAR}")
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "content-type": "application/json",
+            "anthropic-version": ANTHROPIC_VERSION,
+            "x-api-key": self._api_key or "",
+            "user-agent": USER_AGENT,
+        }
+
+    def _send(self, method: str, path: str, payload: Mapping[str, Any] | None) -> dict[str, Any]:
+        body = None if payload is None else json.dumps(payload).encode("utf-8")
+        url = f"{self.base_url}{path}"
+        last = "no attempt made"
+        for attempt in range(ATTEMPTS):
+            try:
+                status, raw = self._transport(method, url, self._headers(), body, self.timeout)
+            except OSError as exc:
+                last = f"{type(exc).__name__}: {exc}"
+                self._sleep(BACKOFF_SECONDS * (2**attempt))
+                continue
+            if 200 <= status < 300:
+                try:
+                    return json.loads(raw.decode("utf-8"))
+                except ValueError as exc:
+                    raise LLMError(
+                        f"the hosted backend answered {status} with something not JSON: {exc}"
+                    ) from exc
+            text = raw.decode("utf-8", errors="replace")[:500]
+            # 429 (rate limit) and 529 (overloaded) pass; other 4xx are the caller's mistake.
+            if 400 <= status < 500 and status != 429:
+                raise LLMError(f"the hosted backend refused the request ({status}): {text}")
+            last = f"HTTP {status}: {text}"
+            self._sleep(BACKOFF_SECONDS * (2**attempt))
+        raise LLMError(f"the hosted backend did not answer after {ATTEMPTS} attempts; last: {last}")
+
+    def models(self) -> list[str]:
+        """The model ids the API offers this key (``GET /models``)."""
+        self._require_allowed()
+        payload = self._send("GET", "/models?limit=1000", None)
+        return [item.get("id", "") for item in payload.get("data", [])]
+
+    def chat(
+        self,
+        model: str,
+        system: str,
+        user: str,
+        *,
+        decoding: Decoding,
+        max_tokens: int | None = None,
+        schema: Mapping[str, Any] | None = None,
+        extra: Mapping[str, Any] | None = None,
+    ) -> Reply:
+        self._require_allowed()
+        payload: dict[str, Any] = {
+            "model": model,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+            "max_tokens": decoding.max_tokens if max_tokens is None else max_tokens,
+        }
+        if self._fixed_sampling(model):
+            sampled = decoding.top_p is not None or decoding.top_k is not None
+            if decoding.temperature != 1.0 or sampled:
+                raise LLMError(
+                    f"{model} accepts no sampling settings but the default: run it with "
+                    "--temperature 1 and no --top-p or --top-k (it cannot be greedy, and the "
+                    "Messages API has no seed)"
+                )
+        else:
+            payload["temperature"] = decoding.temperature
+            if decoding.top_p is not None:
+                payload["top_p"] = decoding.top_p
+            if decoding.top_k is not None:
+                payload["top_k"] = decoding.top_k
+        fingerprint = f"anthropic-{ANTHROPIC_VERSION}"
+        if schema is not None:
+            sent = anthropic_schema(schema)
+            payload["output_config"] = {"format": {"type": "json_schema", "schema": sent}}
+            fingerprint += f"-schema-{schema_hash(sent)}"
+        if extra:
+            payload.update(extra)
+        started = time.perf_counter()
+        answer = self._send("POST", "/messages", payload)
+        seconds = time.perf_counter() - started
+        blocks = answer.get("content")
+        if not isinstance(blocks, list):
+            raise LLMError("the hosted backend's answer has no content")
+        # Only the text blocks are the answer; thinking blocks, if a run ever asks for them,
+        # are the model's private reasoning and are not parsed.
+        content = "".join(
+            block.get("text", "")
+            for block in blocks
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+        stop = answer.get("stop_reason")
+        usage = answer.get("usage") or {}
+        return Reply(
+            content=content,
+            finish_reason=STOP_REASONS.get(stop, stop),
+            model=str(answer.get("model", model)),
+            system_fingerprint=fingerprint,
+            prompt_tokens=int(usage.get("input_tokens") or 0),
+            completion_tokens=int(usage.get("output_tokens") or 0),
+            seconds=seconds,
+        )
+
+
+def _fixed_sampling(model: str) -> bool:
+    """Whether a model accepts only the default sampling settings: the registry says for the
+    models it knows; an unknown Claude id is assumed fixed, which refuses rather than sends."""
+    for served in HOSTED_MODELS.values():
+        if served.model == model:
+            return served.fixed_sampling
+    return True
+
+
+def anthropic_backend_from_env(
+    environ: Mapping[str, str] | None = None, **kwargs: Any
+) -> AnthropicBackend:
+    """The hosted backend the environment configures: the key from :data:`ANTHROPIC_KEY_VAR`,
+    on only when :data:`ALLOW_HOSTED_VAR` is ``yes``. Made off, it refuses every call."""
+    env = os.environ if environ is None else environ
+    return AnthropicBackend(
+        env.get(ANTHROPIC_KEY_VAR) or None,
+        base_url=env.get(ANTHROPIC_BASE_URL_VAR) or ANTHROPIC_BASE_URL,
+        allow_hosted=hosted_allowed(env),
+        **kwargs,
+    )
 
 
 @dataclass(frozen=True)
