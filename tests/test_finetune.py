@@ -330,6 +330,10 @@ def test_va_run_p4_2_and_p6_3_store_their_runs_and_records(worker, tmp_path, mon
     assert "the family said" not in record_path.read_text(encoding="utf-8")
     log = json.loads((record_path.parent / "selection.json").read_text(encoding="utf-8"))
     assert log["fits"][0]["chosen"]["family"] == "lora"
+    # The searches queued up front were the fits' own: no job ran twice on the pod.
+    n_outer = 3
+    expected = n_outer * (4 + 2 + 1) + 5 + n_outer * (4 + 1) + 5  # P4.2, then P6.3
+    assert HttpTrainer(worker, TOKEN).health()["jobs"] == {"done": expected}
     [p63] = results.glob("P6.3/*/*/run.json")
     assert json.loads(p63.read_text(encoding="utf-8"))["n_oof"] == 0
 

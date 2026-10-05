@@ -229,6 +229,19 @@ def run_finetuned(args: argparse.Namespace, progress: Callable[[str], None]) -> 
             return arm
 
         started = time.perf_counter()
+        if not args.cache_only:
+            queued = queue_searches(
+                cls(
+                    space,
+                    runner=FitRunner(trainer, runner.cache, progress=progress),
+                    texts=texts,
+                    settings=settings,
+                    trainer=args.trainer,
+                ),
+                dataset,
+                assignment,
+            )
+            progress(f"queued the search jobs of every fit up front: {queued}")
         arm_run = run_arm(make, dataset, assignment, progress=progress)
         seconds = time.perf_counter() - started
         directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
@@ -266,6 +279,45 @@ def run_finetuned(args: argparse.Namespace, progress: Callable[[str], None]) -> 
         + ", ".join(f"{arm.fold_id}: {arm.chosen.name} × {arm.epochs} epoch(s)" for arm in made)
     )
     return 0
+
+
+def queue_searches(planner: LoraClassifier, dataset: Any, assignment: Any) -> str:
+    """Start every fit's search jobs before the first fit, so the pod's GPUs stay busy while a
+    fit's final job (or a P6.3 fit's only job after its search) runs. Each fit's selection folds
+    are the runner's: the inner folds of an outer fold, or the outer folds for the holdout model.
+    The specs are the fits' own (:meth:`LoraClassifier.search_specs`), so each fit later finds its
+    jobs queued or done under the same keys."""
+    config = assignment.config
+    specs, labels = [], []
+    fits = [
+        (
+            f"outer-{k}",
+            tuple(
+                (assignment.inner_train(k, j), assignment.inner_test(k, j))
+                for j in range(config.n_inner)
+            ),
+        )
+        for k in range(config.n_outer)
+    ]
+    if assignment.holdout_ids:
+        fits.append(
+            (
+                "holdout-model",
+                tuple(
+                    (assignment.outer_train(k), assignment.outer_test(k))
+                    for k in range(config.n_outer)
+                ),
+            )
+        )
+    for fold_id, folds in fits:
+        for candidate, spec in zip(
+            planner.candidates, planner.search_specs(dataset.truth, folds), strict=True
+        ):
+            specs.append(spec)
+            labels.append(f"{fold_id} {candidate.name}")
+    jobs = planner.runner.start(specs, labels)
+    cached = sum(job.result is not None for job in jobs)
+    return f"{len(jobs)} jobs, {cached} already in the cache"
 
 
 # -- va finetune ----------------------------------------------------------------------------------

@@ -43,6 +43,7 @@ import os
 import random
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -633,8 +634,12 @@ class Worker:
         env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(slot))
         command = [sys.executable, os.path.abspath(__file__), "train"]
         command += ["--job", str(self.jobs / key), "--texts", str(self.texts)]
+        # A local working folder: Unsloth writes its compiled kernels to the working folder, and
+        # /workspace on a RunPod pod is a network store (slow imports, measured 2026-10-05).
+        workdir = Path(tempfile.gettempdir()) / f"va-train-gpu{slot}"
+        workdir.mkdir(parents=True, exist_ok=True)
         with (self.jobs / key / "log.txt").open("ab") as log:
-            code = subprocess.run(command, env=env, stdout=log, stderr=log).returncode
+            code = subprocess.run(command, env=env, stdout=log, stderr=log, cwd=workdir).returncode
         if code != 0 and self.state(key).get("state") == RUNNING:
             tail = (self.jobs / key / "log.txt").read_bytes()[-3000:].decode("utf-8", "replace")
             _write_json(

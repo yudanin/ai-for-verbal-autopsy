@@ -37,7 +37,7 @@ import hashlib
 import json
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -175,24 +175,9 @@ class LoraClassifier(Pipeline):
         self._train = {r: truth[r] for r in ids if r in self.texts}
 
         # The search, on the first selection fold.
-        fit0, score0 = folds[0]
-        train0 = {r: truth[r] for r in fit0 if r in self.texts}
-        val0 = {r: truth[r] for r in score0 if r in self.texts}
-        specs = [
-            build_spec(
-                texts=self.texts,
-                causes=self.label_space.causes,
-                train=train0,
-                val=val0,
-                score=val0,
-                config=self.settings.job_config(c),
-                mode="search",
-                trainer=self.trainer,
-                model=self.model,
-                revision=self.revision,
-            )
-            for c in self.candidates
-        ]
+        specs = self.search_specs(truth, folds)
+        train0 = specs[0]["train"]
+        val0 = {r: truth[r] for r in folds[0][1] if r in self.texts}
         started = time.perf_counter()
         self._say(
             f"{self.fold_id}: searching {len(specs)} candidates on {len(train0)} records, "
@@ -236,6 +221,32 @@ class LoraClassifier(Pipeline):
                 labels_.append(f"{self.fold_id} out-of-fold {j}")
                 self._oof_parts.append((tuple(score_ids), {r: truth[r] for r in fit_ids}))
             self._oof_jobs = self.runner.start(specs, labels_)
+
+    def search_specs(
+        self, truth: Mapping[str, str], folds: Sequence[tuple[Sequence[str], Sequence[str]]]
+    ) -> list[dict[str, Any]]:
+        """The search jobs of a fit with these selection folds: one per candidate, on the first
+        fold. ``truth`` must cover that fold's records, and nothing else is read from it.
+        ``va run`` builds these for every fit up front, so the pod is never idle while one fit's
+        final job runs alone; the fits then find them already queued or done."""
+        fit0, score0 = folds[0]
+        train0 = {r: truth[r] for r in fit0 if r in self.texts}
+        val0 = {r: truth[r] for r in score0 if r in self.texts}
+        return [
+            build_spec(
+                texts=self.texts,
+                causes=self.label_space.causes,
+                train=train0,
+                val=val0,
+                score=val0,
+                config=self.settings.job_config(c),
+                mode="search",
+                trainer=self.trainer,
+                model=self.model,
+                revision=self.revision,
+            )
+            for c in self.candidates
+        ]
 
     def _fixed_spec(self, train: dict[str, str], score: Sequence[str]) -> dict[str, Any]:
         assert self.chosen is not None and self.epochs is not None
