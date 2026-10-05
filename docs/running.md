@@ -281,8 +281,9 @@ token's hidden state: one forward pass, nothing to parse (`finetune-gemma4-lora1
 reads what P6.2.1 writes under rule V3 and makes no out-of-fold set (`p6-3-arm`, `p6-3-no-oof`).
 
 **The pod is yours to start and stop** (`training-pod`). The harness never does either. To see
-what to enter in the RunPod console — four H100s, the pinned Unsloth image, 200 GB of container
-disk, port 8001 only, two environment variables, and the start command:
+what to enter in the RunPod console — four H100s, the pinned Unsloth image, a 40 GB container
+disk and a 100 GB volume disk at `/workspace` (the weights are about 52 GB), port 8001 only, three
+environment variables, and the start command:
 
 ```bash
 cd "$WT" && ./.venv/bin/python -m va.cli finetune pod-settings
