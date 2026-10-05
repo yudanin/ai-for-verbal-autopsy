@@ -517,6 +517,7 @@ def result_summary(result: Mapping[str, Any]) -> dict[str, Any]:
         "lora",
         "adapter_sha256",
         "trainer_version",
+        "phases",
     )
     return {k: result.get(k) for k in keys if k in result}
 

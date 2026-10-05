@@ -372,6 +372,11 @@ def smoke_report(
         + ("yes" if modules.get("experts") else "NO — only attention and dense MLP carry them"),
         f"versions: {result.get('versions')}",
     ]
+    if result.get("phases"):
+        lines.append(
+            "before training, seconds: "
+            + ", ".join(f"{k} {v:g}" for k, v in result["phases"].items())
+        )
     if result.get("epochs"):
         for entry in result["epochs"]:
             if "val_loss" in entry:

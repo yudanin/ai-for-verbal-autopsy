@@ -257,6 +257,7 @@ def _lora_census(model: Any) -> dict[str, Any]:
 
 def train_unsloth(spec: dict[str, Any], texts: dict[str, str], status) -> dict[str, Any]:
     """One fit of Gemma 4 with 16-bit LoRA and a classification layer, on one GPU."""
+    job_started = time.time()
     from unsloth import FastModel  # noqa: I001  (Unsloth patches transformers: import it first)
 
     import numpy as np
@@ -271,9 +272,21 @@ def train_unsloth(spec: dict[str, Any], texts: dict[str, str], status) -> dict[s
     device = torch.device("cuda")
     n_causes = len(spec["causes"])
 
+    # Where a job's time goes before training (reported, never part of what a fit computes).
+    phases: dict[str, float] = {}
+    clock = job_started
+
+    def lap(name: str) -> None:
+        nonlocal clock
+        now = time.time()
+        phases[name] = round(now - clock, 1)
+        clock = now
+
+    lap("imports")
     path = snapshot_download(
         spec["model"], revision=spec["revision"], token=os.environ.get("HF_TOKEN") or None
     )
+    lap("download_check")
     model, processor = FastModel.from_pretrained(
         model_name=path,
         max_seq_length=int(config["max_seq_len"]),
@@ -282,6 +295,7 @@ def train_unsloth(spec: dict[str, Any], texts: dict[str, str], status) -> dict[s
         load_in_8bit=False,
         full_finetuning=False,
     )
+    lap("load_model")
     peft_args = dict(
         finetune_vision_layers=False,
         finetune_language_layers=True,
@@ -300,6 +314,7 @@ def train_unsloth(spec: dict[str, Any], texts: dict[str, str], status) -> dict[s
     tokenizer = getattr(processor, "tokenizer", processor)
     backbone = _text_backbone(model)
     hidden = int(backbone.config.hidden_size)
+    lap("adapters")
     census = _lora_census(model)
     print(f"backbone {type(backbone).__name__}, hidden {hidden}; adapters {census}", flush=True)
 
@@ -392,6 +407,9 @@ def train_unsloth(spec: dict[str, Any], texts: dict[str, str], status) -> dict[s
     epochs_log: list[dict[str, Any]] = []
     best_epoch, best_loss, best_probs = 0, float("inf"), None
     step, train_tokens = 0, 0
+    for record in [*train_ids, *val_ids]:
+        encode(record)
+    lap("tokenize")
     torch.cuda.reset_peak_memory_stats()
     model.train()
     started = time.time()
@@ -481,6 +499,7 @@ def train_unsloth(spec: dict[str, Any], texts: dict[str, str], status) -> dict[s
         "versions": versions,
         "lora": census,
         "adapter_sha256": digest.hexdigest(),
+        "phases": phases,
     }
 
 
