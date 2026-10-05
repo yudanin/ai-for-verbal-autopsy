@@ -84,8 +84,8 @@ the Holm correction for P6.1 and P6.2 is unchanged. It was added before any P6.3
 because every LLM gained when the questions joined the narrative (P5 against P6.2.1, prompt v2:
 Ministral 0.388 → 0.422, MedGemma 0.408 → 0.453, Gemma 4 0.414 → 0.452). Comparisons it serves:
 against P4.2 (what the questions add under fine-tuning), against P6.1 (one tuned model against a
-stack), against P6.2 (what training adds over prompting). Its search is P4.2's; whether it skips
-the out-of-fold fits is open (`p6-3-no-oof`).
+stack), against P6.2 (what training adds over prompting). Its search is P4.2's, without the out-of-fold
+fits (`p6-3-no-oof`).
 
 ### `training-pod` — fine-tuning runs on a separate pod with four H100s, started and stopped by Michael
 
