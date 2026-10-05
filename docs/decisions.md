@@ -32,10 +32,57 @@ they are touched; nothing is restated from memory.
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
+| `p6-3-no-oof` | Whether P6.3 skips its out-of-fold set (30 fits, not 55), which needs a harness contract change | Proposed 2026-10-04: nothing is trained on P6.3's outputs, and every reported figure reads outer-fold and holdout sets. The 25 out-of-fold fits can be added later from the same cache |
+| `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6 |
 
 ---
 
 ## Taken
+
+### `finetune-gemma4-lora16` — P4.2 and P6.3 fine-tune Gemma 4 with 16-bit LoRA
+
+**2026-10-04.** Michael's decision. Both fine-tuned arms start from the checkpoint pinned for the
+prompted arms, `google/gemma-4-26B-A4B-it` at revision `4d7ae4984b7db7de8f8457170b3f1a419ee76d52`,
+and train 16-bit LoRA adapters through Unsloth. This replaces "the pinned local model" (Ministral 3
+14B) and the 4-bit NF4 QLoRA that `docs/pipelines.md` §5 fixed. Reasons: Gemma 4 was best or tied
+for best in every prompted arm and uses about 4B active parameters per token, so a fit costs a
+fraction of a dense 27B model's; Unsloth's guide for this mixture-of-experts model recommends
+16-bit LoRA over 4-bit QLoRA, because routing and 4-bit quantization interact poorly. The 16-bit
+weights take about 52 GB, so each fit needs an 80 GB GPU. Thinking mode plays no part: the arms
+are trained to answer the cause directly, because PHMRC has labels but no written reasoning to
+train on. The search (rank 8 or 16 × learning rate 1e-4 or 2e-4, one inner selection split,
+early stopping, epochs reused) is unchanged. The cost figures in §5 assumed about 560 records
+per fit and are replaced after the timing test.
+
+### `finetune-classification-head` — the fine-tuned arms read their 34 probabilities from a classification layer
+
+**2026-10-04.** Michael's decision. P4.2 and P6.3 put a classification layer over the cause list
+on top of the tuned model and train it with the adapters. One forward pass gives all 34
+probabilities, with no text to parse and no failed answers. The alternative, scoring each
+cause name as generated text, was not taken. The timing test confirms the layer works for
+Gemma 4 before the full runs.
+
+### `p6-3-arm` — P6.3, fine-tuned data-level fusion, on the full questionnaire
+
+**2026-10-04.** Michael added P6.3: the trained counterpart of P6.2. Gemma 4, tuned as above, reads
+demographics, the questionnaire and the narrative in P6.2.1's order. Input rule **V3**, every
+coded question with its answer (about 2,000 Gemma 4 tokens of questionnaire per record), fixed in
+advance, so the arm adds no rule search. P6.3 is **secondary**: it is outside the H1 family, so
+the Holm correction for P6.1 and P6.2 is unchanged. It was added before any P6.3 result existed,
+because every LLM gained when the questions joined the narrative (P5 against P6.2.1, prompt v2:
+Ministral 0.388 → 0.422, MedGemma 0.408 → 0.453, Gemma 4 0.414 → 0.452). Comparisons it serves:
+against P4.2 (what the questions add under fine-tuning), against P6.1 (one tuned model against a
+stack), against P6.2 (what training adds over prompting). Its search is P4.2's; whether it skips
+the out-of-fold fits is open (`p6-3-no-oof`).
+
+### `training-pod` — fine-tuning runs on a separate pod with four H100s, started and stopped by Michael
+
+**2026-10-04.** Fine-tuning runs on its own pod, four H100 80 GB GPUs, one fit per GPU, in
+whichever data centre has them. Michael starts and stops it; the harness and its assistant never
+start, stop, resume or change a pod (`pod-control`). The serving pod is separate. A pod outside
+EUR-IS-1 cannot mount the network volume, so it downloads the weights once, with the token. Every
+fit is checkpointed, so a stopped pod loses at most the fit in progress. Training sends labelled
+records to a rented GPU: fine for public PHMRC; for Rakai it waits on `rhsp-processing-environment`.
 
 ### `p7-on-hold` — P7 is on hold; nothing is built or run for it on PHMRC
 
