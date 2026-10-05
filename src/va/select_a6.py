@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 
 from va.contract import PredictionSet, validate
-from va.cv import HOLDOUT_MODEL_FIT, ArmRun, outer_fold_id, pool_outer
+from va.cv import HOLDOUT_MODEL_FIT, ArmRun, oof_sets, outer_fold_id, pool_outer
 from va.folds import FoldAssignment
 from va.ingest import Dataset
 from va.labels import LabelSpace
@@ -81,7 +81,7 @@ def comparator_constraints(
     out: dict[str, Constraint] = {}
     for k in range(assignment.config.n_outer):
         fit_id = outer_fold_id(k)
-        sets = {name: run.oof[k] for name, run in candidates.items()}
+        sets = {name: oof_sets(run)[k] for name, run in candidates.items()}
         out[fit_id] = _pick(fit_id, sets, truth, label_space)
     if assignment.holdout_ids:
         sets = {name: pool_outer(run.outer, label_space) for name, run in candidates.items()}

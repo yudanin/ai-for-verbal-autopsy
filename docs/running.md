@@ -31,6 +31,7 @@ four run from one interpreter and the `PYTHONPATH` dance goes away.
 export CAPSTONE="$HOME/Library/CloudStorage/GoogleDrive-yudanin@gmail.com/My Drive/Data/Personal/Education/Purdue/Courses/Capstone"
 export PACK="$CAPSTONE/Data/phmrc-ghdx"
 export DATA="$PACK/harness_export/out/phmrc_harness.csv"
+export CODEBOOK="$PACK/harness_export/out/phmrc_harness_codebook.csv"
 export QUEST="$PACK/data/raw/IHME_PHMRC_VA_DATA_ADULT_Y2013M09D11_0.csv"
 export RESULTS="$PACK/runs/2026-09-27/results"
 export WT="$HOME/work/openva-worktree"
@@ -50,7 +51,7 @@ cd "$WT" && ./.venv/bin/python -m va.cli folds build --data "$DATA" --label-spac
 For a private label space the fold file must be written outside the repository, and the command
 refuses anything else.
 
-## The four arms
+## The arms
 
 Times are on the 5,650-record PHMRC file, on a 12-core Mac. ✅ means measured end to end.
 
@@ -63,6 +64,8 @@ Times are on the 5,650-record PHMRC file, on a 12-core Mac. ✅ means measured e
 | P5 | 87 min for the whole run (measured 2026-09-30, prompt v1, 16 requests in flight on one A100; about $2.50 of GPU) | worktree | one request per narrated record, on a rented GPU; the OOF pass costs nothing (cache); more requests in flight should cut the time |
 | P6.2.2 | 138 min for the whole run (measured 2026-10-01: R1 and R3 passes, 48 requests in flight on one A100; about $3.70 of GPU) | worktree | as P6.2.1; R3 prompts are the longest in the project, and R3 answers slowest (~56 a minute against R1's ~96) |
 | P6.2.1 | 124 min for the whole run (measured 2026-10-01: V1 and V3 passes, 48 requests in flight on one A100; about $3.30 of GPU) | worktree | the rule is chosen inside each fit from the cached answers; the OOF sets and the holdout model's selection cost nothing more |
+| P4.2 | **estimated, not measured**: 11–25 H100-hours, 3–7 h on a 4-H100 pod | worktree | 55 fits on the training pod; `va finetune smoke` measures the real figure first |
+| P6.3 | **estimated, not measured**: 55–155 H100-hours, 14–42 h on a 4-H100 pod | worktree | 30 fits (no out-of-fold set); the V3 texts are about 2,250 tokens each |
 
 Run them in that order: the cheap and certain ones first. **Do not run P2 at the same time as P3 or
 P4.1** — P2 is a Java sampler, the others would be holding 8 cores, and both sides would suffer.
@@ -268,6 +271,72 @@ stays silent that long when many requests share the GPU (measured 2026-10-02 on 
 the same 4,000-token request failed at 125 s unstreamed and finished in 148 s streamed). A
 stream that breaks off before its finish reason and `[DONE]` is sent again, never taken for a
 short answer.
+
+### P4.2 and P6.3 — Gemma 4 fine-tuned on a training pod
+
+Both arms fine-tune Gemma 4 26B-A4B (the checkpoint the prompted arms use) with 16-bit LoRA
+through Unsloth, and read their 34 cause probabilities from a classification layer on the last
+token's hidden state: one forward pass, nothing to parse (`finetune-gemma4-lora16`,
+`finetune-classification-head` in [decisions.md](decisions.md)). P4.2 reads the narrative; P6.3
+reads what P6.2.1 writes under rule V3 and makes no out-of-fold set (`p6-3-arm`, `p6-3-no-oof`).
+
+**The pod is yours to start and stop** (`training-pod`). The harness never does either. To see
+what to enter in the RunPod console — four H100s, the pinned Unsloth image, 200 GB of container
+disk, port 8001 only, two environment variables, and the start command:
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli finetune pod-settings
+```
+
+The start command runs a small bootstrap (its full text is printed with the settings) that waits
+for the harness to upload the worker, `src/va/finetune_worker.py`: the repository is private, so
+the pod cannot fetch it. Two values go in `~/.config/va/llm.env`, never in a repository or Drive:
+`VA_TRAIN_TOKEN` (any long random string; the same value goes in the pod's environment) and,
+once the pod is up, `VA_TRAIN_URL=https://<pod id>-8001.proxy.runpod.net`. Then:
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli finetune health
+```
+
+uploads the worker if the pod runs the bootstrap or an older copy, and prints the GPUs. The
+timing gate of [pipelines.md](pipelines.md) §5 comes next — one P4.2 search fit in full, and 150
+P6.3 steps projected to a whole fit:
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli finetune smoke --arm p4.2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS"
+```
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli finetune smoke --arm p6.3 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --codebook "$CODEBOOK"
+```
+
+Each prints the speed, the peak memory, how many texts were cut, where the adapters went (it says
+plainly if none reached the expert layers), the versions, and the projected GPU-hours per fit
+against the proposed gate. The P4.2 smoke fit is the full run's first search job, so the run reads
+it from the cache. The runs:
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli run p4.2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS"
+```
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli run p6.3 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --codebook "$CODEBOOK" --results "$RESULTS"
+```
+
+**What happens.** Each fit is a job on the pod, one per GPU at a time. In each outer fold the
+four search candidates run together; P4.2's out-of-fold fits start as soon as the search ends and
+run beside the final fit. The harness polls every 20 seconds and prints a line per finished job
+and a summary every five minutes. Every result is cached in `~/.cache/va/finetune`, keyed by
+everything that defines the fit, so a stopped run, a lost pod or a laptop that went to sleep
+resumes with the finished fits read back; `--cache-only` re-stores a run from the cache with no
+pod at all. A job that fails on the pod stops the run with the pod's error. Labels leave the
+laptop only for the records a job trains on; the text set on the pod has none. Beside the stored
+run go `finetune.json` (settings, what each search found, what each job cost — no record) and
+`selection.json`; the viewer shows both under "Fine-tuned model".
+
+**Not yet measured.** Nothing here has run on a GPU. The worker's training code (the `unsloth`
+trainer) is untested until the smoke test; the tests run everything else through the real worker
+on the CPU with a stand-in trainer (`--trainer fake`).
 
 ## Seeing the results
 

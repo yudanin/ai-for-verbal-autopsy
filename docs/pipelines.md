@@ -16,11 +16,12 @@ Engines:
 | P2: InSilicoVA | A2 | Structured | InSilicoVA-v1.4, same settings; full probability vectors | InSilicoVA re-run through harness |
 | P3: Structured supervised | A3 | Structured | Penalised multinomial / RF / XGBoost / small NN on coded responses; choose best | Supervised learned baseline |
 | P4.1: Frozen embedding + classifier | A4 (primary) | Narrative | Frozen e5-large-v2 embeddings + a classifier chosen by random search among four families (see P4.1 below) | Embedding classifier |
-| P4.2: LoRA-tuned LLM classifier | A4 (secondary, capped search) | Narrative | QLoRA fine-tune of the pinned local model; output constrained to the cause list | Fine-tuned narrative classifier |
+| P4.2: LoRA-tuned LLM classifier | A4 (secondary, capped search) | Narrative | Gemma 4 26B-A4B with 16-bit LoRA through Unsloth, a classification layer over the cause list (see P4.2 and P6.3 below) | Fine-tuned narrative classifier |
 | P5: Prompted LLM | A5 | Narrative | Locked prompt, pinned version, fixed decoding. Two backends behind one interface: hosted and local | Prompted LLM, locked and pinned |
 | P6.1: Learned fusion | A6 (primary, Holm–Bonferroni family) | Both | Prediction-level (OOF probs → meta-learner) or feature-level (embedding + structured → one classifier) | Fusion model |
 | P6.2: Data-level LLM fusion | A6 (primary, Holm–Bonferroni family) | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LAVA style, Chen et al. 2025). Two arms: P6.2.1 on the harness's coded symptoms, P6.2.2 on the raw questionnaire | Fusion model (data-level) |
-| P7: Conventional + narrative ensemble | A7 (secondary) | Both | Both P1 and P2 probability vectors + best narrative model → meta-learner | Ensemble with conventional algorithm |
+| P6.3: Fine-tuned data-level fusion | A6 (secondary, outside H1) | Both | P4.2's model and training on P6.2.1's V3 text: demographics, every coded question with its answer, and the narrative. No out-of-fold set | Fine-tuned fusion classifier (data-level) |
+| P7: Conventional + narrative ensemble | A7 (secondary, on hold since 2026-10-04) | Both | Both P1 and P2 probability vectors + best narrative model → meta-learner | Ensemble with conventional algorithm |
 | Ref. | — | — | Physician-assigned cause, eligible Rakai subset; inter-rater agreement = ceiling | Reference |
 
 > Best-performing models are chosen on development folds — the training partitions reserved
@@ -257,6 +258,15 @@ adapter pins to `"default"` (see "On PHMRC data" below).
 
 ### 5. The P4.2 search is capped at 4 configurations and 55 fits (2 and 43 if the gate fires)
 
+> **Revised 2026-10-04 and 2026-10-05** ([decisions.md](decisions.md) `finetune-gemma4-lora16`,
+> `finetune-classification-head`, `p6-3-arm`, `p6-3-no-oof`). The cap, the search and the fit
+> count below stand. What changed: the model is Gemma 4 26B-A4B, not Ministral 3 14B; training is
+> 16-bit LoRA through Unsloth, not 4-bit NF4 QLoRA; the probabilities come from a classification
+> layer; and training runs on a rented 4-H100 pod, not on the Mac, so the cost figures and the
+> calendar arithmetic below (written for about 560 records per fit, on the Mac) are superseded
+> by the estimates in "P4.2 and P6.3" further down until the smoke test measures them. P6.3 uses
+> the same search with 30 fits: the 25 out-of-fold fits are not made.
+
 | Item | Decision |
 |---|---|
 | Searched | LoRA rank `r ∈ {8, 16}` × learning rate `∈ {1e-4, 2e-4}` = 4 configurations |
@@ -307,6 +317,43 @@ any outer fold:
 > P6.1's base models include P4.2, whose hyperparameter search was capped in advance at 4
 > configurations (2 if the timing gate fired) with a single selection split (docs/pipelines.md §5).
 > P6.1's result carries that cap.
+
+## P4.2 and P6.3: Gemma 4 fine-tuned on a training pod (built 2026-10-05)
+
+`va run p4.2` and `va run p6.3` ([running.md](running.md)). Both arms are one class with two
+inputs (`va/pipelines/p4_2_lora.py`); the pod side is one file the harness uploads
+(`va/finetune_worker.py`), and the client, the cache and the job runner are `va/finetune.py`.
+
+| Item | Decision |
+|---|---|
+| Model | `google/gemma-4-26B-A4B-it` at revision `4d7ae4984b7db7de8f8457170b3f1a419ee76d52`, the prompted arms' checkpoint (`finetune-gemma4-lora16`) |
+| Training | Unsloth's `FastModel` in bf16, LoRA on the language layers' attention and MLP modules (vision layers frozen), alpha equal to the rank, no dropout, Unsloth's gradient checkpointing. AdamW, no weight decay, constant rate after a warm-up of 3% of an epoch, gradient clipping at 1.0, 16 sequences per step in micro-batches of at most 16,384 padded tokens, seed 0 |
+| Probabilities | A linear layer over the cause list on the last token's hidden state, trained with the adapters; its bias starts at the training records' log cause frequencies. One forward pass, no text to parse, no failed answer (`finetune-classification-head`). transformers has no Gemma 4 classification class, so the layer is the worker's own |
+| Inputs | P4.2: the narrative. P6.3: P6.2.1's user message under rule V3 — demographics, every coded question with its answer, the narrative (`p6-3-arm`). Longer texts keep their first 64 tokens and their end; the maximum is 1,024 tokens for P4.2 and 3,584 for P6.3, above the longest measured texts |
+| Search | §5's four candidates (rank 8 or 16 × learning rate 1e-4 or 2e-4) on the fit's first selection fold. Each stops early on the validation loss (patience 1, at most 5 epochs); the highest agreement on the validation records wins, a tie keeps the earlier candidate, and its best epoch count is reused by every later fit |
+| Final fit | The chosen candidate on all the fit's records, trained as one job with the records to predict (the outer fold's test records, or the holdout): the pod keeps no model between jobs |
+| Out-of-fold set | P4.2: the chosen candidate refit on every selection fold, inner fold 0 included, so no out-of-fold prediction comes from a fit that stopped early on its own rows. P6.3: none (`p6-3-no-oof`) |
+| Nothing to read | P4.2: a record without a narrative gets its fit's training cause frequencies, as in P4.1. P6.3: none, every record has a questionnaire |
+| Jobs | P4.2: per outer fold 4 + 5 + 1, the holdout model 4 + 1 = 55. P6.3: per outer fold 4 + 1, the holdout model 4 + 1 = 30. Independent jobs run together, one per GPU |
+| Cache | Every result in `~/.cache/va/finetune`, keyed by the model, the revision, the trainer and its version, the text set, the training labels, the settings and the records predicted. `--cache-only` rebuilds a stored run with no pod |
+| Labels | Leave the laptop only for the records a job trains on (and a search job's validation records, from the same training partition). The text set on the pod has none. PHMRC is public; Rakai waits on `rhsp-processing-environment` |
+| Pod | Started and stopped by Michael (`training-pod`): `va finetune pod-settings` prints the console settings — 4 × H100 80 GB, `unsloth/unsloth:core` pinned by digest, 200 GB disk, port 8001 only, a bearer token. The start command is a bootstrap that accepts the worker upload, because the repository is private |
+| Timing gate | `va finetune smoke`: one P4.2 search fit in full, and 150 P6.3 steps projected to a whole fit. It reports the speed, the memory, texts cut, where the adapters went and the versions, against the proposed gates (`finetune-timing-gates`: 1 H100-hour per P4.2 fit, 6 per P6.3 fit) |
+| Records | `finetune.json` beside the stored run: settings, what each search found, what each job cost, adapter checksums — no record. The viewer shows it under "Fine-tuned model" |
+
+**Estimates before the smoke test** (3 epochs, 1,250–3,750 training tokens per second per H100,
+10% for validation and prediction, about $2.80 per H100-hour; P4.2 texts about 165 Gemma 4 tokens,
+P6.3 about 2,250):
+
+| Arm | H100-hours | On 4 H100s | Billed |
+|---|---|---|---|
+| P4.2, 55 fits | 11–25 | 3–7 h | $35–80 |
+| P6.3, 30 fits | 55–155 | 14–42 h | $160–470 |
+
+**Not yet tested on a GPU.** The `unsloth` trainer has not run. The tests run every other part —
+the worker's API, its queue and job processes, the bootstrap, the cache, the search, the
+out-of-fold assembly, the stores and the viewer — through the real worker on the CPU with a
+stand-in trainer (`tests/test_finetune.py`).
 
 ## P4.1: frozen embedding + classifier (decided 2026-09-14)
 

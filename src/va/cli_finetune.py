@@ -1,0 +1,397 @@
+"""``va run p4.2``, ``va run p6.3`` and ``va finetune …``: the fine-tuned arms (docs/running.md).
+
+The commands talk to the training pod's worker (:mod:`va.finetune`) at ``VA_TRAIN_URL`` with the
+token in ``VA_TRAIN_TOKEN``; both live in ``~/.config/va/llm.env``. None of them starts, stops or
+changes a pod: ``va finetune pod-settings`` prints what to enter in the RunPod console.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections.abc import Callable
+from typing import Any
+
+from va.cv import RunError, check_fold_file, run_arm
+from va.finetune import (
+    SEARCH_GRID,
+    Candidate,
+    FinetuneError,
+    FitCache,
+    FitRunner,
+    HttpTrainer,
+    TrainSettings,
+    build_spec,
+    pod_settings,
+    trainer_from_env,
+)
+from va.folds import read_folds
+from va.ingest import load_dataset
+from va.labels import LabelSpace, get_label_space
+from va.paths import InsideRepositoryError
+from va.pipelines.base import PipelineError
+from va.pipelines.p4_2_lora import (
+    LoraClassifier,
+    LoraFusion,
+    LoraNarrative,
+    fusion_texts,
+    narrative_texts,
+)
+from va.report import FINETUNE_RECORD
+from va.store import save_arm_run
+from va.verbalize import FULL, VerbaliseError, Verbaliser, read_question_texts
+
+#: Default maximum sequence lengths, from the measured Gemma 4 token counts: narratives run to
+#: about 600 tokens; demographics, V3 questionnaire and narrative to about 2,800.
+DEFAULT_MAX_SEQ_LEN = {"p4.2": 1024, "p6.3": 3584}
+
+#: The timing gates proposed for docs/pipelines.md §5 (open: ``finetune-timing-gates``): drop to
+#: two candidates if one fit takes longer than this many H100-hours.
+PROPOSED_GATE_HOURS = {"p4.2": 1.0, "p6.3": 6.0}
+
+
+def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAction) -> None:
+    """``va run p4.2``, ``va run p6.3`` and the ``va finetune`` group."""
+    p42 = run_sub.add_parser(
+        "p4.2", help="P4.2: Gemma 4, LoRA-tuned on the narrative, on the training pod"
+    )
+    _common(p42, arm="p4.2")
+    p63 = run_sub.add_parser(
+        "p6.3",
+        help="P6.3: Gemma 4, LoRA-tuned on the V3 questionnaire and the narrative (no OOF set)",
+    )
+    _common(p63, arm="p6.3")
+
+    finetune = sub.add_parser("finetune", help="the training pod behind P4.2 and P6.3")
+    finetune_sub = finetune.add_subparsers(dest="finetune_command", required=True)
+    settings = finetune_sub.add_parser(
+        "pod-settings", help="print what to enter in the RunPod console (starts nothing)"
+    )
+    settings.add_argument("--gpus", type=int, default=4, help="GPUs on the pod (default 4)")
+    finetune_sub.add_parser(
+        "health", help="upload the worker to the pod if needed, and print the pod's state"
+    )
+    smoke = finetune_sub.add_parser(
+        "smoke",
+        help="the timing gate: one real fit (P4.2) or a few hundred steps (P6.3) on one split",
+    )
+    _common(smoke, arm=None, results=False)
+    smoke.add_argument("--arm", choices=["p4.2", "p6.3"], required=True)
+    smoke.add_argument(
+        "--max-steps",
+        type=int,
+        default=150,
+        help="P6.3: optimiser steps to time (default 150); P4.2 runs a whole search fit",
+    )
+
+
+def _common(parser: argparse.ArgumentParser, *, arm: str | None, results: bool = True) -> None:
+    parser.add_argument("--data", required=True, help="the data file")
+    parser.add_argument("--label-space", required=True, help="label space id")
+    parser.add_argument("--folds", required=True, help="the fold file")
+    if results:
+        parser.add_argument("--results", required=True, help="the result store's root folder")
+        parser.add_argument(
+            "--overwrite", action="store_true", help="replace a stored run of the same config"
+        )
+    parser.add_argument(
+        "--codebook",
+        required=arm == "p6.3",
+        help="the data file's codebook; P6.3 reads the question texts from it",
+    )
+    parser.add_argument(
+        "--max-seq-len",
+        type=int,
+        default=None,
+        help="tokens per text, longer ones cut in the middle (default 1024 for P4.2, "
+        "3584 for P6.3)",
+    )
+    parser.add_argument(
+        "--cache", help="fit cache folder (default ~/.cache/va/finetune)", default=None
+    )
+    parser.add_argument(
+        "--cache-only",
+        action="store_true",
+        help="read every fit from the cache, without a pod; a missing fit is an error",
+    )
+    parser.add_argument(
+        "--trainer",
+        choices=["unsloth", "fake"],
+        default="unsloth",
+        help="unsloth (the real fit) or fake (a CPU stand-in for testing the plumbing)",
+    )
+    parser.add_argument(
+        "--poll", type=float, default=20.0, help="seconds between checks on running fits"
+    )
+
+
+def dispatch(args: argparse.Namespace, progress: Callable[[str], None]) -> int | None:
+    """Run the command the arguments name, or ``None`` when they name another command."""
+    if args.command == "run" and args.arm in ("p4.2", "p6.3"):
+        return run_finetuned(args, progress)
+    if args.command == "finetune" and args.finetune_command == "pod-settings":
+        print("\n".join(pod_settings(args.gpus)))
+        return 0
+    if args.command == "finetune" and args.finetune_command == "health":
+        return finetune_health()
+    if args.command == "finetune" and args.finetune_command == "smoke":
+        return finetune_smoke(args, progress)
+    return None
+
+
+# -- shared pieces ------------------------------------------------------------------------------
+
+
+def _space(name: str) -> LabelSpace | None:
+    try:
+        return get_label_space(name)
+    except (KeyError, ValueError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return None
+
+
+def _trainer() -> tuple[HttpTrainer, dict[str, Any]]:
+    trainer = trainer_from_env()
+    health = trainer.ensure_worker()
+    return trainer, health
+
+
+def _describe_health(health: dict[str, Any]) -> str:
+    gpus = health.get("gpus") or []
+    names = ", ".join(gpus) if gpus else f"{health.get('slots')} slot(s)"
+    return f"worker {str(health.get('worker_sha256'))[:12]} on {names}; jobs {health.get('jobs')}"
+
+
+def _texts(arm: str, dataset: Any, codebook: str | None):
+    ids = dataset.labelled_ids
+    if arm == "p4.2":
+        return narrative_texts(dataset, ids)
+    verbaliser = Verbaliser(FULL, tuple(dataset.questions), read_question_texts(codebook))
+    return fusion_texts(dataset, ids, verbaliser)
+
+
+def _settings(args: argparse.Namespace, arm: str) -> TrainSettings:
+    return TrainSettings(max_seq_len=args.max_seq_len or DEFAULT_MAX_SEQ_LEN[arm])
+
+
+ERRORS = (
+    FinetuneError,
+    PipelineError,
+    VerbaliseError,
+    RunError,
+    ValueError,
+    RuntimeError,
+    OSError,
+    InsideRepositoryError,
+)
+
+
+# -- va run p4.2 / p6.3 -------------------------------------------------------------------------
+
+
+def run_finetuned(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
+    """Run P4.2 or P6.3 through every fold on the training pod, store the run, and write its
+    run record and selection log beside it."""
+    space = _space(args.label_space)
+    if space is None:
+        return 2
+    arm_name = args.arm
+    cls: type[LoraClassifier] = LoraNarrative if arm_name == "p4.2" else LoraFusion
+    made: list[LoraClassifier] = []
+    health: dict[str, Any] | None = None
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        texts = _texts(arm_name, dataset, args.codebook)
+        progress(
+            f"{cls.id}: {len(texts.texts)} of {len(dataset.labelled_ids)} labelled records have "
+            f"something to read (template {texts.template})"
+        )
+        trainer = None
+        if not args.cache_only:
+            trainer, health = _trainer()
+            progress(_describe_health(health))
+        runner = FitRunner(
+            trainer,
+            FitCache(args.cache),
+            cache_only=args.cache_only,
+            poll_seconds=args.poll,
+            progress=progress,
+        )
+        settings = _settings(args, arm_name)
+
+        def make() -> LoraClassifier:
+            arm = cls(space, runner=runner, texts=texts, settings=settings, trainer=args.trainer)
+            made.append(arm)
+            return arm
+
+        started = time.perf_counter()
+        arm_run = run_arm(make, dataset, assignment, progress=progress)
+        seconds = time.perf_counter() - started
+        directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
+        record = {
+            "config": made[0].config(),
+            "texts": {"template": texts.template, "records": len(texts.texts)},
+            "pod": None
+            if health is None
+            else {k: health.get(k) for k in ("worker_sha256", "gpus", "slots")},
+            "fits": [arm.run_summary() for arm in made],
+            "totals": runner.stats.as_dict(),
+            "seconds": round(seconds, 1),
+        }
+        (directory / FINETUNE_RECORD).write_text(
+            json.dumps(record, indent=2) + "\n", encoding="utf-8"
+        )
+        log = {
+            "config": {**made[0].config(), "families": ["lora"]},
+            "fits": [arm.selection_summary() for arm in made],
+        }
+        (directory / "selection.json").write_text(
+            json.dumps(log, indent=2) + "\n", encoding="utf-8"
+        )
+    except ERRORS as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    stats = runner.stats.as_dict()
+    print(
+        f"stored {made[0].id} in {directory}: {len(made)} fits, {stats['jobs']} jobs "
+        f"({stats['cached']} from the cache), {stats['gpu_hours']:.2f} GPU-hours, "
+        f"{seconds / 60:.1f} min"
+    )
+    print(
+        "chosen — "
+        + ", ".join(f"{arm.fold_id}: {arm.chosen.name} × {arm.epochs} epoch(s)" for arm in made)
+    )
+    return 0
+
+
+# -- va finetune ----------------------------------------------------------------------------------
+
+
+def finetune_health() -> int:
+    try:
+        _, health = _trainer()
+    except FinetuneError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(_describe_health(health))
+    print(json.dumps(health, indent=2))
+    return 0
+
+
+def finetune_smoke(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
+    """The timing gate (docs/pipelines.md §5): one fit on outer fold 0's first inner split.
+
+    P4.2 runs the search fit of the first candidate in full — the very job the full run's search
+    starts with, so the full run reads it from the cache. P6.3 times ``--max-steps`` steps and
+    projects a whole fit. Both report the speed, the memory, where the adapters went, and how
+    many texts were cut.
+    """
+    space = _space(args.label_space)
+    if space is None:
+        return 2
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        texts = _texts(args.arm, dataset, args.codebook)
+        trainer = None
+        if not args.cache_only:
+            trainer, health = _trainer()
+            progress(_describe_health(health))
+        runner = FitRunner(
+            trainer,
+            FitCache(args.cache),
+            cache_only=args.cache_only,
+            poll_seconds=args.poll,
+            report_seconds=60,
+            progress=progress,
+        )
+        runner.register(texts)
+        settings = _settings(args, args.arm)
+        truth = dataset.truth
+        fit_ids, score_ids = assignment.inner_train(0, 0), assignment.inner_test(0, 0)
+        train = {r: truth[r] for r in fit_ids if r in texts}
+        val = {r: truth[r] for r in score_ids if r in texts}
+        candidate: Candidate = SEARCH_GRID[0]
+        if args.arm == "p4.2":
+            spec = build_spec(
+                texts=texts,
+                causes=space.causes,
+                train=train,
+                val=val,
+                score=val,
+                config=settings.job_config(candidate),
+                mode="search",
+                trainer=args.trainer,
+            )
+        else:
+            sample = sorted(val)[:64]
+            spec = build_spec(
+                texts=texts,
+                causes=space.causes,
+                train=train,
+                score=sample,
+                config=settings.job_config(candidate, epochs=1),
+                mode="fixed",
+                trainer=args.trainer,
+                max_steps=args.max_steps,
+            )
+        [result] = runner.run([spec], [f"smoke {args.arm} {candidate.name}"])
+    except ERRORS as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    for line in smoke_report(args.arm, result, settings, n_train=len(train)):
+        print(line)
+    return 0
+
+
+def smoke_report(
+    arm: str, result: dict[str, Any], settings: TrainSettings, *, n_train: int
+) -> list[str]:
+    """The smoke test's findings, in words, with the projected time per fit."""
+    tps = float(result.get("tokens_per_second") or 0.0)
+    steps = int(result.get("steps") or 0)
+    tokens = int(result.get("train_tokens") or 0)
+    per_record = tokens / max(steps * settings.batch_size, 1) if steps else 0.0
+    if not per_record and n_train:
+        epochs = int(result.get("epochs_trained") or 1)
+        per_record = tokens / max(n_train * epochs, 1)
+    lora = result.get("lora") or {}
+    modules = lora.get("modules") or {}
+    lines = [
+        f"GPU: {result.get('gpu')}; peak memory {float(result.get('peak_memory_gb') or 0):.1f} GB",
+        f"speed: {tps:,.0f} training tokens per second; about {per_record:,.0f} tokens per record",
+        f"texts cut to fit: {result.get('truncated', 0)}",
+        f"trainable parameters: {int(lora.get('trainable_parameters') or 0):,}; by part: "
+        + (", ".join(f"{k} {v:,}" for k, v in sorted(modules.items())) or "none reported"),
+        "adapters on the expert layers: "
+        + ("yes" if modules.get("experts") else "NO — only attention and dense MLP carry them"),
+        f"versions: {result.get('versions')}",
+    ]
+    if result.get("epochs"):
+        for entry in result["epochs"]:
+            if "val_loss" in entry:
+                lines.append(
+                    f"epoch {entry['epoch']}: validation loss {entry['val_loss']:.3f}, "
+                    f"agreement {entry['val_agreement']:.3f}"
+                )
+    if tps and per_record:
+        per_fit = n_train * per_record * 3 / tps / 3600 * 1.1
+        gate = PROPOSED_GATE_HOURS[arm]
+        lines.append(
+            f"projected: {per_fit:.2f} GPU-hours for a 3-epoch fit on {n_train} records "
+            f"(10% added for validation and prediction)"
+        )
+        verdict = "within" if per_fit <= gate else "ABOVE"
+        lines.append(
+            f"timing gate (proposed, finetune-timing-gates): {gate:g} H100-hour(s) per fit — "
+            f"{verdict}"
+        )
+    return lines
+
+
+__all__ = ["FINETUNE_RECORD", "add_parsers", "dispatch", "smoke_report"]

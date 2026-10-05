@@ -57,6 +57,13 @@ Three tiers, plus deployment. Nested CV: the inner loop selects, the outer loop 
 record *i*, stitched across inner folds by `contract.stack_oof()`. It is the only input a
 meta-learner (P6.1, P7) may train on, enforced by `pipelines.require_oof()`.
 
+**One arm makes none.** P6.3 declares `Capabilities.makes_oof=False` (docs/decisions.md
+`p6-3-no-oof`): nothing is trained on its outputs, and every figure it reports reads its
+outer-fold and holdout sets. The runner then builds no out-of-fold set for it, the store records
+`n_oof: 0`, and `cv.oof_sets()` refuses it wherever out-of-fold sets are read — as a comparator
+candidate or as a meta-learner's input — so it cannot be stacked by accident. An untrained arm
+cannot make that declaration; its out-of-fold set costs nothing.
+
 **Whether P1/P2 train depends on the data.** On WHO-instrument data they do not: InterVA-5's
 built-in knowledge base needs no labels, so they need no out-of-fold treatment, and
 `Capabilities.trains=False` declares it. On PHMRC data there is no such mode — openVA's PHMRC path
@@ -71,8 +78,8 @@ data) via nested cross-validation.*
 
 **The runner enforces these boundaries** (`va/cv.py`). A fit receives only the records, and the
 labels, of its own training partition. Each outer-fold set must cover exactly `outer_test(k)`,
-each out-of-fold set exactly `outer_train(k)`, and the holdout set exactly the holdout, which
-only the final model predicts. Every set carries the fold file's hash as `fold_scheme_hash`, and
+each out-of-fold set (when the arm makes one) exactly `outer_train(k)`, and the holdout set
+exactly the holdout, which only the final model predicts. Every set carries the fold file's hash as `fold_scheme_hash`, and
 the fold file must cover exactly the data file's labelled records under the same label space.
 Engines return raw probabilities; `va/score.py` applies both runs. One boundary stays a
 convention: nothing stops a second run from predicting the holdout again. Downstream, two more

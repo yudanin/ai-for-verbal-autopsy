@@ -33,6 +33,7 @@ they are touched; nothing is restated from memory.
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
 | `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6 |
+| `finetune-lr-grid` | Whether P4.2 and P6.3 search learning rates 5e-5 and 1e-4 with gradient clipping at 0.1, instead of §5's 1e-4 and 2e-4 with clipping at 1.0 | Proposed 2026-10-05: Axolotl's Gemma 4 notes report intermittent gradient spikes 100–1,000 times their neighbours and advise 5e-5 with clipping at 0.1. The code runs §5's values until decided; the smoke test's validation loss is the first evidence |
 
 ---
 
@@ -66,6 +67,13 @@ train on. The search (rank 8 or 16 × learning rate 1e-4 or 2e-4, one inner sele
 early stopping, epochs reused) is unchanged. The cost figures in §5 assumed about 560 records
 per fit and are replaced after the timing test.
 
+**2026-10-05: Unsloth confirmed over Axolotl** (Michael). Both support Gemma 4 26B-A4B with
+mixture-of-experts kernels. Unsloth recommends 16-bit LoRA for this model, while Axolotl documents
+only a 4-bit expert configuration; Axolotl's strength, one fit split across GPUs, is not used
+here (one fit per GPU); and the worker builds each fit in code, which suits Unsloth's Python API.
+The worker puts adapters on the language layers' attention and MLP modules; whether they reach
+the expert layers is what the smoke test reports.
+
 ### `finetune-classification-head` — the fine-tuned arms read their 34 probabilities from a classification layer
 
 **2026-10-04.** Michael's decision. P4.2 and P6.3 put a classification layer over the cause list
@@ -73,6 +81,13 @@ on top of the tuned model and train it with the adapters. One forward pass gives
 probabilities, with no text to parse and no failed answers. The alternative, scoring each
 cause name as generated text, was not taken. The timing test confirms the layer works for
 Gemma 4 before the full runs.
+
+**2026-10-05: the layer is the worker's own.** transformers has no Gemma 4 classification class
+(Gemma 2 and 3 have one; issue 45373 was closed and pull request 45294 is still open), so the
+worker puts a linear layer on the decoder's last-token hidden state and trains it with the
+adapters; its bias starts at the training records' log cause frequencies. If Unsloth's speed-ups
+do not survive the extra layer, the fallback keeps this decision's properties: the model's own
+output layer restricted to 34 single label tokens.
 
 ### `p6-3-arm` — P6.3, fine-tuned data-level fusion, on the full questionnaire
 

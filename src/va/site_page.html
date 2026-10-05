@@ -147,6 +147,7 @@ const FAMILY_NAMES = {
   xgboost: "XGBoost",
   mlp: "Small neural net (MLP)",
   verbalisation: "Verbalisation rule",
+  lora: "LoRA on Gemma 4 26B-A4B",
 };
 // What each pipeline is, from docs/pipelines.md.
 const PIPELINES = {
@@ -154,12 +155,13 @@ const PIPELINES = {
   "P2": { title: "InSilicoVA", text: "InSilicoVA-v1.4 through openVA, also emitting full probability vectors, with the same two modes as P1: untrained on WHO-instrument data, fitted per fold on PHMRC data.", after: "InSilicoVA samples its answers, so every fit is checked for convergence and the run's engine record below says what each chain did." },
   "P3": { title: "Structured supervised", text: "A classifier on the coded responses. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P4.1": { title: "Frozen embedding + classifier", text: "Embeddings of the narrative unchanged during training + classifier. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
-  "P4.2": { title: "LoRA-tuned LLM classifier", text: "A QLoRA fine-tune of the pinned local model, with the output held to the cause list." },
+  "P4.2": { title: "LoRA-tuned LLM classifier", text: "Gemma 4 26B-A4B (the checkpoint pinned for the prompted arms) fine-tuned on the narrative with 16-bit LoRA adapters through Unsloth. A classification layer over the cause list sits on the last token's hidden state, so one forward pass gives every cause's probability: there is no text to parse and no failed answer. The search is capped in advance: LoRA rank 8 or 16 by two learning rates, on one selection split, with early stopping; the chosen candidate's epoch count is reused by every later fit.", after: "Each fit ran on a rented GPU pod. What each search found, and what every job cost, are under \"Fine-tuned model\" below." },
   "P5": { title: "Prompted LLM", text: "A locked prompt on a pinned open-weight model with fixed decoding, reading the narrative only. It does not train, so every record is asked once; the server enforces the cause list on the answer.", after: "The prompt, the model, the decoding and what the run asked and got back are under \"Prompted model\" below. For public PHMRC data, the \"Records\" section shows every record with the narrative, the model's answer and its reasoning." },
   "P6.1": { title: "Learned fusion", text: "Out-of-fold probabilities into a meta-learner, or the embedding and the structured responses into one classifier." },
   "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
   "P6.2.1": { title: "Data-level LLM fusion (coded questionnaire)", text: "The harness's coded questionnaire — the same 166 openVA symptoms P3 reads — written as text under a pinned verbalisation rule, with the deceased's age, sex and site and the narrative, in one prompt to the pinned model. Two rules are pre-registered: V1 lists only the questions answered yes; V3 lists every question with its answer. The rule is chosen inside each fit by the A6 selection rule: highest agreement on the selection folds, among rules whose resampled CSMF accuracy is within 5 points of the comparator's.", after: "The prompt, the rules, a sample prompt filled with fabricated data, and what each fit chose are under \"Prompted model\" and \"Selection in each fit\" below." },
   "P6.2.2": { title: "Data-level LLM fusion (raw questionnaire)", text: "As P6.2.1, but from the raw PHMRC questionnaire answers — durations, categories and counts as the family gave them — rather than the binarised symptoms." },
+  "P6.3": { title: "Fine-tuned data-level fusion", text: "The trained counterpart of P6.2: Gemma 4 26B-A4B fine-tuned with 16-bit LoRA on what P6.2.1 writes under rule V3 — the deceased's age, sex and site, every coded question with its answer, and the narrative — with a classification layer over the cause list. Same capped search as P4.2. A secondary arm, outside the H1 family. It makes no out-of-fold set: nothing is trained on its outputs, and every reported figure reads the outer folds and the holdout.", after: "What each search found, and what every job cost, are under \"Fine-tuned model\" below." },
   "P7": { title: "Conventional + narrative ensemble", text: "The P1 and P2 probability vectors with the best narrative model, into a meta-learner." },
   "P0_null_uniform": { title: "Null: uniform", text: "The same probability for every cause. One of the two arms that must lose." },
   "P0_null_random": { title: "Null: random", text: "A random probability vector for each record, from a fixed seed. One of the two arms that must lose." },
@@ -468,6 +470,7 @@ const keptFamily = (fit) => (fit && fit.chosen ? fit.chosen.family || familyOf(f
 
 function methodOf(run, base, tag) {
   if (run.llm) return (MODEL_NOTES[tag] || {}).name || run.llm.model || "—";
+  if (run.finetune) return "Gemma 4 26B-A4B, LoRA + classification layer";
   const kept = run.fits.map(keptFamily).filter((family) => family);
   if (!kept.length) return METHOD_NAMES[base] || (PIPELINES[base] || {}).title || "—";
   const counts = new Map();
@@ -661,7 +664,9 @@ function render() {
   parts.push(metadata(run), results(run));
   if (run.engine) parts.push(engineRecord(run));
   if (run.llm) parts.push(promptedModel(run), recordsSection(run));
-  if (run.fits.length) parts.push(families(run), picks(run), candidates(run));
+  if (run.finetune) parts.push(finetunedModel(run));
+  if (run.fits.length && run.finetune) parts.push(picks(run), candidates(run));
+  else if (run.fits.length) parts.push(families(run), picks(run), candidates(run));
   else parts.push(section("Selection", el("p", { class: "muted" }, "This run has no selection log.")));
   parts.push(explanations(run));
   $("content").replaceChildren(...parts);
@@ -697,7 +702,9 @@ function metadata(run) {
     rows.push(["Embedder", `${e.model_id} at ${String(e.revision).slice(0, 8)}; prefix "${e.prefix}", ${e.pooling} pooling, ${e.normalize ? "normalised" : "not normalised"}, ${e.device} ${e.dtype}`]);
   }
   if (config.candidates) {
-    rows.push(["Search", `${config.candidates.length} candidates in ${(config.families || []).length} families, search seed ${config.search_seed}`]);
+    rows.push(["Search", config.search_seed === undefined
+      ? `${config.candidates.length} candidates on a fixed grid`
+      : `${config.candidates.length} candidates in ${(config.families || []).length} families, search seed ${config.search_seed}`]);
   }
   if (config.no_narrative) {
     rows.push(["No narrative", config.no_narrative, NO_NARRATIVE_TIP, NO_NARRATIVE_RULES[config.no_narrative]]);
@@ -859,6 +866,38 @@ function explanations(run) {
   }
   // Spread: section() takes children one by one, and el() flattens only one level.
   return section("What each fit leaned on", ...parts);
+}
+
+function finetunedModel(run) {
+  const f = run.finetune;
+  const st = f.settings || {};
+  const totals = f.totals || {};
+  const rows = [
+    ["Model", `${f.model || "—"} at revision ${f.revision || "—"}`],
+    ["Training", f.framework || "—"],
+    ["Classification layer", f.head || "—"],
+    ["Inputs", f.inputs || "—"],
+    ["Texts", f.texts ? `${f.texts.records} records under template ${f.texts.template}` : "—"],
+    ["Settings", `batch ${st.batch_size} sequences, constant rate after a ${fmt(100 * (st.warmup_ratio || 0), 0)}% warm-up, early stopping on the validation loss (patience ${st.patience}, at most ${st.max_epochs} epochs), gradient clipping at ${st.max_grad_norm}, up to ${st.max_seq_len} tokens per text, seed ${st.seed}`],
+    ["Search", `${(f.candidates || []).map((c) => c.name).join(", ")}. ${f.selection || ""}`],
+    ["Out-of-fold set", f.makes_oof ? "the chosen candidate refit on each selection fold, with the fixed epoch count" : "none (docs/decisions.md p6-3-no-oof): nothing is trained on this arm's outputs"],
+    ["Nothing to read", f.no_text === "training-cause-frequencies" ? "a record without a narrative gets its fit's training cause frequencies" : (f.no_text || "—")],
+    ["Pod", f.pod && f.pod.gpus && f.pod.gpus.length ? f.pod.gpus.join("; ") : "—"],
+    ["Jobs", `${totals.jobs ?? "—"} (${totals.cached ?? 0} read from the cache), ${fmt(totals.gpu_hours, 2)} GPU-hours, ${(totals.train_tokens || 0).toLocaleString()} training tokens`],
+  ];
+  const parts = [el("dl", {}, rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]))];
+  const headers = ["Fit", "Chosen", "Epochs", "Agreement (validation)", "Final fit, minutes", "Tokens per second", "Peak memory, GB", "Texts cut"];
+  const fitRows = (f.fits || []).map((fit) => {
+    const job = fit.final || {};
+    return [fit.fold_id, el("td", { class: "chosen" }, fit.chosen ? fit.chosen.name : "—"),
+      fit.chosen ? String(fit.chosen.epochs) : "—", fmt(fit.chosen_agreement),
+      job.wall_seconds !== undefined ? fmt(job.wall_seconds / 60, 1) : "—",
+      job.tokens_per_second !== undefined ? fmt(job.tokens_per_second, 0) : "—",
+      job.peak_memory_gb !== undefined ? fmt(job.peak_memory_gb, 1) : "—",
+      job.truncated !== undefined ? String(job.truncated) : "—"];
+  });
+  parts.push(table(headers, fitRows, new Set([2, 3, 4, 5, 6, 7])));
+  return section("Fine-tuned model", ...parts);
 }
 
 function promptedModel(run) {

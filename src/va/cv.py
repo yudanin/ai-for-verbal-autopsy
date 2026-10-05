@@ -63,7 +63,9 @@ class ArmRun:
         model_id: the arm's ``Pipeline.id``.
         fold_scheme_hash: the fold file's hash, which every set carries.
         outer: one ``Stage.OUTER`` set per outer fold, in fold order.
-        oof: one ``Stage.OOF`` set per outer fold, over that fold's training records.
+        oof: one ``Stage.OOF`` set per outer fold, over that fold's training records; empty
+            for an arm that makes none (``Capabilities.makes_oof``, docs/decisions.md
+            ``p6-3-no-oof``), which therefore cannot feed a meta-learner (:func:`oof_sets`).
         holdout: the ``Stage.HOLDOUT`` set from the final pick and fit, or ``None`` when the
             fold file has no holdout.
         explanations: one entry per outer fold: what that fit leaned on, measured on the
@@ -80,6 +82,20 @@ class ArmRun:
     def sets(self) -> tuple[PredictionSet, ...]:
         """All of the run's sets: outer folds, out-of-fold sets, then the holdout set."""
         return (*self.outer, *self.oof, *(() if self.holdout is None else (self.holdout,)))
+
+
+def oof_sets(run: ArmRun) -> tuple[PredictionSet, ...]:
+    """The run's out-of-fold sets, one per outer fold, for anything trained or selected on them.
+
+    An arm that makes none (P6.3, docs/decisions.md ``p6-3-no-oof``) is refused here, so it can
+    never be stacked by accident.
+    """
+    if len(run.oof) != len(run.outer):
+        raise RunError(
+            f"{run.model_id} makes no out-of-fold set (docs/decisions.md p6-3-no-oof), so it "
+            "cannot be a comparator or feed a meta-learner"
+        )
+    return run.oof
 
 
 def run_arm(
@@ -128,13 +144,24 @@ def run_arm(
         outer_sets.append(
             _predict(pipeline, dataset, assignment.outer_test(k), Stage.OUTER, fold_id, scheme)
         )
-        oof_started = time.perf_counter()
-        oof_sets.append(
-            _out_of_fold(
-                pipeline, make_pipeline, dataset, train, selection, fold_id, scheme, seed, progress
+        if pipeline.capabilities.makes_oof:
+            oof_started = time.perf_counter()
+            oof_sets.append(
+                _out_of_fold(
+                    pipeline,
+                    make_pipeline,
+                    dataset,
+                    train,
+                    selection,
+                    fold_id,
+                    scheme,
+                    seed,
+                    progress,
+                )
             )
-        )
-        say(f"{fold_id}: out-of-fold set built in {_minutes(oof_started)}")
+            say(f"{fold_id}: out-of-fold set built in {_minutes(oof_started)}")
+        else:
+            say(f"{fold_id}: no out-of-fold set (the arm makes none)")
         # After scoring, never before: the explanation is measured on the fold's test records.
         explanations.append(
             _explain(pipeline, dataset, assignment.outer_test(k), outer_sets[-1], train, fold_id)
