@@ -48,7 +48,7 @@ from va.finetune_worker import (
     spec_key,
     texts_hash,
 )
-from va.llm import MODELS
+from va.llm import MODELS, USER_AGENT
 from va.paths import refuse_inside_repository
 
 #: The model both fine-tuned arms start from: the checkpoint pinned for the prompted arms.
@@ -272,7 +272,12 @@ class HttpTrainer:
                 self.url + path,
                 data=body,
                 method=method,
-                headers={"Authorization": f"Bearer {self.token}", **(headers or {})},
+                # RunPod's proxy (Cloudflare) refuses Python's default User-Agent: error 1010.
+                headers={
+                    "Authorization": f"Bearer {self.token}",
+                    "User-Agent": USER_AGENT,
+                    **(headers or {}),
+                },
             )
             try:
                 with self.opener(request, timeout=self.timeout) as response:
@@ -291,7 +296,13 @@ class HttpTrainer:
                 continue
             if encoding == "gzip":
                 raw = gzip.decompress(raw)
-            payload = json.loads(raw) if raw else {}
+            try:
+                payload = json.loads(raw) if raw else {}
+            except ValueError:
+                text = raw[:200].decode("utf-8", "replace").strip()
+                raise FinetuneError(
+                    f"{method} {path}: HTTP {status}, not the worker's reply: {text!r}"
+                ) from None
             if status not in ok:
                 raise FinetuneError(f"{method} {path}: HTTP {status}: {payload.get('error')}")
             return status, payload
