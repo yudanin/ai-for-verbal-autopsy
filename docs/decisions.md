@@ -32,12 +32,24 @@ they are touched; nothing is restated from memory.
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
-| `p6-3-no-oof` | Whether P6.3 skips its out-of-fold set (30 fits, not 55), which needs a harness contract change | Proposed 2026-10-04: nothing is trained on P6.3's outputs, and every reported figure reads outer-fold and holdout sets. The 25 out-of-fold fits can be added later from the same cache |
 | `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6 |
 
 ---
 
 ## Taken
+
+### `p6-3-no-oof` — P6.3 makes no out-of-fold set: 30 fits, not 55
+
+**2026-10-05.** Michael's decision. An out-of-fold set exists so a meta-learner (P6.1, P7) can train
+on base predictions without leakage. Nothing is trained on P6.3's outputs: P6.1's pairings fuse
+separately trained learned models, and P7 is on hold. No reported figure reads it either: H1, H5,
+the outer-fold scores and the holdout read outer-fold and holdout sets, P6.3 selects its
+configuration and epochs on inner fold 0 inside each fit, and the pooled outer folds give one honest
+prediction per non-holdout record for record-level comparisons. Skipping saves the 25 out-of-fold
+fits, about 45% of P6.3's cost on V3. The cost: no development-stage scores for P6.3, and a contract
+change — an arm may declare that it makes no out-of-fold set; the runner then builds none, the store
+and the site accept its absence, and `require_oof()` refuses any attempt to stack it. Reversible: the
+25 fits can be added later, and the 30 already in the fit cache are not repeated.
 
 ### `finetune-gemma4-lora16` — P4.2 and P6.3 fine-tune Gemma 4 with 16-bit LoRA
 
