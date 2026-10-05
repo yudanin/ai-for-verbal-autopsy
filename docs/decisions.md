@@ -37,6 +37,17 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `p7-on-hold` — P7 is on hold; nothing is built or run for it on PHMRC
+
+**2026-10-04.** Michael put P7 (A7, the secondary arm that combines P1 and P2 with the narrative
+model) on hold. On PHMRC, P1 and P2 trail P3 by 17 to 21 points of agreement. On development
+records only, P2 is right on 3.7% of the records that both P3 and P6.2.1 on Gemma 4 miss, and P1
+on 3.1%; P4.1 is right on 6.0% of them. So P1 and P2 add little that a meta-learner could use, and
+P7 on PHMRC is expected at or below P6.1. The decision was taken before any P7 result existed.
+A7 is secondary and carries no part of H1, so the hypothesis family is unchanged. P7 may be
+reopened on the Rakai data, where P1 and P2 run without labels and the trained arms have far fewer
+labelled records to learn from.
+
 ### `p5-model-pinned` — P5 runs Ministral 3 14B Instruct in BF16 on a rented A100
 
 **2026-09-30.** The model: `mistralai/Ministral-3-14B-Instruct-2512-BF16` (Apache 2.0), Mistral's
