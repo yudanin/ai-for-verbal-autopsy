@@ -327,33 +327,33 @@ inputs (`va/pipelines/p4_2_lora.py`); the pod side is one file the harness uploa
 | Item | Decision |
 |---|---|
 | Model | `google/gemma-4-26B-A4B-it` at revision `4d7ae4984b7db7de8f8457170b3f1a419ee76d52`, the prompted arms' checkpoint (`finetune-gemma4-lora16`) |
-| Training | Unsloth's `FastModel` in bf16, LoRA on the language layers' attention and MLP modules (vision layers frozen), alpha equal to the rank, no dropout, Unsloth's gradient checkpointing. AdamW, no weight decay, constant rate after a warm-up of 3% of an epoch, gradient clipping at 1.0, 16 sequences per step in micro-batches of at most 16,384 padded tokens, seed 0 |
+| Training | Unsloth's `FastModel` in bf16, LoRA on the language layers' attention and MLP modules (vision layers frozen), alpha equal to the rank, no dropout, Unsloth's gradient checkpointing. AdamW, no weight decay, constant rate after a warm-up of 3% of an epoch, gradient clipping at 0.1 (`finetune-lr-grid`), the classification layer at ten times the adapters' rate (`finetune-head-lr`), 16 sequences per step in micro-batches of at most 16,384 padded tokens, seed 0 |
 | Probabilities | A linear layer over the cause list on the last token's hidden state, trained with the adapters; its bias starts at the training records' log cause frequencies. One forward pass, no text to parse, no failed answer (`finetune-classification-head`). transformers has no Gemma 4 classification class, so the layer is the worker's own |
 | Inputs | P4.2: the narrative. P6.3: P6.2.1's user message under rule V3 — demographics, every coded question with its answer, the narrative (`p6-3-arm`). Longer texts keep their first 64 tokens and their end; the maximum is 1,024 tokens for P4.2 and 3,584 for P6.3, above the longest measured texts |
-| Search | §5's four candidates (rank 8 or 16 × learning rate 1e-4 or 2e-4) on the fit's first selection fold. Each stops early on the validation loss (patience 1, at most 5 epochs); the highest agreement on the validation records wins, a tie keeps the earlier candidate, and its best epoch count is reused by every later fit |
+| Search | Four candidates (rank 8 or 16 × learning rate 5e-5 or 1e-4, `finetune-lr-grid`; §5 had 1e-4 and 2e-4) on the fit's first selection fold. Each stops early on the validation loss (patience 1, at most 5 epochs); the highest agreement on the validation records wins, a tie keeps the earlier candidate, and its best epoch count is reused by every later fit |
 | Final fit | The chosen candidate on all the fit's records, trained as one job with the records to predict (the outer fold's test records, or the holdout): the pod keeps no model between jobs |
 | Out-of-fold set | P4.2: the chosen candidate refit on every selection fold, inner fold 0 included, so no out-of-fold prediction comes from a fit that stopped early on its own rows. P6.3: none (`p6-3-no-oof`) |
 | Nothing to read | P4.2: a record without a narrative gets its fit's training cause frequencies, as in P4.1. P6.3: none, every record has a questionnaire |
 | Jobs | P4.2: per outer fold 4 + 5 + 1, the holdout model 4 + 1 = 55. P6.3: per outer fold 4 + 1, the holdout model 4 + 1 = 30. Independent jobs run together, one per GPU |
 | Cache | Every result in `~/.cache/va/finetune`, keyed by the model, the revision, the trainer and its version, the text set, the training labels, the settings and the records predicted. `--cache-only` rebuilds a stored run with no pod |
 | Labels | Leave the laptop only for the records a job trains on (and a search job's validation records, from the same training partition). The text set on the pod has none. PHMRC is public; Rakai waits on `rhsp-processing-environment` |
-| Pod | Started and stopped by Michael (`training-pod`): `va finetune pod-settings` prints the console settings — 4 × H100 80 GB, `unsloth/unsloth:core` pinned by digest, a 100 GB volume disk at `/workspace` holding the Hugging Face cache (`HF_HOME`), port 8001 only, a bearer token. The start command is a bootstrap that accepts the worker upload, because the repository is private |
+| Pod | Started and stopped by Michael (`training-pod`): `va finetune pod-settings` prints the console settings — 4 × H100 80 GB, `unsloth/unsloth:core` pinned by digest, a 120 GB container disk holding the Hugging Face cache (`HF_HOME=/root/hf`, `finetune-weights-local`), port 8001 only, a bearer token. The start command is a bootstrap that accepts the worker upload, because the repository is private |
 | Timing gate | `va finetune smoke`: one P4.2 search fit in full, and 150 P6.3 steps projected to a whole fit. It reports the speed, the memory, texts cut, where the adapters went and the versions, against the proposed gates (`finetune-timing-gates`: 1 H100-hour per P4.2 fit, 6 per P6.3 fit) |
 | Records | `finetune.json` beside the stored run: settings, what each search found, what each job cost, adapter checksums — no record. The viewer shows it under "Fine-tuned model" |
 
-**Estimates before the smoke test** (3 epochs, 1,250–3,750 training tokens per second per H100,
-10% for validation and prediction, about $2.80 per H100-hour; P4.2 texts about 165 Gemma 4 tokens,
-P6.3 about 2,250):
+**Smoke tests, 2026-10-05** (one H100 80 GB, rank 8, rate 1e-4, clipping 1.0, before
+`finetune-lr-grid` and `finetune-head-lr`): the trainer runs, the adapters reach the expert layers
+(238 of 247 million trainable parameters), no text was cut.
 
-| Arm | H100-hours | On 4 H100s | Billed |
-|---|---|---|---|
-| P4.2, 55 fits | 11–25 | 3–7 h | $35–80 |
-| P6.3, 30 fits | 55–155 | 14–42 h | $160–470 |
+| Arm | Training tokens/s | Tokens per record | Peak memory | 3-epoch fit, training only |
+|---|---|---|---|---|
+| P4.2 | about 2,000 | about 107 | 60.5 GB | 0.14 H100-hours |
+| P6.3 | about 4,900 | about 1,900 | 64.3 GB | 1.0 H100-hour |
 
-**Not yet tested on a GPU.** The `unsloth` trainer has not run. The tests run every other part —
-the worker's API, its queue and job processes, the bootstrap, the cache, the search, the
-out-of-fold assembly, the stores and the viewer — through the real worker on the CPU with a
-stand-in trainer (`tests/test_finetune.py`).
+Each job also spent about 12 minutes before its first step — 2.5 importing Unsloth, 9.1 loading
+the model from the volume disk — hence `finetune-weights-local`. Estimates from these figures, at
+about $3.49 per H100-hour, before the loading fix: P4.2 about 11 H100-hours of training, P6.3 about
+40, plus up to 12 minutes per job of loading (55 and 30 jobs).
 
 ## P4.1: frozen embedding + classifier (decided 2026-09-14)
 

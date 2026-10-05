@@ -52,7 +52,7 @@ from typing import Any
 
 #: Bumped whenever a change alters what a fit computes. It is part of every job's key, so a
 #: changed trainer never answers from a cached result of the old one.
-TRAINER_VERSION = "1"
+TRAINER_VERSION = "2"
 
 #: The trainers a job may name.
 TRAINERS = ("unsloth", "fake")
@@ -384,8 +384,12 @@ def train_unsloth(spec: dict[str, Any], texts: dict[str, str], status) -> dict[s
         return [out[r] for r in records]
 
     lora_params = [p for p in model.parameters() if p.requires_grad]
+    head_scale = float(config.get("head_lr_multiplier", 1.0))
     optimizer = torch.optim.AdamW(
-        [{"params": lora_params}, {"params": list(head.parameters())}],
+        [
+            {"params": lora_params, "scale": 1.0},
+            {"params": list(head.parameters()), "scale": head_scale},
+        ],
         lr=float(config["lr"]),
         weight_decay=float(config.get("weight_decay", 0.0)),
     )
@@ -420,7 +424,7 @@ def train_unsloth(spec: dict[str, Any], texts: dict[str, str], status) -> dict[s
             batch = order[b : b + batch_size]
             lr_scale = min(1.0, (step + 1) / warmup)
             for group in optimizer.param_groups:
-                group["lr"] = float(config["lr"]) * lr_scale
+                group["lr"] = float(config["lr"]) * lr_scale * group["scale"]
             for micro in micro_batches(batch):
                 logits = head(pooled(micro))
                 target = torch.tensor([label_of[r] for r in micro], device=device)
@@ -651,6 +655,7 @@ class Worker:
             "trainer_version": TRAINER_VERSION,
             "slots": self.slots,
             "gpus": _gpu_names(),
+            "disks": _disks(),
             "running": dict(self.running),
             "jobs": counts,
         }
@@ -667,6 +672,26 @@ def _gpu_names() -> list[str]:
     except (OSError, subprocess.CalledProcessError):
         return []
     return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def _disks() -> dict[str, Any]:
+    """Size and free space of the disks a fit uses: the root (container) disk, /workspace, and
+    the Hugging Face cache's disk."""
+    import shutil
+
+    out: dict[str, Any] = {"HF_HOME": os.environ.get("HF_HOME")}
+    for name, path in (
+        ("container", "/"),
+        ("workspace", "/workspace"),
+        ("hf_home", os.environ.get("HF_HOME") or ""),
+    ):
+        if path and os.path.exists(path):
+            usage = shutil.disk_usage(path)
+            out[name] = {
+                "total_gb": round(usage.total / 1e9, 1),
+                "free_gb": round(usage.free / 1e9, 1),
+            }
+    return out
 
 
 def _gpu_count() -> int:

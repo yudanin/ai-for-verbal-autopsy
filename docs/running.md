@@ -64,8 +64,8 @@ Times are on the 5,650-record PHMRC file, on a 12-core Mac. ✅ means measured e
 | P5 | 87 min for the whole run (measured 2026-09-30, prompt v1, 16 requests in flight on one A100; about $2.50 of GPU) | worktree | one request per narrated record, on a rented GPU; the OOF pass costs nothing (cache); more requests in flight should cut the time |
 | P6.2.2 | 138 min for the whole run (measured 2026-10-01: R1 and R3 passes, 48 requests in flight on one A100; about $3.70 of GPU) | worktree | as P6.2.1; R3 prompts are the longest in the project, and R3 answers slowest (~56 a minute against R1's ~96) |
 | P6.2.1 | 124 min for the whole run (measured 2026-10-01: V1 and V3 passes, 48 requests in flight on one A100; about $3.30 of GPU) | worktree | the rule is chosen inside each fit from the cached answers; the OOF sets and the holdout model's selection cost nothing more |
-| P4.2 | **estimated, not measured**: 11–25 H100-hours, 3–7 h on a 4-H100 pod | worktree | 55 fits on the training pod; `va finetune smoke` measures the real figure first |
-| P6.3 | **estimated, not measured**: 55–155 H100-hours, 14–42 h on a 4-H100 pod | worktree | 30 fits (no out-of-fold set); the V3 texts are about 2,250 tokens each |
+| P4.2 | about 11 H100-hours of training plus loading, from the smoke test of 2026-10-05 (2,000 tokens/s); 3–5 h on a 4-H100 pod | worktree | 55 fits on the training pod |
+| P6.3 | about 40 H100-hours of training plus loading, from the smoke test (4,900 tokens/s); 11–13 h on a 4-H100 pod | worktree | 30 fits (no out-of-fold set); the V3 texts are about 1,900 tokens each |
 
 Run them in that order: the cheap and certain ones first. **Do not run P2 at the same time as P3 or
 P4.1** — P2 is a Java sampler, the others would be holding 8 cores, and both sides would suffer.
@@ -281,9 +281,11 @@ token's hidden state: one forward pass, nothing to parse (`finetune-gemma4-lora1
 reads what P6.2.1 writes under rule V3 and makes no out-of-fold set (`p6-3-arm`, `p6-3-no-oof`).
 
 **The pod is yours to start and stop** (`training-pod`). The harness never does either. To see
-what to enter in the RunPod console — four H100s, the pinned Unsloth image, a 40 GB container
-disk and a 100 GB volume disk at `/workspace` (the weights are about 52 GB), port 8001 only, three
-environment variables, and the start command:
+what to enter in the RunPod console — four H100s, the pinned Unsloth image, a 120 GB container
+disk holding the weights (about 52 GB; `HF_HOME=/root/hf`, because the volume disk loaded them at
+about 95 MB/s), port 8001 only, three environment variables, and the start command. Deploy from
+a template made with these values, not from a vLLM template: a vLLM image's entry point is
+`vllm serve`, so it cannot run the worker.
 
 ```bash
 cd "$WT" && ./.venv/bin/python -m va.cli finetune pod-settings
@@ -335,9 +337,10 @@ laptop only for the records a job trains on; the text set on the pod has none. B
 run go `finetune.json` (settings, what each search found, what each job cost — no record) and
 `selection.json`; the viewer shows both under "Fine-tuned model".
 
-**Not yet measured.** Nothing here has run on a GPU. The worker's training code (the `unsloth`
-trainer) is untested until the smoke test; the tests run everything else through the real worker
-on the CPU with a stand-in trainer (`--trainer fake`).
+**RunPod's proxy refuses Python's default User-Agent** (Cloudflare error 1010); the client sends
+its own. The smoke tests of 2026-10-05 are in [pipelines.md](pipelines.md) under "P4.2 and P6.3".
+The tests run everything but the GPU trainer through the real worker on the CPU with a stand-in
+trainer (`--trainer fake`).
 
 ## Seeing the results
 

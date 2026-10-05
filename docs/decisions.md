@@ -32,12 +32,42 @@ they are touched; nothing is restated from memory.
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
-| `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6 |
-| `finetune-lr-grid` | Whether P4.2 and P6.3 search learning rates 5e-5 and 1e-4 with gradient clipping at 0.1, instead of §5's 1e-4 and 2e-4 with clipping at 1.0 | Proposed 2026-10-05: Axolotl's Gemma 4 notes report intermittent gradient spikes 100–1,000 times their neighbours and advise 5e-5 with clipping at 0.1. The code runs §5's values until decided; the smoke test's validation loss is the first evidence |
+| `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6. Smoke tests 2026-10-05, one H100: P4.2 about 2,000 training tokens/s, 0.14 H100-hours for a 3-epoch fit; P6.3 about 4,900 tokens/s, 1.0 H100-hour; both within, before about 12 minutes of loading per job |
 
 ---
 
 ## Taken
+
+### `finetune-lr-grid` — the fine-tuned arms search learning rates 5e-5 and 1e-4, with gradients clipped at 0.1
+
+**2026-10-05.** Michael's decision, after the smoke tests. The search grid of
+`docs/pipelines.md` §5 keeps its shape (LoRA rank 8 or 16 × two learning rates, four candidates)
+but its rates fall from 1e-4 and 2e-4 to **5e-5 and 1e-4**, and gradient clipping tightens from
+1.0 to **0.1**. Evidence: in the P4.2 smoke fit (rank 8, rate 1e-4, inner fold 0 of outer fold
+0) the validation loss went 3.20, 2.52, 2.52, then jumped to 3.09 in epoch 4, as Axolotl's
+Gemma 4 notes predict (intermittent gradient spikes 100–1,000 times their neighbours; they
+advise 5e-5 with clipping at 0.1). The change was made before any P4.2 or P6.3 run, on one
+development fit, and changes no reported figure.
+
+### `finetune-head-lr` — the classification layer learns at ten times the adapters' rate
+
+**2026-10-05.** Michael's decision, after the smoke tests. The classification layer
+(`finetune-classification-head`) starts from random weights, while the adapters start as a
+no-op on a trained model; at the adapters' rate the layer learned slowly (smoke fit: epoch 1
+agreement 0.09 on the validation records, near the cause frequencies). It now takes ten times
+the adapters' rate, through the same warm-up. The worker's trainer version is 2, so no result
+cached under version 1 is read for a version-2 fit.
+
+### `finetune-weights-local` — the training pod loads the weights from its container disk
+
+**2026-10-05.** Measured on the 1-GPU smoke pod: before the first training step a job spent 2.5
+minutes importing Unsloth and 9.1 minutes loading the 52 GB model from the volume disk at
+`/workspace` (about 95 MB/s), against 36 seconds of training in a 5-step job. Four jobs loading
+at once on a 4-GPU pod would share that disk. So the pod keeps the Hugging Face cache on its
+container disk (`HF_HOME=/root/hf`, container disk 120 GB, Michael 2026-10-05), which is the
+host's local disk; a volume disk is optional and holds only jobs and results. Each job still
+loads the model in its own process: keeping one loaded model per GPU across fits would remove
+the overhead but risks carrying training from one fit into the next, so it was not taken.
 
 ### `p6-3-no-oof` — P6.3 makes no out-of-fold set: 30 fits, not 55
 
@@ -110,6 +140,12 @@ start, stop, resume or change a pod (`pod-control`). The serving pod is separate
 EUR-IS-1 cannot mount the network volume, so it downloads the weights once, with the token. Every
 fit is checkpointed, so a stopped pod loses at most the fit in progress. Training sends labelled
 records to a rented GPU: fine for public PHMRC; for Rakai it waits on `rhsp-processing-environment`.
+
+**2026-10-05:** the disks are a 120 GB container disk holding the weights
+(`finetune-weights-local`) and, optionally, a volume disk at `/workspace` for jobs and results.
+The template is `unsloth/unsloth:core` at the pinned digest with the bootstrap start command and
+port 8001; a pod deployed from a vLLM template cannot run the worker (its entry point is
+`vllm serve`).
 
 ### `p7-on-hold` — P7 is on hold; nothing is built or run for it on PHMRC
 

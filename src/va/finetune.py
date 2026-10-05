@@ -63,8 +63,10 @@ IMAGE = (
 )
 
 #: The capped search of docs/pipelines.md §5: LoRA rank × learning rate, in tie-break order.
+#: The rates are ``finetune-lr-grid`` (2026-10-05), lowered from §5's 1e-4 and 2e-4 after the
+#: smoke test's loss jumped in epoch 4, as Gemma 4's reported gradient spikes predict.
 SEARCH_RANKS = (8, 16)
-SEARCH_LEARNING_RATES = (1e-4, 2e-4)
+SEARCH_LEARNING_RATES = (5e-5, 1e-4)
 
 #: Where results are cached: record-level data, so never inside the repository.
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "va" / "finetune"
@@ -109,7 +111,9 @@ class TrainSettings:
     Early stopping watches the validation loss with ``patience`` epochs of slack, up to
     ``max_epochs``. ``batch_size`` sequences make one optimiser step, split into micro-batches of
     at most ``micro_batch_tokens`` padded tokens. Longer texts keep their first
-    ``keep_head_tokens`` tokens and their end.
+    ``keep_head_tokens`` tokens and their end. Gradients are clipped at ``max_grad_norm``
+    (``finetune-lr-grid``), and the new classification layer learns at ``head_lr_multiplier``
+    times the adapters' rate (``finetune-head-lr``).
     """
 
     max_seq_len: int
@@ -119,7 +123,8 @@ class TrainSettings:
     patience: int = 1
     warmup_ratio: float = 0.03
     weight_decay: float = 0.0
-    max_grad_norm: float = 1.0
+    max_grad_norm: float = 0.1
+    head_lr_multiplier: float = 10.0
     keep_head_tokens: int = 64
     seed: int = 0
 
@@ -541,15 +546,14 @@ def pod_settings(gpus: int = 4) -> list[str]:
         "Training pod — enter these in the RunPod console (the harness never starts a pod):",
         f"  GPUs:                {gpus} × H100 80 GB (SXM preferred), any data centre",
         f"  Container image:     {IMAGE}",
-        "  Container disk:      40 GB",
-        "  Volume disk:         100 GB, mounted at /workspace (the 16-bit weights are about",
-        "                       52 GB; it also keeps them across a stop and restart)",
-        "                       (no volume disk on offer: container disk 80 GB, HF_HOME=/root/hf)",
+        "  Container disk:      120 GB (the 16-bit weights, about 52 GB, load from here: the",
+        "                       local disk; a volume disk loaded them at about 95 MB/s)",
+        "  Volume disk:         optional, at /workspace (the worker keeps jobs and results there)",
         f"  Expose HTTP ports:   {DEFAULT_PORT}   (only this one)",
         "  Environment:",
         f"    {TOKEN_ENV} = the value in ~/.config/va/llm.env (never printed here)",
         "    HF_TOKEN       = the value in ~/.config/va/llm.env",
-        "    HF_HOME        = /workspace/hf   (the weights go on the volume disk)",
+        "    HF_HOME        = /root/hf   (the weights on the container disk)",
         "  Container start command:",
         f"    {bootstrap_command()}",
         "",
