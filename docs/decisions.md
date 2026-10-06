@@ -45,8 +45,15 @@ With 723 validation records agreement moves about 2 points by chance, so an epoc
 partly random; loss uses each record's whole probability vector, and it is what CSMF accuracy and
 calibration (ECE) depend on. In the first eight P4.2 search curves agreement peaked at the same
 epoch as loss in seven, and in the eighth by 0.006. Agreement still chooses between the four
-candidates, as §5 pre-registered. Open: whether to scan all five epochs and keep the best instead of
-stopping one epoch after it (patience 1); a test on outer fold 0's candidates is proposed after P4.2.
+candidates, as §5 pre-registered.
+
+**2026-10-05, the 15-epoch test: patience 1 stays.** Outer fold 0's four P4.2 candidates were
+trained for 15 epochs on the same split, every epoch checked (2.3 H100-hours). In all four, epoch
+2 had both the lowest validation loss (2.22–2.44) and the highest agreement (0.36–0.42); there was
+no second minimum. The loss climbed to 10–12 by epoch 15 and agreement settled at 0.31–0.38, plain
+overfitting. **Training is not bit-reproducible on the GPU:** the same candidate and seed gave
+epoch-2 agreement 0.390 in the P4.2 run and 0.422 here (loss 2.29 against 2.22), so differences
+of a few points between candidates on 723 records are partly run-to-run noise.
 
 ### `finetune-lr-grid` — the fine-tuned arms search learning rates 5e-5 and 1e-4, with gradients clipped at 0.1
 
