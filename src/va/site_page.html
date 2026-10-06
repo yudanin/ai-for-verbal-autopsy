@@ -30,6 +30,8 @@
 .scatter .axis-title { fill: var(--muted); font-size: 12px; }
 .scatter .ref { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
 .scatter .dot { stroke: var(--card); stroke-width: 2; }
+.scatter .chance { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 1 4; stroke-linecap: round; }
+.scatter .chance-label { fill: var(--muted); font-size: 11px; }
 .scatter .ring { fill: none; stroke: var(--fg); stroke-width: 2; display: none; }
 .scatter g.selected .ring { display: inline; }
 .scatter .label { fill: var(--fg); font-size: 12px; }
@@ -637,6 +639,8 @@ function shortName(row) {
   if (row.thinking === "on") parts.push("thinking");
   return parts.join(" ");
 }
+// Expected CSMF accuracy of random allocation (Flaxman et al. 2015; va/metrics/csmf.py).
+const CHANCE_CSMF = 0.632;
 const SVG_NS = "http://www.w3.org/2000/svg";
 function svg(tag, attributes = {}, ...children) {
   const node = document.createElementNS(SVG_NS, tag);
@@ -670,7 +674,7 @@ function scatterChart(rows) {
   const height = narrow ? 300 : 360;
   const m = { left: 50, right: narrow ? 12 : 20, top: 14, bottom: 44 };
   const [x0, x1, xs] = niceDomain(points.map((p) => p.scores.agreement));
-  const [y0, y1, ys] = niceDomain(points.map((p) => p.scores.csmf_shown));
+  const [y0, y1, ys] = niceDomain([...points.map((p) => p.scores.csmf_shown), CHANCE_CSMF]);
   const X = (v) => m.left + ((v - x0) / (x1 - x0)) * (width - m.left - m.right);
   const Y = (v) => height - m.bottom - ((v - y0) / (y1 - y0)) * (height - m.top - m.bottom);
   const g = svg("g");
@@ -685,6 +689,10 @@ function scatterChart(rows) {
   g.append(svg("text", { class: "axis-title", x: (m.left + width - m.right) / 2, y: height - 6, "text-anchor": "middle" }, "Agreement"),
     svg("text", { class: "axis-title", x: 12, y: (m.top + height - m.bottom) / 2, "text-anchor": "middle",
       transform: `rotate(-90 12 ${(m.top + height - m.bottom) / 2})` }, csmfLabel));
+  // Chance: the expected CSMF accuracy of random allocation (Flaxman et al. 2015), the constant
+  // CCCSMF subtracts. Dotted, so it never reads as P3's dashed lines.
+  g.append(svg("line", { class: "chance", x1: m.left, x2: width - m.right, y1: Y(CHANCE_CSMF), y2: Y(CHANCE_CSMF) }),
+    svg("text", { class: "chance-label", x: m.left + 6, y: Y(CHANCE_CSMF) - 5 }, `Random allocation, ${CHANCE_CSMF}`));
   // The structured comparator's two values, as dashed lines: top right of both beats P3 on both.
   const p3 = points.find((p) => p.pipeline === "P3");
   if (p3) {
@@ -702,6 +710,7 @@ function scatterChart(rows) {
   const boxes = points.map((p) => (p.id === VIEW.selected
     ? { x: X(p.scores.agreement) - 14, y: Y(p.scores.csmf_shown) - 14, w: 28, h: 28 }
     : { x: X(p.scores.agreement) - 8, y: Y(p.scores.csmf_shown) - 8, w: 16, h: 16 }));
+  boxes.push({ x: m.left + 4, y: Y(CHANCE_CSMF) - 17, w: 150, h: 14 });
   const overlaps = (b) => boxes.some((o) => b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h);
   const labels = [];
   for (const p of points.filter((q) => labelled.has(q.id))) {
@@ -747,7 +756,10 @@ function scatterChart(rows) {
     (() => { const s = svg("svg", { width: 14, height: 14, viewBox: "0 0 14 14", "aria-hidden": "true" });
       s.append(shapeMark(INPUT_GROUPS[group].shape, 7, 7, 4.5, { fill: `var(--s-${group})` })); return s; })(),
     INPUT_GROUPS[group].label)),
-    p3 ? el("span", {}, "Dashed lines: P3, the structured comparator") : null);
+    p3 ? el("span", {}, "Dashed lines: P3, the structured comparator") : null,
+    el("span", {}, "Dotted line: random allocation", info(VIEW.csmf === "natural"
+      ? "0.632 is the expected CSMF accuracy of random allocation against a randomly drawn cause mix (Flaxman et al. 2015), the constant CCCSMF subtracts. The natural formula tests against PHMRC's one actual cause mix, where a random guess would score a somewhat different value; the line shows the convention the literature reports against."
+      : "0.632 is the expected CSMF accuracy of random allocation against a randomly drawn cause mix (Flaxman et al. 2015), the constant CCCSMF subtracts. The resampled formula tests against randomly drawn cause mixes, so the line is its chance level.")));
   const chart = svg("svg", { class: "plot", viewBox: `0 0 ${width} ${height}`, role: "img",
     "aria-label": `Agreement against ${csmfLabel} for ${points.length} pipelines; the table below lists the same values.` }, g);
   return el("div", { class: "scatter" }, legend, chart,
