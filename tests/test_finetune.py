@@ -277,6 +277,24 @@ def test_the_bootstrap_takes_the_worker_upload_then_serves(tmp_path):
         process.wait(timeout=10)
 
 
+def test_the_json_start_command_is_three_words_that_start_the_bootstrap(tmp_path):
+    from va.finetune import bootstrap_cmd_json
+
+    cmd = json.loads(bootstrap_cmd_json())["cmd"]
+    assert cmd[:2] == ["bash", "-c"] and len(cmd) == 3
+    port = _free_port()
+    env = dict(
+        os.environ,
+        **{TOKEN_ENV: TOKEN, "VA_TRAIN_ROOT": str(tmp_path / "pod"), "VA_TRAIN_PORT": str(port)},
+    )
+    process = subprocess.Popen(cmd, env=env)
+    try:
+        assert _wait_up(f"http://127.0.0.1:{port}")["stage"] == "bootstrap"
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+
+
 def test_pod_settings_name_the_pinned_image_and_print_no_secret(monkeypatch):
     monkeypatch.setenv(TOKEN_ENV, TOKEN)
     text = "\n".join(pod_settings(4))

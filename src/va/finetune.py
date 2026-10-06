@@ -539,6 +539,18 @@ def bootstrap_command() -> str:
     )
 
 
+def bootstrap_cmd_json() -> str:
+    """The start command as RunPod's JSON form stores it: three words, ``bash``, ``-c`` and the
+    script. Stored as one word, the image's entry point runs nothing ("not found", seen
+    2026-10-05)."""
+    encoded = base64.b64encode(BOOTSTRAP.encode("utf-8")).decode("ascii")
+    script = (
+        'PY=$(command -v python3 || command -v python); exec "$PY" -c '
+        f"\"import base64;exec(base64.b64decode('{encoded}'))\""
+    )
+    return json.dumps({"cmd": ["bash", "-c", script]})
+
+
 def pod_settings(gpus: int = 4) -> list[str]:
     """What to enter in the RunPod console for the training pod. Never starts anything."""
     worker = Path(__file__).with_name("finetune_worker.py").read_bytes()
@@ -554,8 +566,10 @@ def pod_settings(gpus: int = 4) -> list[str]:
         f"    {TOKEN_ENV} = the value in ~/.config/va/llm.env (never printed here)",
         "    HF_TOKEN       = the value in ~/.config/va/llm.env",
         "    HF_HOME        = /root/hf   (the weights on the container disk)",
-        "  Container start command:",
+        "  Container start command, as one line of text:",
         f"    {bootstrap_command()}",
+        "  or, where the form stores it as JSON, three words — never one:",
+        f"    {bootstrap_cmd_json()}",
         "",
         "When it is up, set in ~/.config/va/llm.env:",
         f"  {URL_ENV}=https://<pod id>-{DEFAULT_PORT}.proxy.runpod.net",
