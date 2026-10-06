@@ -38,6 +38,16 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `finetune-stop-on-loss` — the search's epoch count is chosen on validation loss, not agreement
+
+**2026-10-05.** Michael asked whether the fine-tuned arms should stop on agreement; kept on loss.
+With 723 validation records agreement moves about 2 points by chance, so an epoch picked on it is
+partly random; loss uses each record's whole probability vector, and it is what CSMF accuracy and
+calibration (ECE) depend on. In the first eight P4.2 search curves agreement peaked at the same
+epoch as loss in seven, and in the eighth by 0.006. Agreement still chooses between the four
+candidates, as §5 pre-registered. Open: whether to scan all five epochs and keep the best instead of
+stopping one epoch after it (patience 1); a test on outer fold 0's candidates is proposed after P4.2.
+
 ### `finetune-lr-grid` — the fine-tuned arms search learning rates 5e-5 and 1e-4, with gradients clipped at 0.1
 
 **2026-10-05.** Michael's decision, after the smoke tests. The search grid of
