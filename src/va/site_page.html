@@ -10,15 +10,35 @@
   --bg: #f7f7f4; --fg: #1c1c1a; --muted: #5e5e58; --card: #ffffff; --line: #e2e2dc;
   --accent: #2d5b8a; --accent-fg: #ffffff; --warn-bg: #fff3d1; --warn-fg: #634600;
   --good: #22764a; --bar: #2d5b8a; --error: #b3261e; --sel: #e4edf7;
+  /* The scatter's three input groups: validated all-pairs on the card (dataviz palette slots 1-3). */
+  --s-questionnaire: #2a78d6; --s-narrative: #eb6834; --s-both: #1baf7a; --s-other: #8a8a83;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #151514; --fg: #ebebe6; --muted: #a2a29b; --card: #1f1f1d; --line: #33332f;
     --accent: #8cb5e2; --accent-fg: #10243a; --warn-bg: #3b2f0e; --warn-fg: #f2d589;
     --good: #7fcf9f; --bar: #8cb5e2; --error: #f2958d; --sel: #22354a;
+    --s-questionnaire: #3987e5; --s-narrative: #d95926; --s-both: #199e70; --s-other: #8a8a83;
   }
 }
 * { box-sizing: border-box; }
+.scatter { margin: 8px 0 4px; }
+.scatter svg.plot { display: block; width: 100%; height: auto; overflow: visible; }
+.legend svg { flex: none; }
+.scatter .grid { stroke: var(--line); stroke-width: 1; }
+.scatter .tick { fill: var(--muted); font-size: 12px; }
+.scatter .axis-title { fill: var(--muted); font-size: 12px; }
+.scatter .ref { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+.scatter .dot { stroke: var(--card); stroke-width: 2; }
+.scatter .ring { fill: none; stroke: var(--fg); stroke-width: 2; display: none; }
+.scatter g.selected .ring { display: inline; }
+.scatter .label { fill: var(--fg); font-size: 12px; }
+.scatter .hit { fill: transparent; cursor: pointer; }
+.scatter .hit:focus { outline: none; }
+.scatter g:focus-within .ring, .scatter g:hover .ring { display: inline; stroke: var(--muted); }
+.scatter g.selected:focus-within .ring, .scatter g.selected:hover .ring { stroke: var(--fg); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
 body {
   margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -554,7 +574,8 @@ function drawOverview() {
     if (active) attributes["aria-sort"] = VIEW.descending ? "descending" : "ascending";
     return el("th", attributes, button, info(columnTip(column.label)));
   }));
-  const body = sortedRows().map((row) => {
+  const rows = sortedRows();
+  const body = rows.map((row) => {
     const tr = el("tr", { class: "pick", tabindex: "0", "data-id": row.id },
       OVERVIEW_COLUMNS.map((column) => (column.key === "prompt"
         ? el("td", {}, row.prompt ? promptLink(row.run) : "—")
@@ -585,9 +606,149 @@ function drawOverview() {
         (value) => { VIEW.csmf = value; drawOverview(); }),
       picker("Records", recordSetTip(), "record-set", Object.entries(RECORD_SETS), VIEW.records,
         (value) => { VIEW.records = value; drawOverview(); })),
+    scatterChart(rows),
     el("p", { class: "muted" }, "Click a row to see the run. Click a column heading to sort. Each row is the newest run of that pipeline under that prompt."),
     el("div", { class: "scroll" }, el("table", { id: "pipelines" }, el("thead", {}, head), el("tbody", {}, body)))));
   $("overview").replaceChildren(...parts);
+}
+
+// The scatter above the table: agreement across, CSMF accuracy up, one dot per table row, under
+// the same Scoring, CSMF formula and Records switches. Colour (and shape) is the row's input.
+const INPUT_GROUPS = {
+  questionnaire: { label: "Questionnaire (P1–P3)", shape: "circle" },
+  narrative: { label: "Narrative (P4, P5)", shape: "square" },
+  both: { label: "Both (P6, P7)", shape: "diamond" },
+  other: { label: "Other", shape: "circle" },
+};
+function inputOf(pipeline) {
+  if (["P1", "P2", "P3"].includes(pipeline)) return "questionnaire";
+  if (/^P4(\.|$)|^P5/.test(pipeline)) return "narrative";
+  if (/^P6|^P7/.test(pipeline)) return "both";
+  return "other";
+}
+const SHORT_MODELS = { "ministral3-14b": "Ministral", "medgemma-27b": "MedGemma", "gemma4-26b-a4b": "Gemma 4" };
+function shortName(row) {
+  const id = row.run.model_id;
+  const dash = id.indexOf("-");
+  const tag = dash > 0 ? id.slice(dash + 1) : null;
+  const parts = [row.pipeline];
+  if (tag) parts.push(SHORT_MODELS[tag] || tag);
+  if (row.prompt) parts.push((String(row.prompt).match(/v\d+$/) || [row.prompt])[0]);
+  if (row.thinking === "on") parts.push("thinking");
+  return parts.join(" ");
+}
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svg(tag, attributes = {}, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  for (const child of children.flat()) {
+    if (child === null || child === undefined) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+function shapeMark(shape, cx, cy, size, attributes) {
+  if (shape === "square") return svg("rect", { x: cx - size, y: cy - size, width: 2 * size, height: 2 * size, rx: 1.5, ...attributes });
+  if (shape === "diamond") {
+    const d = size * 1.35;
+    return svg("path", { d: `M${cx},${cy - d}L${cx + d},${cy}L${cx},${cy + d}L${cx - d},${cy}Z`, ...attributes });
+  }
+  return svg("circle", { cx, cy, r: size, ...attributes });
+}
+function niceDomain(values) {
+  const step = 0.05;
+  const lo = Math.max(0, Math.floor((Math.min(...values) - 0.01) / step) * step);
+  const hi = Math.min(1, Math.ceil((Math.max(...values) + 0.01) / step) * step);
+  return [lo, hi === lo ? lo + step : hi, step];
+}
+function scatterChart(rows) {
+  const csmfLabel = VIEW.csmf === "natural" ? "CSMF accuracy (natural)" : "CSMF accuracy (resampled)";
+  const points = rows.filter((r) => r.scores.agreement != null && r.scores.csmf_shown != null);
+  if (points.length < 2) return null;
+  const width = Math.max(320, Math.min(1088, ($("overview").clientWidth || 1088) - 34));
+  const narrow = width < 560;
+  const height = narrow ? 300 : 360;
+  const m = { left: 50, right: narrow ? 12 : 20, top: 14, bottom: 44 };
+  const [x0, x1, xs] = niceDomain(points.map((p) => p.scores.agreement));
+  const [y0, y1, ys] = niceDomain(points.map((p) => p.scores.csmf_shown));
+  const X = (v) => m.left + ((v - x0) / (x1 - x0)) * (width - m.left - m.right);
+  const Y = (v) => height - m.bottom - ((v - y0) / (y1 - y0)) * (height - m.top - m.bottom);
+  const g = svg("g");
+  for (let v = x0; v <= x1 + 1e-9; v += xs) {
+    g.append(svg("line", { class: "grid", x1: X(v), x2: X(v), y1: m.top, y2: height - m.bottom }),
+      svg("text", { class: "tick", x: X(v), y: height - m.bottom + 16, "text-anchor": "middle" }, v.toFixed(2)));
+  }
+  for (let v = y0; v <= y1 + 1e-9; v += ys) {
+    g.append(svg("line", { class: "grid", x1: m.left, x2: width - m.right, y1: Y(v), y2: Y(v) }),
+      svg("text", { class: "tick", x: m.left - 8, y: Y(v) + 4, "text-anchor": "end" }, v.toFixed(2)));
+  }
+  g.append(svg("text", { class: "axis-title", x: (m.left + width - m.right) / 2, y: height - 6, "text-anchor": "middle" }, "Agreement"),
+    svg("text", { class: "axis-title", x: 12, y: (m.top + height - m.bottom) / 2, "text-anchor": "middle",
+      transform: `rotate(-90 12 ${(m.top + height - m.bottom) / 2})` }, csmfLabel));
+  // The structured comparator's two values, as dashed lines: top right of both beats P3 on both.
+  const p3 = points.find((p) => p.pipeline === "P3");
+  if (p3) {
+    g.append(svg("line", { class: "ref", x1: X(p3.scores.agreement), x2: X(p3.scores.agreement), y1: m.top, y2: height - m.bottom }),
+      svg("line", { class: "ref", x1: m.left, x2: width - m.right, y1: Y(p3.scores.csmf_shown), y2: Y(p3.scores.csmf_shown) }));
+  }
+  // Direct labels for the leaders, the selected row and P3; others on hover. A label that would
+  // overlap one already placed, or leave the plot, is skipped.
+  const byAgreement = [...points].sort((a, b) => b.scores.agreement - a.scores.agreement);
+  const byCsmf = [...points].sort((a, b) => b.scores.csmf_shown - a.scores.csmf_shown);
+  const labelled = new Set([...byAgreement.slice(0, narrow ? 2 : 3), ...byCsmf.slice(0, narrow ? 1 : 2),
+    ...byAgreement.slice(-2)].map((p) => p.id));
+  if (p3) labelled.add(p3.id);
+  labelled.add(VIEW.selected);
+  const boxes = points.map((p) => ({ x: X(p.scores.agreement) - 8, y: Y(p.scores.csmf_shown) - 8, w: 16, h: 16 }));
+  const overlaps = (b) => boxes.some((o) => b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h);
+  const labels = [];
+  for (const p of points.filter((q) => labelled.has(q.id))) {
+    const text = shortName(p);
+    const w = text.length * 6.6, h = 14, cx = X(p.scores.agreement), cy = Y(p.scores.csmf_shown);
+    const tries = [[cx + 10, cy - h / 2, "start"], [cx - 10 - w, cy - h / 2, "start"], [cx - w / 2, cy - 12 - h, "start"], [cx - w / 2, cy + 12, "start"]];
+    for (const [bx, by] of tries) {
+      const box = { x: bx, y: by, w, h };
+      if (bx < m.left || bx + w > width - m.right || by < 0 || by + h > height - m.bottom) continue;
+      if (overlaps(box)) continue;
+      boxes.push(box);
+      labels.push(svg("text", { class: "label", x: bx, y: by + h - 3 }, text));
+      break;
+    }
+  }
+  const records = RECORD_SETS[VIEW.records] || VIEW.records;
+  for (const p of points) {
+    const group = inputOf(p.pipeline);
+    const cx = X(p.scores.agreement), cy = Y(p.scores.csmf_shown);
+    const name = shortName(p);
+    const tip = `${name} · ${p.method} · agreement ${fmt(p.scores.agreement)} · ${csmfLabel} ${fmt(p.scores.csmf_shown)} · ${records}`;
+    const hit = svg("circle", { class: "hit", cx, cy, r: 12, tabindex: "0", role: "button", "aria-label": tip });
+    const node = svg("g", { "data-id": p.id, class: p.id === VIEW.selected ? "selected" : "" },
+      svg("circle", { class: "ring", cx, cy, r: 11 }),
+      shapeMark(INPUT_GROUPS[group].shape, cx, cy, 5, { class: "dot", fill: `var(--s-${group})` }),
+      hit);
+    hit.addEventListener("mouseenter", () => showTip(hit, tip));
+    hit.addEventListener("focus", () => showTip(hit, tip));
+    hit.addEventListener("mouseleave", hideTip);
+    hit.addEventListener("blur", hideTip);
+    hit.addEventListener("click", () => selectPipeline(p.id));
+    hit.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      selectPipeline(p.id);
+    });
+    g.append(node);
+  }
+  g.append(...labels);
+  const present = [...new Set(points.map((p) => inputOf(p.pipeline)))];
+  const legend = el("div", { class: "legend" }, present.map((group) => el("span", {},
+    (() => { const s = svg("svg", { width: 14, height: 14, viewBox: "0 0 14 14", "aria-hidden": "true" });
+      s.append(shapeMark(INPUT_GROUPS[group].shape, 7, 7, 4.5, { fill: `var(--s-${group})` })); return s; })(),
+    INPUT_GROUPS[group].label)),
+    p3 ? el("span", {}, "Dashed lines: P3, the structured comparator") : null);
+  const chart = svg("svg", { class: "plot", viewBox: `0 0 ${width} ${height}`, role: "img",
+    "aria-label": `Agreement against ${csmfLabel} for ${points.length} pipelines; the table below lists the same values.` }, g);
+  return el("div", { class: "scatter" }, legend, chart,
+    el("p", { class: "muted" }, `Each point is a row of the table below. Top right is better on both. The axes are zoomed to the data and do not start at 0. Click a point to see the run.`));
 }
 
 // The prompt column: the version as a link that opens the prompt in a window over the page.
@@ -625,6 +786,9 @@ function selectPipeline(rowKey) {
   for (const tr of $("overview").querySelectorAll("tr.pick")) {
     if (tr.dataset.id === rowKey) tr.setAttribute("aria-current", "true");
     else tr.removeAttribute("aria-current");
+  }
+  for (const g of $("overview").querySelectorAll(".scatter g[data-id]")) {
+    g.setAttribute("class", g.dataset.id === rowKey ? "selected" : "");
   }
   fillRuns();
 }
