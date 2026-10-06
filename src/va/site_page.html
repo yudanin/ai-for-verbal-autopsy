@@ -699,13 +699,16 @@ function scatterChart(rows) {
     ...byAgreement.slice(-2)].map((p) => p.id));
   if (p3) labelled.add(p3.id);
   labelled.add(VIEW.selected);
-  const boxes = points.map((p) => ({ x: X(p.scores.agreement) - 8, y: Y(p.scores.csmf_shown) - 8, w: 16, h: 16 }));
+  const boxes = points.map((p) => (p.id === VIEW.selected
+    ? { x: X(p.scores.agreement) - 14, y: Y(p.scores.csmf_shown) - 14, w: 28, h: 28 }
+    : { x: X(p.scores.agreement) - 8, y: Y(p.scores.csmf_shown) - 8, w: 16, h: 16 }));
   const overlaps = (b) => boxes.some((o) => b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h);
   const labels = [];
   for (const p of points.filter((q) => labelled.has(q.id))) {
     const text = shortName(p);
     const w = text.length * 6.6, h = 14, cx = X(p.scores.agreement), cy = Y(p.scores.csmf_shown);
-    const tries = [[cx + 10, cy - h / 2, "start"], [cx - 10 - w, cy - h / 2, "start"], [cx - w / 2, cy - 12 - h, "start"], [cx - w / 2, cy + 12, "start"]];
+    // Clear of the selection ring (radius 11) and its 2px stroke.
+    const tries = [[cx + 16, cy - h / 2, "start"], [cx - 16 - w, cy - h / 2, "start"], [cx - w / 2, cy - 16 - h, "start"], [cx - w / 2, cy + 16, "start"]];
     for (const [bx, by] of tries) {
       const box = { x: bx, y: by, w, h };
       if (bx < m.left || bx + w > width - m.right || by < 0 || by + h > height - m.bottom) continue;
