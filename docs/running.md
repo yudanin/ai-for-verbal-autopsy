@@ -337,6 +337,13 @@ laptop only for the records a job trains on; the text set on the pod has none. B
 run go `finetune.json` (settings, what each search found, what each job cost — no record) and
 `selection.json`; the viewer shows both under "Fine-tuned model".
 
+**Stopping a job without touching the pod.** `va finetune cancel <key>` (or `--all` for every
+queued and running job) marks the job cancelled, so the worker never requeues it, and ends its
+training process; the pod, its GPUs and the weights stay. `va finetune health` lists the running
+keys. A worker that predates this command has no cancel; the pod takes the new worker the next
+time it is idle (an update is refused while jobs run, and the harness then carries on with the
+running worker).
+
 **RunPod's proxy refuses Python's default User-Agent** (Cloudflare error 1010); the client sends
 its own. The smoke tests of 2026-10-05 are in [pipelines.md](pipelines.md) under "P4.2 and P6.3".
 The tests run everything but the GPU trainer through the real worker on the CPU with a stand-in

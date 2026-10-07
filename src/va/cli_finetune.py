@@ -80,6 +80,13 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
     finetune_sub.add_parser(
         "health", help="upload the worker to the pod if needed, and print the pod's state"
     )
+    cancel = finetune_sub.add_parser(
+        "cancel", help="stop queued or running jobs on the pod (the pod itself keeps running)"
+    )
+    cancel.add_argument("keys", nargs="*", help="job keys, as the pod's health lists them")
+    cancel.add_argument(
+        "--all", action="store_true", help="every queued and running job on the pod"
+    )
     smoke = finetune_sub.add_parser(
         "smoke",
         help="the timing gate: one real fit (P4.2) or a few hundred steps (P6.3) on one split",
@@ -143,6 +150,8 @@ def dispatch(args: argparse.Namespace, progress: Callable[[str], None]) -> int |
         return 0
     if args.command == "finetune" and args.finetune_command == "health":
         return finetune_health()
+    if args.command == "finetune" and args.finetune_command == "cancel":
+        return finetune_cancel(args.keys, every=args.all)
     if args.command == "finetune" and args.finetune_command == "smoke":
         return finetune_smoke(args, progress)
     return None
@@ -345,6 +354,27 @@ def finetune_health() -> int:
         return 1
     print(_describe_health(health))
     print(json.dumps(health, indent=2))
+    return 0
+
+
+def finetune_cancel(keys: list[str], *, every: bool) -> int:
+    """Stop jobs on the pod without touching the pod: each is marked cancelled, then its
+    training process ends. The worker keeps running and frees the GPUs."""
+    try:
+        trainer = trainer_from_env()
+        if every:
+            health = trainer.health()
+            keys = sorted(set(keys) | set((health.get("running") or {}).values()))
+            keys += [k for k in health.get("queued_keys") or [] if k not in keys]
+        if not keys:
+            print("no job to cancel", file=sys.stderr)
+            return 1
+        for key in keys:
+            reply = trainer.cancel(key)
+            print(f"{key}: {reply.get('state')}{' (cancelled)' if reply.get('cancelled') else ''}")
+    except FinetuneError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     return 0
 
 

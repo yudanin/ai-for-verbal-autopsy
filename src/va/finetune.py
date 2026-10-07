@@ -324,7 +324,11 @@ class HttpTrainer:
         health = self.health()
         if health.get("stage") == "worker" and health.get("worker_sha256") == digest:
             return health
-        self._call("PUT", "/worker", body, {"X-Sha256": digest})
+        status, _ = self._call("PUT", "/worker", body, {"X-Sha256": digest}, ok=(200, 409))
+        if status == 409:
+            # Jobs are running: the pod keeps its worker until it is idle. The job API is the
+            # same, so the run goes on; the next call when the pod is idle updates it.
+            return {**health, "update_deferred": True}
         for _ in range(60):
             time.sleep(2)
             try:
@@ -359,6 +363,13 @@ class HttpTrainer:
 
     def result(self, key: str) -> dict[str, Any]:
         return self._call("GET", f"/jobs/{key}/result")[1]
+
+    def cancel(self, key: str) -> dict[str, Any]:
+        """Stop a queued or running job on the pod; it is marked cancelled and never requeued."""
+        status, reply = self._call("DELETE", f"/jobs/{key}", ok=(200, 404))
+        if status == 404:
+            raise FinetuneError(f"job {key} is not on the pod")
+        return reply
 
 
 def trainer_from_env(environ: Mapping[str, str] | None = None) -> HttpTrainer:

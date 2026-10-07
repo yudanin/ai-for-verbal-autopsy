@@ -287,6 +287,39 @@ def test_p3_3_reads_the_v3_questionnaire_without_the_narrative_and_makes_no_oof(
     assert made[0].config()["template"].startswith("p3.3-v3-v1+")
 
 
+def test_a_running_job_can_be_cancelled_without_touching_the_pod(worker, tmp_path, dataset):
+    texts = narrative_texts(dataset, dataset.labelled_ids)
+    trainer = HttpTrainer(worker, TOKEN)
+    trainer.ensure_texts(texts)
+    ids = sorted(texts.texts)
+    config = {**TrainSettings(64).job_config(SEARCH_GRID[0], epochs=1), "fake_seconds": 60}
+    spec = build_spec(
+        texts=texts,
+        causes=SPACE.causes,
+        train={r: dataset.truth[r] for r in ids[:5]},
+        score=ids[5:7],
+        config=config,
+        mode="fixed",
+        trainer="fake",
+    )
+    key = trainer.submit(spec)
+    deadline = time.time() + 20
+    while trainer.state(key).get("state") != "running" and time.time() < deadline:
+        time.sleep(0.1)
+    assert trainer.state(key)["state"] == "running"
+    started = time.time()
+    reply = trainer.cancel(key)
+    assert reply["state"] == "failed" and reply["cancelled"] is True
+    assert time.time() - started < 15  # the training process ended, not the 60-second job
+    deadline = time.time() + 10
+    while trainer.health()["running"] and time.time() < deadline:
+        time.sleep(0.1)
+    assert trainer.health()["running"] == {}  # the slot is free; the worker keeps serving
+    assert trainer.state(key)["state"] == "failed"  # and it is never requeued
+    with pytest.raises(FinetuneError, match="not on the pod"):
+        trainer.cancel("0" * 32)
+
+
 # -- the bootstrap and the pod settings ------------------------------------------------------------
 
 

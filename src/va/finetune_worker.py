@@ -152,6 +152,8 @@ def train_fake(spec: dict[str, Any], texts: dict[str, str], status) -> dict[str,
     started = time.time()
     n = len(spec["causes"])
     config = spec["config"]
+    if config.get("fake_seconds"):  # a slow stand-in job, for testing cancellation
+        time.sleep(float(config["fake_seconds"]))
     weights: dict[str, list[float]] = {}
     for record, label in spec["train"]:
         for word in set(texts[record].lower().split()):
@@ -579,6 +581,7 @@ class Worker:
         self.slots = slots
         self.lock = threading.Lock()
         self.running: dict[int, str] = {}
+        self.processes: dict[str, subprocess.Popen] = {}
         # A worker that restarts finds its running jobs orphaned: queue them again.
         for job in self.jobs.iterdir():
             state = self.state(job.name)
@@ -639,7 +642,12 @@ class Worker:
         workdir = Path(tempfile.gettempdir()) / f"va-train-gpu{slot}"
         workdir.mkdir(parents=True, exist_ok=True)
         with (self.jobs / key / "log.txt").open("ab") as log:
-            code = subprocess.run(command, env=env, stdout=log, stderr=log, cwd=workdir).returncode
+            process = subprocess.Popen(command, env=env, stdout=log, stderr=log, cwd=workdir)
+            with self.lock:
+                self.processes[key] = process
+            code = process.wait()
+        with self.lock:
+            self.processes.pop(key, None)
         if code != 0 and self.state(key).get("state") == RUNNING:
             tail = (self.jobs / key / "log.txt").read_bytes()[-3000:].decode("utf-8", "replace")
             _write_json(
@@ -649,11 +657,38 @@ class Worker:
         with self.lock:
             self.running.pop(slot, None)
 
+    def cancel(self, key: str) -> dict[str, Any] | None:
+        """Stop a queued or running job: mark it cancelled first, so it is never requeued, then
+        end its training process. A finished job is left as it is."""
+        with self.lock:
+            state = self.state(key)
+            if not state:
+                return None
+            if state.get("state") in (QUEUED, RUNNING):
+                state = {
+                    "state": FAILED,
+                    "at": time.time(),
+                    "error": "cancelled",
+                    "cancelled": True,
+                }
+                _write_json(self.jobs / key / "state.json", state)
+            process = self.processes.get(key)
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        return state
+
     def health(self) -> dict[str, Any]:
         counts: dict[str, int] = {}
+        queued: list[str] = []
         for job in self.jobs.iterdir():
             state = self.state(job.name).get("state", "?")
             counts[state] = counts.get(state, 0) + 1
+            if state == QUEUED:
+                queued.append(job.name)
         return {
             "stage": "worker",
             "worker_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -663,6 +698,7 @@ class Worker:
             "disks": _disks(),
             "running": dict(self.running),
             "jobs": counts,
+            "queued_keys": sorted(queued),
         }
 
 
@@ -782,6 +818,17 @@ def make_handler(worker: Worker, token: str, on_update) -> type[BaseHTTPRequestH
                 self._send(200, {"updated": expected})
                 on_update()
                 return
+            self._send(404, {"error": "unknown path"})
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            if not self._authorised():
+                return
+            parts = [p for p in self.path.split("/") if p]
+            if len(parts) == 2 and parts[0] == "jobs":
+                state = worker.cancel(parts[1])
+                if state is None:
+                    return self._send(404, {"error": "no such job"})
+                return self._send(200, {"key": parts[1], **state})
             self._send(404, {"error": "unknown path"})
 
         def do_POST(self) -> None:  # noqa: N802
