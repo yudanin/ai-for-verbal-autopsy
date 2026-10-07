@@ -342,6 +342,25 @@ its own. The smoke tests of 2026-10-05 are in [pipelines.md](pipelines.md) under
 The tests run everything but the GPU trainer through the real worker on the CPU with a stand-in
 trainer (`--trainer fake`).
 
+### P3.2 and P3.3 — the questionnaire alone, prompted and fine-tuned
+
+P3.2 is P6.2.1 without the narrative and runs on the same serving pod; P3.3 is P6.3 without the
+narrative and runs on the training pod (cards: [cards/P3.2.md](cards/P3.2.md),
+[cards/P3.3.md](cards/P3.3.md)). P3.2's prompt, `prompts/p3_2_v1.txt`, is not frozen yet: run the
+five-record smoke test first, then freeze it.
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --arm p3.2 --data "$DATA" --label-space phmrc_adult_gs34 --codebook "$CODEBOOK" --n 5
+```
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli run p3.2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --codebook "$CODEBOOK" --results "$RESULTS" --llm gemma4-26b-a4b
+```
+
+```bash
+cd "$WT" && ./.venv/bin/python -m va.cli run p3.3 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --codebook "$CODEBOOK" --results "$RESULTS"
+```
+
 ## Seeing the results
 
 In the terminal, for every arm in the store:

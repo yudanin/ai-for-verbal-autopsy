@@ -380,6 +380,27 @@ class LoraFusion(LoraClassifier):
     )
 
 
+class LoraStructured(LoraClassifier):
+    """P3.3: Gemma 4, LoRA-tuned on the demographics and the full questionnaire (V3), with no
+    narrative, and a classification layer. P6.3 without the narrative (docs/decisions.md
+    ``p3-2-p3-3-arms``). Makes no out-of-fold set; never the H1 comparator."""
+
+    id = "P3.3"
+    version = "0.1.0"
+    template = "p3.3-v3-v1"
+    inputs = "demographics (age, sex, site) and every coded question with its answer (rule V3)"
+    no_text = "none: every record has a questionnaire, so every record is read"
+    capabilities = Capabilities(
+        trains=True,
+        is_conventional=False,
+        consumes=frozenset({STRUCTURED}),
+        makes_oof=False,
+        notes="Fine-tuned questionnaire classifier: P6.2.1's V3 text without the narrative, "
+        "Gemma 4 with 16-bit LoRA and a classification layer. Secondary A3, never the H1 "
+        "comparator.",
+    )
+
+
 # -- text sets -----------------------------------------------------------------------------------
 
 
@@ -413,7 +434,28 @@ def fusion_texts(dataset: Any, ids: Sequence[str], verbaliser: Verbaliser) -> Te
     return TextSet(template, texts)
 
 
+def structured_texts(dataset: Any, ids: Sequence[str], verbaliser: Verbaliser) -> TextSet:
+    """P3.3's text set: P6.2.1's user message under V3 without the narrative, for every record."""
+    if verbaliser.rule != FULL:
+        raise PipelineError(f"P3.3 reads rule {FULL} (p3-2-p3-3-arms), not {verbaliser.rule}")
+    records = dataset.subset(ids).records
+    texts = {
+        record.record_id: verbaliser.render(
+            record.answers,
+            narrative=None,
+            sex=record.sex,
+            age_years=record.age_years,
+            site=record.site,
+            include_narrative=False,
+        )
+        for record in records
+    }
+    return TextSet(f"{LoraStructured.template}+{verbaliser.hash}", texts)
+
+
 __all__ = [
+    "LoraStructured",
+    "structured_texts",
     "HEAD",
     "LoraClassifier",
     "LoraFusion",

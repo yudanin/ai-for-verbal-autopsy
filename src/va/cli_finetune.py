@@ -36,8 +36,10 @@ from va.pipelines.p4_2_lora import (
     LoraClassifier,
     LoraFusion,
     LoraNarrative,
+    LoraStructured,
     fusion_texts,
     narrative_texts,
+    structured_texts,
 )
 from va.report import FINETUNE_RECORD
 from va.store import save_arm_run
@@ -45,11 +47,11 @@ from va.verbalize import FULL, VerbaliseError, Verbaliser, read_question_texts
 
 #: Default maximum sequence lengths, from the measured Gemma 4 token counts: narratives run to
 #: about 600 tokens; demographics, V3 questionnaire and narrative to about 2,800.
-DEFAULT_MAX_SEQ_LEN = {"p4.2": 1024, "p6.3": 3584}
+DEFAULT_MAX_SEQ_LEN = {"p4.2": 1024, "p6.3": 3584, "p3.3": 3584}
 
 #: The timing gates proposed for docs/pipelines.md §5 (open: ``finetune-timing-gates``): drop to
 #: two candidates if one fit takes longer than this many H100-hours.
-PROPOSED_GATE_HOURS = {"p4.2": 1.0, "p6.3": 6.0}
+PROPOSED_GATE_HOURS = {"p4.2": 1.0, "p6.3": 6.0, "p3.3": 6.0}
 
 
 def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAction) -> None:
@@ -63,6 +65,11 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
         help="P6.3: Gemma 4, LoRA-tuned on the V3 questionnaire and the narrative (no OOF set)",
     )
     _common(p63, arm="p6.3")
+    p33 = run_sub.add_parser(
+        "p3.3",
+        help="P3.3: Gemma 4, LoRA-tuned on the V3 questionnaire alone (no narrative, no OOF set)",
+    )
+    _common(p33, arm="p3.3")
 
     finetune = sub.add_parser("finetune", help="the training pod behind P4.2 and P6.3")
     finetune_sub = finetune.add_subparsers(dest="finetune_command", required=True)
@@ -78,7 +85,7 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
         help="the timing gate: one real fit (P4.2) or a few hundred steps (P6.3) on one split",
     )
     _common(smoke, arm=None, results=False)
-    smoke.add_argument("--arm", choices=["p4.2", "p6.3"], required=True)
+    smoke.add_argument("--arm", choices=["p4.2", "p6.3", "p3.3"], required=True)
     smoke.add_argument(
         "--max-steps",
         type=int,
@@ -98,8 +105,8 @@ def _common(parser: argparse.ArgumentParser, *, arm: str | None, results: bool =
         )
     parser.add_argument(
         "--codebook",
-        required=arm == "p6.3",
-        help="the data file's codebook; P6.3 reads the question texts from it",
+        required=arm in ("p6.3", "p3.3"),
+        help="the data file's codebook; P6.3 and P3.3 read the question texts from it",
     )
     parser.add_argument(
         "--max-seq-len",
@@ -129,7 +136,7 @@ def _common(parser: argparse.ArgumentParser, *, arm: str | None, results: bool =
 
 def dispatch(args: argparse.Namespace, progress: Callable[[str], None]) -> int | None:
     """Run the command the arguments name, or ``None`` when they name another command."""
-    if args.command == "run" and args.arm in ("p4.2", "p6.3"):
+    if args.command == "run" and args.arm in ("p4.2", "p6.3", "p3.3"):
         return run_finetuned(args, progress)
     if args.command == "finetune" and args.finetune_command == "pod-settings":
         print("\n".join(pod_settings(args.gpus)))
@@ -169,6 +176,8 @@ def _texts(arm: str, dataset: Any, codebook: str | None):
     if arm == "p4.2":
         return narrative_texts(dataset, ids)
     verbaliser = Verbaliser(FULL, tuple(dataset.questions), read_question_texts(codebook))
+    if arm == "p3.3":
+        return structured_texts(dataset, ids, verbaliser)
     return fusion_texts(dataset, ids, verbaliser)
 
 
@@ -198,7 +207,12 @@ def run_finetuned(args: argparse.Namespace, progress: Callable[[str], None]) -> 
     if space is None:
         return 2
     arm_name = args.arm
-    cls: type[LoraClassifier] = LoraNarrative if arm_name == "p4.2" else LoraFusion
+    classes: dict[str, type[LoraClassifier]] = {
+        "p4.2": LoraNarrative,
+        "p6.3": LoraFusion,
+        "p3.3": LoraStructured,
+    }
+    cls = classes[arm_name]
     made: list[LoraClassifier] = []
     health: dict[str, Any] | None = None
     try:

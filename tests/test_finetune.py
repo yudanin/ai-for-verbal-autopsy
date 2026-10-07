@@ -40,7 +40,14 @@ from va.folds import FoldConfig, build_folds, write_folds
 from va.ingest import load_dataset
 from va.labels import get_label_space
 from va.pipelines.base import NARRATIVE, Capabilities
-from va.pipelines.p4_2_lora import LoraFusion, LoraNarrative, fusion_texts, narrative_texts
+from va.pipelines.p4_2_lora import (
+    LoraFusion,
+    LoraNarrative,
+    LoraStructured,
+    fusion_texts,
+    narrative_texts,
+    structured_texts,
+)
 from va.policy import ANSWER_ALWAYS
 from va.score import pick_comparators
 from va.store import load_arm_run, save_arm_run
@@ -255,6 +262,31 @@ def test_p6_3_reads_the_v3_text_and_makes_no_out_of_fold_set(worker, tmp_path, d
         pick_comparators({"P6.3": back}, dataset.truth, SPACE)
 
 
+# -- P3.3 ----------------------------------------------------------------------------------------
+
+
+def test_p3_3_reads_the_v3_questionnaire_without_the_narrative_and_makes_no_oof(
+    worker, tmp_path, dataset, assignment
+):
+    verbaliser = Verbaliser(FULL, tuple(dataset.questions), TEXTS)
+    texts = structured_texts(dataset, dataset.labelled_ids, verbaliser)
+    assert len(texts.texts) == len(dataset.labelled_ids)
+    assert all(
+        t.startswith("DEMOGRAPHICS:") and "NARRATIVE" not in t and "narrative" not in t.lower()
+        for t in texts.texts.values()
+    )
+    with pytest.raises(Exception, match="V3"):
+        structured_texts(
+            dataset, dataset.labelled_ids, Verbaliser(POSITIVES_ONLY, verbaliser.questions, TEXTS)
+        )
+    runner = _runner(worker, tmp_path)
+    made: list = []
+    run = run_arm(_maker(LoraStructured, runner, texts, made), dataset, assignment)
+    assert made[0].id == "P3.3" and run.oof == ()
+    assert runner.stats.jobs == assignment.config.n_outer * (4 + 1) + 5
+    assert made[0].config()["template"].startswith("p3.3-v3-v1+")
+
+
 # -- the bootstrap and the pod settings ------------------------------------------------------------
 
 
@@ -337,10 +369,11 @@ def test_va_run_p4_2_and_p6_3_store_their_runs_and_records(worker, tmp_path, mon
     common += ["--codebook", str(codebook), "--cache", str(tmp_path / "cache")]
     common += ["--trainer", "fake", "--poll", "0.05"]
     results = tmp_path / "results"
-    for arm in ("p4.2", "p6.3"):
+    for arm in ("p4.2", "p6.3", "p3.3"):
         assert main(["run", arm, *common, "--results", str(results)]) == 0
     printed = capsys.readouterr().out
     assert "stored P4.2 in" in printed and "stored P6.3 in" in printed
+    assert "stored P3.3 in" in printed
     [record_path] = results.glob("P4.2/*/*/finetune.json")
     record = json.loads(record_path.read_text(encoding="utf-8"))
     assert record["config"]["head"].startswith("a linear classification layer")
@@ -350,10 +383,12 @@ def test_va_run_p4_2_and_p6_3_store_their_runs_and_records(worker, tmp_path, mon
     assert log["fits"][0]["chosen"]["family"] == "lora"
     # The searches queued up front were the fits' own: no job ran twice on the pod.
     n_outer = 3
-    expected = n_outer * (4 + 2 + 1) + 5 + n_outer * (4 + 1) + 5  # P4.2, then P6.3
+    expected = n_outer * (4 + 2 + 1) + 5 + 2 * (n_outer * (4 + 1) + 5)  # P4.2, P6.3, P3.3
     assert HttpTrainer(worker, TOKEN).health()["jobs"] == {"done": expected}
     [p63] = results.glob("P6.3/*/*/run.json")
     assert json.loads(p63.read_text(encoding="utf-8"))["n_oof"] == 0
+    [p33] = results.glob("P3.3/*/*/run.json")
+    assert json.loads(p33.read_text(encoding="utf-8"))["n_oof"] == 0
 
     # The scores read both runs; P6.3 says it has no out-of-fold set.
     assert (

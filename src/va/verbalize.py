@@ -268,18 +268,22 @@ class Verbaliser:
         sex: str,
         age_years: float | None,
         site: str,
+        include_narrative: bool = True,
     ) -> str:
-        """The user message for one record: demographics, questionnaire, narrative."""
+        """The user message for one record: demographics, questionnaire, narrative.
+
+        ``include_narrative=False`` leaves the narrative out altogether, with no line saying it
+        is missing: the questionnaire-only arms (P3.2, P3.3) must not hint that one exists.
+        """
         if len(answers) != len(self.questions):
             raise VerbaliseError(f"{len(answers)} answers for {len(self.questions)} questions")
-        return "\n".join(
-            [
-                demographics_line(sex=sex, age_years=age_years, site=site),
-                self.questionnaire(answers),
-                "NARRATIVE:",
-                narrative_text(narrative),
-            ]
-        )
+        parts = [
+            demographics_line(sex=sex, age_years=age_years, site=site),
+            self.questionnaire(answers),
+        ]
+        if include_narrative:
+            parts += ["NARRATIVE:", narrative_text(narrative)]
+        return "\n".join(parts)
 
     def questionnaire(self, answers: Sequence[str]) -> str:
         """The QUESTIONNAIRE block for one record's answers, under this rule."""
@@ -622,7 +626,7 @@ SAMPLE_RECORD: dict[str, Any] = {
 }
 
 
-def sample_prompt(verbaliser: Verbaliser) -> str:
+def sample_prompt(verbaliser: Verbaliser, *, include_narrative: bool = True) -> str:
     """The user message for :data:`SAMPLE_RECORD` under this rule: fabricated data only."""
     answers = [
         "yes"
@@ -638,4 +642,5 @@ def sample_prompt(verbaliser: Verbaliser) -> str:
         sex=SAMPLE_RECORD["sex"],
         age_years=SAMPLE_RECORD["age_years"],
         site=SAMPLE_RECORD["site"],
+        include_narrative=include_narrative,
     )

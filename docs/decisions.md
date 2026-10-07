@@ -33,7 +33,6 @@ they are touched; nothing is restated from memory.
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
 | `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6. Smoke tests 2026-10-05, one H100: P4.2 about 2,000 training tokens/s, 0.14 H100-hours for a 3-epoch fit; P6.3 about 4,900 tokens/s, 1.0 H100-hour; both within, before about 12 minutes of loading per job |
-| `p3-2-p3-3-arm-label` | Which arm P3.2 and P3.3 belong to | Proposed 2026-10-06: A3, secondary. Arms are defined by input (A3 questionnaire, A4 narrative, A6 both), with P4.2 (fine-tuned narrative) already A4 secondary and P6.2 (prompted, both inputs) A6 rather than A5. Either way they stay out of the H1 comparator (`p3-2-p3-3-arms`) |
 
 ---
 
@@ -58,7 +57,18 @@ plan would change the test, so P3.2 and P3.3 are excluded from the comparator pi
 A6 selection constraint, and a test enforces it. What they answer: P3.2 against P6.2.1 and P3.3
 against P6.3 measure what the narrative adds, prompted and fine-tuned; P3.3 against P3 sets a
 fine-tuned LLM against XGBoost on the same questionnaire. Cards: `docs/cards/P3.2.md`,
-`docs/cards/P3.3.md`. Their arm label is open (`p3-2-p3-3-arm-label`).
+`docs/cards/P3.3.md`.
+
+**Arm: A3, secondary** (Michael, 2026-10-06). Arms are defined by input — A3 the questionnaire, A4
+the narrative, A6 both — as for P4.2 (fine-tuned narrative, A4 secondary) and P6.2 (prompted, both
+inputs, A6 rather than A5).
+
+**Built 2026-10-06.** P3.2 is `StructuredPrompted` (`va/pipelines/p6_2_fusion.py`), P6.2.1's
+class with no narrative field: it refuses a prompt that has one, and its user message never
+mentions a narrative. Its prompt, `prompts/p3_2_v1.txt`, is prompt v2 for P6.2 with the narrative
+removed (a test holds the rest word for word), not frozen. P3.3 is `LoraStructured`
+(`va/pipelines/p4_2_lora.py`). The prompt loader now accepts a user section with `{narrative}` or
+`{questionnaire}`; P5 checks for the narrative field itself.
 
 ### `finetune-stop-on-loss` — the search's epoch count is chosen on validation loss, not agreement
 

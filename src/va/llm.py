@@ -218,8 +218,9 @@ def load_prompt(
 
     The file has ``[system]`` and ``[user]`` sections and an optional ``[answer]`` section; lines
     starting with ``#`` are notes and are not part of the prompt. The user section must contain
-    ``{narrative}``; nothing else is filled there, so no record enters the hash. The version is
-    the file's stem (``p5_v1``).
+    ``{narrative}`` or ``{questionnaire}`` (each arm checks the fields it needs: P5 the narrative,
+    P6.2 both, P3.2 the questionnaire and not the narrative); nothing is filled there at load, so
+    no record enters the hash. The version is the file's stem (``p5_v1``).
 
     ``{cause_list}`` on a line of its own becomes one cause per line (v1); after other text on
     the line it becomes one line, the causes separated by semicolons (LA-VA's form). The
@@ -245,8 +246,10 @@ def load_prompt(
         raise LLMError(f"{path} needs a [system] and a [user] section")
     system = "\n".join(sections["system"]).strip()
     user = "\n".join(sections["user"]).strip()
-    if "{narrative}" not in user:
-        raise LLMError(f"{path}: the [user] section must contain {{narrative}}")
+    if "{narrative}" not in user and "{questionnaire}" not in user:
+        raise LLMError(
+            f"{path}: the [user] section must contain {{narrative}} or {{questionnaire}}"
+        )
     if "{cause_list}" not in system:
         raise LLMError(f"{path}: the [system] section must contain {{cause_list}}")
     tokens = list(redaction_tokens)
