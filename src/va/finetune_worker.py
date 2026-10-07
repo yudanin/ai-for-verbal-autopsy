@@ -589,10 +589,14 @@ class Worker:
                 _write_json(job / "state.json", {"state": QUEUED, "at": time.time()})
 
     def state(self, key: str) -> dict[str, Any]:
+        """A job's state. A job this worker is running is RUNNING whatever its file says: the
+        file can read back stale on a network store (/workspace on RunPod, seen 2026-10-07,
+        when two running jobs read as queued)."""
         path = self.jobs / key / "state.json"
-        if not path.exists():
-            return {}
-        return json.loads(path.read_text(encoding="utf-8"))
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if key in getattr(self, "running", {}).values() and state.get("state") != FAILED:
+            state = {**state, "state": RUNNING}
+        return state
 
     def submit(self, spec: dict[str, Any]) -> tuple[str, str]:
         check_spec(spec)
@@ -610,7 +614,10 @@ class Worker:
 
     def next_job(self) -> str | None:
         queued = []
+        active = set(self.running.values())
         for job in self.jobs.iterdir():
+            if job.name in active:  # never start a job that is already running
+                continue
             state = self.state(job.name)
             if state.get("state") == QUEUED:
                 queued.append((state.get("at", 0), job.name))

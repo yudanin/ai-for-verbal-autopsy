@@ -469,3 +469,17 @@ def test_va_finetune_smoke_reports_speed_adapters_and_the_gate(
         assert main(["finetune", "smoke", "--arm", arm, *common]) == 0
     out = capsys.readouterr().out
     assert "adapters on the expert layers" in out and "timing gate (proposed" in out
+
+
+def test_a_running_job_is_never_started_twice_even_if_its_file_reads_queued(tmp_path):
+    from va.finetune_worker import QUEUED, RUNNING, Worker, _write_json
+
+    worker = Worker(tmp_path / "pod", slots=2)
+    for key in ("a" * 32, "b" * 32):
+        (worker.jobs / key).mkdir()
+        _write_json(worker.jobs / key / "state.json", {"state": QUEUED, "at": 1.0})
+    worker.running[0] = "a" * 32  # running, but its file reads stale: queued
+    assert worker.state("a" * 32)["state"] == RUNNING
+    assert worker.next_job() == "b" * 32
+    worker.running[1] = "b" * 32
+    assert worker.next_job() is None
