@@ -346,8 +346,8 @@ trainer (`--trainer fake`).
 
 P3.2 is P6.2.1 without the narrative and runs on the same serving pod; P3.3 is P6.3 without the
 narrative and runs on the training pod (cards: [cards/P3.2.md](cards/P3.2.md),
-[cards/P3.3.md](cards/P3.3.md)). P3.2's prompt, `prompts/p3_2_v1.txt`, is not frozen yet: run the
-five-record smoke test first, then freeze it.
+[cards/P3.3.md](cards/P3.3.md)). P3.2's prompt, `prompts/p3_2_v1.txt`, was frozen on 2026-10-06 after the
+five-record smoke test (`p3-2-prompt-frozen`).
 
 ```bash
 cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --arm p3.2 --data "$DATA" --label-space phmrc_adult_gs34 --codebook "$CODEBOOK" --n 5

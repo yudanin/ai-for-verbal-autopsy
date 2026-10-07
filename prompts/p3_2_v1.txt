@@ -1,10 +1,9 @@
-# P3.2 prompt v1 — PROPOSED, not frozen (docs/decisions.md, p3-2-p3-3-arms). Prompt v2 for P6.2
+# P3.2 prompt v1 — FROZEN 2026-10-06 (docs/decisions.md, p3-2-prompt-frozen); hash 9be693cb4e0505c9
+# with the phmrc_adult_gs34 causes. Do not edit; a change is a v2 of this prompt. Prompt v2 for P6.2
 # (prompts/p6_2_v2.txt, frozen 2026-10-02) with every reference to the narrative removed: the
 # INPUTS paragraph, the example's narrative line and the user message's narrative field. All
-# other text is v2's, and a test holds them together. Freeze after a five-record mechanical smoke
-# test, before any full run; a change after the freeze is a v2 of this prompt. Lines starting
-# with "#" are notes and are not part of the prompt. The [answer] section names the JSON fields
-# the server enforces, in order.
+# other text is v2's, and a test holds them together. Lines starting with "#" are notes and are
+# not part of the prompt. The [answer] section names the JSON fields the server enforces, in order.
 [system]
 You are an experienced verbal-autopsy coder with medical training, assigning the cause of adult deaths.
 

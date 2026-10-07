@@ -38,6 +38,15 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `p3-2-prompt-frozen` — P3.2's prompt is frozen before any full run
+
+**2026-10-06.** `prompts/p3_2_v1.txt`, hash `9be693cb4e0505c9` with the `phmrc_adult_gs34` causes,
+frozen after the five-record mechanical smoke test on Gemma 4 (pinned revision, vLLM 0.30.0):
+under V1 and V3, 10 of 10 answers in the server-enforced format, none failed or retried; about
+2,020 prompt tokens a record under V1 and 3,500 under V3. No score was read. The prompt is prompt
+v2 for P6.2 without the narrative (`p3-2-p3-3-arms`); a change from here is a v2 of this prompt.
+Decoding is P6.2's (temperature 0, seed 0), thinking off.
+
 ### `p3-2-p3-3-arms` — P3.2 and P3.3: the questionnaire alone, prompted and fine-tuned; secondary, never the comparator
 
 **2026-10-06.** Michael added two pipelines that complete the design's input × method grid (the
