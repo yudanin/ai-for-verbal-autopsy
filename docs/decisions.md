@@ -33,10 +33,32 @@ they are touched; nothing is restated from memory.
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
 | `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6. Smoke tests 2026-10-05, one H100: P4.2 about 2,000 training tokens/s, 0.14 H100-hours for a 3-epoch fit; P6.3 about 4,900 tokens/s, 1.0 H100-hour; both within, before about 12 minutes of loading per job |
+| `p3-2-p3-3-arm-label` | Which arm P3.2 and P3.3 belong to | Proposed 2026-10-06: A3, secondary. Arms are defined by input (A3 questionnaire, A4 narrative, A6 both), with P4.2 (fine-tuned narrative) already A4 secondary and P6.2 (prompted, both inputs) A6 rather than A5. Either way they stay out of the H1 comparator (`p3-2-p3-3-arms`) |
 
 ---
 
 ## Taken
+
+### `p3-2-p3-3-arms` — P3.2 and P3.3: the questionnaire alone, prompted and fine-tuned; secondary, never the comparator
+
+**2026-10-06.** Michael added two pipelines that complete the design's input × method grid (the
+questionnaire alone, through an LLM):
+
+- **P3.2, questionnaire with a prompted LLM.** P6.2.1 without the narrative: demographics and the
+  coded questionnaire under rules V1 and V3, the rule chosen inside each fit as in P6.2.1, on
+  Ministral 3 14B, MedGemma 27B and Gemma 4 26B-A4B, **no reasoning** (thinking off). Its prompt is
+  prompt v2 with the narrative removed, a new file frozen before any full run.
+- **P3.3, questionnaire with a LoRA-tuned LLM.** P6.3 without the narrative: Gemma 4, 16-bit LoRA,
+  the classification layer, rule **V3**, **30 fits, no out-of-fold set** (`p6-3-no-oof`'s
+  reasoning), the same search and stopping rule as P4.2 and P6.3.
+
+**Both are secondary and are never the comparator.** H1 compares the A6 arms with the best of
+A1–A3, and that set is pre-registered as P1, P2 and P3 (P3.1). Admitting arms added after the
+plan would change the test, so P3.2 and P3.3 are excluded from the comparator pick and from the
+A6 selection constraint, and a test enforces it. What they answer: P3.2 against P6.2.1 and P3.3
+against P6.3 measure what the narrative adds, prompted and fine-tuned; P3.3 against P3 sets a
+fine-tuned LLM against XGBoost on the same questionnaire. Cards: `docs/cards/P3.2.md`,
+`docs/cards/P3.3.md`. Their arm label is open (`p3-2-p3-3-arm-label`).
 
 ### `finetune-stop-on-loss` — the search's epoch count is chosen on validation loss, not agreement
 

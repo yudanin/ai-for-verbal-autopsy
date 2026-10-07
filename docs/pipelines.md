@@ -15,6 +15,8 @@ Engines:
 | P1: InterVA | A1 | Structured | InterVA-5 via openVA, anchor-study settings; emits full probability vectors | InterVA-5 re-run through harness |
 | P2: InSilicoVA | A2 | Structured | InSilicoVA-v1.4, same settings; full probability vectors | InSilicoVA re-run through harness |
 | P3: Structured supervised | A3 | Structured | Penalised multinomial / RF / XGBoost / small NN on coded responses; choose best | Supervised learned baseline |
+| P3.2: Structured with prompted LLM | A3 (secondary, never the H1 comparator; arm label proposed) | Structured | P6.2.1 without the narrative: demographics and the coded questionnaire (V1 or V3, chosen per fit) in one prompt to Ministral, MedGemma and Gemma 4, no reasoning. Card: [cards/P3.2.md](cards/P3.2.md) | Prompted LLM on the questionnaire |
+| P3.3: Structured with LoRA-tuned LLM | A3 (secondary, never the H1 comparator; arm label proposed) | Structured | P6.3 without the narrative: Gemma 4, 16-bit LoRA, classification layer, V3, 30 fits, no out-of-fold set. Card: [cards/P3.3.md](cards/P3.3.md) | Fine-tuned questionnaire classifier |
 | P4.1: Frozen embedding + classifier | A4 (primary) | Narrative | Frozen e5-large-v2 embeddings + a classifier chosen by random search among four families (see P4.1 below) | Embedding classifier |
 | P4.2: LoRA-tuned LLM classifier | A4 (secondary, capped search) | Narrative | Gemma 4 26B-A4B with 16-bit LoRA through Unsloth, a classification layer over the cause list (see P4.2 and P6.3 below) | Fine-tuned narrative classifier |
 | P5: Prompted LLM | A5 | Narrative | Locked prompt, pinned version, fixed decoding. Two backends behind one interface: hosted and local | Prompted LLM, locked and pinned |
