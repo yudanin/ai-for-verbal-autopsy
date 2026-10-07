@@ -161,3 +161,31 @@ def test_p5_refuses_a_prompt_without_a_narrative_field(tmp_path):
             prompt=_prompt(tmp_path, narrative=False),
             cache=AnswerCache(tmp_path / "cache"),
         )
+
+
+def test_the_records_table_shows_p3_2_and_counts_every_record_as_asked(tmp_path, monkeypatch):
+    import va.cli_llm as cli_llm
+    import va.records as records_module
+    from va.cli import main
+    from va.records import record_tables
+
+    # The fixture's label space is not public; the public-data guard has its own tests.
+    monkeypatch.setattr(records_module, "check_records_allowed", lambda dataset: None)
+
+    backend = QuestionnaireBackend()
+    monkeypatch.setattr(cli_llm, "backend_from_env", lambda: backend)
+    data, folds, codebook = _cli_data(tmp_path)
+    results = tmp_path / "results"
+    args = ["run", "p3.2", "--data", str(data), "--label-space", SPACE.id, "--folds", str(folds)]
+    args += ["--codebook", str(codebook), "--cache", str(tmp_path / "cache")]
+    assert main([*args, "--results", str(results)]) == 0
+    dataset = load_dataset(data, SPACE)
+    tables = record_tables(
+        results, dataset, read_folds(folds), cache=AnswerCache(tmp_path / "cache")
+    )
+    [table] = [t for t in tables["runs"].values() if str(t.get("model_id", "")).startswith("P3.2")]
+    rows = table["rows"]
+    assert table["model_id"].startswith("P3.2")
+    # Records without a narrative were still asked: P3.2 never reads the narrative.
+    assert rows and all(row["status"] != "no narrative" for row in rows)
+    assert any(not row["narrative"] for row in rows)  # the fixture has records without one

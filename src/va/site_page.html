@@ -1162,6 +1162,9 @@ function recordsSection(run) {
   });
   return section("Records",
     el("p", { class: "muted" }, "Every labelled record this run scored, with the narrative, the model's answer and its reasoning. Record-level data: on this site only because the PHMRC data is public, and only behind the code."),
+    run.llm && run.llm.inputs && !/narrative/.test(run.llm.inputs)
+      ? el("p", { class: "muted" }, "This pipeline never read the narrative: the model saw the demographics and the questionnaire only. The narrative is shown for reference.")
+      : null,
     el("div", {}, button), status, holder);
 }
 

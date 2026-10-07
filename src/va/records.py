@@ -35,8 +35,8 @@ from va.store import find_arm_runs, load_arm_run
 RECORDS_FORMAT = "va-records-1"
 
 #: The arms whose answers the table can show: the prompted arms, on any model (``P5-<model>``,
-#: ``P6.2.1-<model>``, ``P6.2.2-<model>``, and the untagged ids of earlier runs).
-PROMPTED_PREFIXES = ("P5", "P6.2.1", "P6.2.2")
+#: ``P6.2.1-<model>``, ``P6.2.2-<model>``, ``P3.2-<model>``, and the untagged ids of earlier runs).
+PROMPTED_PREFIXES = ("P5", "P6.2.1", "P6.2.2", "P3.2")
 
 
 def is_prompted_arm(model_id: str) -> bool:
@@ -118,6 +118,8 @@ def record_table(
     prompt_hash = (config.get("prompt") or {}).get("hash", "")
     by_id = {record.record_id: record for record in dataset.records}
     causes = label_space.causes
+    # P3.2 never reads the narrative, so a record without one was still asked.
+    reads_narrative = "narrative" in str(config.get("inputs") or "narrative")
 
     scored = [(f"outer-{k}", f"outer-{k}", predictions) for k, predictions in enumerate(run.outer)]
     if run.holdout is not None:
@@ -140,7 +142,15 @@ def record_table(
                 # A thinking run's answers are cached under their own key (CacheKey.mode).
                 mode="thinking" if thinking_mode(config.get("request_extra")) == "on" else "",
             )
-            row = _row(record, fold_id, predictions.probs[i], causes, cache.get(key), label_space)
+            row = _row(
+                record,
+                fold_id,
+                predictions.probs[i],
+                causes,
+                cache.get(key),
+                label_space,
+                reads_narrative=reads_narrative,
+            )
             if rule_hashes:
                 row["rule"] = chosen_by_fit.get(fit_id)
             rows.append(row)
@@ -154,7 +164,9 @@ def record_table(
     }
 
 
-def _row(record, fold_id, probs, causes, cached, label_space) -> dict[str, Any]:
+def _row(
+    record, fold_id, probs, causes, cached, label_space, *, reads_narrative: bool = True
+) -> dict[str, Any]:
     narrative = (record.narrative or "").strip()
     listed = [
         {"cause": causes[j], "probability": round(float(probs[j]), 4)}
@@ -162,7 +174,9 @@ def _row(record, fold_id, probs, causes, cached, label_space) -> dict[str, Any]:
         if probs[j] > 0
     ]
     uniform = bool(np.allclose(probs, 1.0 / len(label_space)))
-    status, retried, rationale, reasoning = _answer_text(narrative, cached, causes, uniform)
+    status, retried, rationale, reasoning = _answer_text(
+        narrative if reads_narrative else "asked", cached, causes, uniform
+    )
     if uniform:
         # A uniform vector is the fallback, not an answer: nothing is listed and nothing is
         # the model's cause, whatever argmax would say.
