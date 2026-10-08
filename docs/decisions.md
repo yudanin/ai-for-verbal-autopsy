@@ -39,6 +39,16 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `hosted-llm-phmrc` — Claude may run on the public PHMRC data now; RHSP still waits
+
+**2026-10-08.** Michael's decision, while reviewing PR #11 (the hosted backend). The hosted
+backend (`AnthropicBackend`, Claude Opus 5.5 and Fable 5.1) may send PHMRC records to Anthropic's
+API now: PHMRC is public data, and the open RHSP ruling (`rhsp-processing-environment`) is about
+RHSP's narratives. For any label space that is not public, the backend stays off until RHSP
+rules. The gate should follow the label space (the list `records.py` keeps for the viewer's
+per-record tables), not a single environment switch. Nothing has run yet: no Anthropic key is
+configured, and PR #11 needs the fixes listed in its review before a real run.
+
 ### `holdout-confirmation-set` — the PHMRC holdout is a confirmation set; choices are made on the pooled outer folds
 
 **2026-10-08.** Michael's decision, in reply to the argument that showing holdout scores in the
