@@ -17,7 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from va.contract import PredictionSet, Provenance, Stage, validate
-from va.cv import POOLED_FOLD_ID, ArmRun, RunError, pool_outer
+from va.cv import POOLED_FOLD_ID, ArmRun, RunError, oof_sets, pool_outer
 from va.labels import LabelSpace
 from va.metrics import ArmReport, evaluate
 from va.metrics.agreement import individual_agreement
@@ -83,6 +83,8 @@ def pick_comparators(
     if not candidates:
         raise RunError("there is no comparator candidate")
     runs = list(candidates.items())
+    for _, run in runs:
+        oof_sets(run)  # an arm without out-of-fold sets cannot be a comparator
     if (
         len({run.fold_scheme_hash for _, run in runs}) != 1
         or len({len(r.oof) for _, r in runs}) != 1

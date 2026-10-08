@@ -155,7 +155,12 @@ def summarize_run(
         else []
     )
     llm = _llm_record(Path(directory))
-    engine = None if llm else _engine_record(Path(directory) / f"{run.model_id.lower()}.json")
+    finetune = _finetune_record(Path(directory))
+    engine = (
+        None
+        if llm or finetune
+        else _engine_record(Path(directory) / f"{run.model_id.lower()}.json")
+    )
     return {
         "model_id": run.model_id,
         "model_version": provenance.model_version,
@@ -188,6 +193,7 @@ def summarize_run(
         ],
         "engine": engine,
         "llm": llm,
+        "finetune": finetune,
     }
 
 
@@ -260,6 +266,78 @@ def _llm_record(directory: Path) -> dict[str, Any] | None:
         },
         "seconds": log.get("seconds"),
         "repeatability": repeat,
+    }
+
+
+#: The run record a fine-tuned arm (P4.2, P6.3) writes beside its stored run.
+FINETUNE_RECORD = "finetune.json"
+
+#: What the summary keeps of a fine-tuned fit's job: aggregates and checksums, never a record.
+_FINETUNE_JOB_KEYS = (
+    "best_epoch",
+    "epochs_trained",
+    "epochs",
+    "train_tokens",
+    "wall_seconds",
+    "tokens_per_second",
+    "truncated",
+    "peak_memory_gb",
+    "gpu",
+    "adapter_sha256",
+)
+
+
+def _finetune_job(fit: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not fit:
+        return None
+    return {key: fit.get(key) for key in _FINETUNE_JOB_KEYS if key in fit}
+
+
+def _finetune_record(directory: Path) -> dict[str, Any] | None:
+    """A fine-tuned arm's run record, reduced to what a page may show: the model, the
+    framework, the classification layer, the settings, and per fit what the search found and
+    what each job cost. ``None`` for every other arm."""
+    path = directory / FINETUNE_RECORD
+    if not path.exists():
+        return None
+    log = json.loads(path.read_text(encoding="utf-8"))
+    config = log.get("config") or {}
+    return {
+        "model": config.get("model"),
+        "revision": config.get("revision"),
+        "framework": config.get("framework"),
+        "head": config.get("head"),
+        "inputs": config.get("inputs"),
+        "template": config.get("template"),
+        "settings": config.get("settings"),
+        "candidates": config.get("candidates"),
+        "selection": config.get("selection"),
+        "makes_oof": config.get("makes_oof"),
+        "no_text": config.get("no_text"),
+        "texts": log.get("texts"),
+        "pod": log.get("pod"),
+        "fits": [
+            {
+                "fold_id": fit.get("fold_id"),
+                "chosen": fit.get("chosen"),
+                "chosen_agreement": fit.get("chosen_agreement"),
+                "search": [
+                    {
+                        "name": s.get("name"),
+                        "agreement": s.get("agreement"),
+                        "best_epoch": s.get("best_epoch"),
+                        "job": _finetune_job(s.get("fit")),
+                    }
+                    for s in fit.get("search") or []
+                ],
+                "final": _finetune_job((fit.get("final") or {}).get("fit")),
+                "out_of_fold": [_finetune_job(job) for job in fit.get("out_of_fold") or []],
+                "seconds": fit.get("seconds"),
+            }
+            for fit in log.get("fits") or []
+        ],
+        "totals": log.get("totals"),
+        "seconds": log.get("seconds"),
     }
 
 

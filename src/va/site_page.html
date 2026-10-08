@@ -10,15 +10,37 @@
   --bg: #f7f7f4; --fg: #1c1c1a; --muted: #5e5e58; --card: #ffffff; --line: #e2e2dc;
   --accent: #2d5b8a; --accent-fg: #ffffff; --warn-bg: #fff3d1; --warn-fg: #634600;
   --good: #22764a; --bar: #2d5b8a; --error: #b3261e; --sel: #e4edf7;
+  /* The scatter's three input groups: validated all-pairs on the card (dataviz palette slots 1-3). */
+  --s-questionnaire: #2a78d6; --s-narrative: #eb6834; --s-both: #1baf7a; --s-other: #8a8a83;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #151514; --fg: #ebebe6; --muted: #a2a29b; --card: #1f1f1d; --line: #33332f;
     --accent: #8cb5e2; --accent-fg: #10243a; --warn-bg: #3b2f0e; --warn-fg: #f2d589;
     --good: #7fcf9f; --bar: #8cb5e2; --error: #f2958d; --sel: #22354a;
+    --s-questionnaire: #3987e5; --s-narrative: #d95926; --s-both: #199e70; --s-other: #8a8a83;
   }
 }
 * { box-sizing: border-box; }
+.scatter { margin: 8px 0 4px; }
+.scatter svg.plot { display: block; width: 100%; height: auto; overflow: visible; }
+.legend svg { flex: none; }
+.scatter .grid { stroke: var(--line); stroke-width: 1; }
+.scatter .tick { fill: var(--muted); font-size: 12px; }
+.scatter .axis-title { fill: var(--muted); font-size: 12px; }
+.scatter .ref { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+.scatter .dot { stroke: var(--card); stroke-width: 2; }
+.scatter .chance { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 1 4; stroke-linecap: round; }
+.scatter .chance-label { fill: var(--muted); font-size: 11px; }
+.scatter .ring { fill: none; stroke: var(--fg); stroke-width: 2; display: none; }
+.scatter g.selected .ring { display: inline; }
+.scatter .label { fill: var(--fg); font-size: 12px; }
+.scatter .hit { fill: transparent; cursor: pointer; }
+.scatter .hit:focus { outline: none; }
+.scatter g:focus-within .ring, .scatter g:hover .ring { display: inline; stroke: var(--muted); }
+.scatter g.selected:focus-within .ring, .scatter g.selected:hover .ring { stroke: var(--fg); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
 body {
   margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -88,6 +110,7 @@ a { color: var(--accent); }
 .pipeline ul { margin: 6px 0 0; padding-left: 20px; }
 .note { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin: 0 0 12px; }
 .note p { margin: 4px 0; font-size: .88rem; }
+.note ul { margin: 4px 0; padding-left: 20px; font-size: .88rem; }
 .info {
   display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px;
   margin-left: 5px; border: 1px solid var(--line); border-radius: 50%; color: var(--muted);
@@ -147,19 +170,23 @@ const FAMILY_NAMES = {
   xgboost: "XGBoost",
   mlp: "Small neural net (MLP)",
   verbalisation: "Verbalisation rule",
+  lora: "LoRA on Gemma 4 26B-A4B",
 };
 // What each pipeline is, from docs/pipelines.md.
 const PIPELINES = {
   "P1": { title: "InterVA", text: "InterVA through openVA, emitting full probability vectors. On WHO-instrument data it uses InterVA-5's built-in knowledge base and trains on nothing. On PHMRC data openVA has no such mode: it fits interVA_train on each fold's training records, so there the arm trains, while still selecting no configuration." },
   "P2": { title: "InSilicoVA", text: "InSilicoVA-v1.4 through openVA, also emitting full probability vectors, with the same two modes as P1: untrained on WHO-instrument data, fitted per fold on PHMRC data.", after: "InSilicoVA samples its answers, so every fit is checked for convergence and the run's engine record below says what each chain did." },
   "P3": { title: "Structured supervised", text: "A classifier on the coded responses. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
+  "P3.2": { title: "Questionnaire with a prompted LLM", text: "P6.2.1 without the narrative: the deceased's age, sex and site and the coded questionnaire — the same 166 openVA symptoms P3 reads — written as text under rule V1 (yes answers only) or V3 (every answer), in one prompt to the pinned model, with no reasoning. The rule is chosen inside each fit as in P6.2.1. A secondary pipeline added after the analysis plan; never the H1 comparator.", after: "Set against P6.2.1 on the same model, it shows what the narrative adds to a prompted model that already has the questions. The prompt, the rules and what each fit chose are under \"Prompted model\" and \"Selection in each fit\" below." },
+  "P3.3": { title: "Questionnaire with a LoRA-tuned LLM", text: "P6.3 without the narrative: Gemma 4 26B-A4B fine-tuned with 16-bit LoRA on the deceased's age, sex and site and every coded question with its answer (rule V3), with a classification layer over the cause list. The same capped search as P4.2 and P6.3; no out-of-fold set. It ran twice: with search fits stopped at 5 epochs, then at 10 (docs/decisions.md finetune-epoch-limit-10). The 10-epoch run was chosen on the pooled outer folds, and the confirmation set was read once, for it; both runs are in the run list. A secondary pipeline added after the analysis plan; never the H1 comparator.", after: "Set against P6.3 it shows what the narrative adds under fine-tuning, and against P3 a fine-tuned LLM against XGBoost on the same questionnaire. What each search found and what every job cost are under \"Fine-tuned model\" below." },
   "P4.1": { title: "Frozen embedding + classifier", text: "Embeddings of the narrative unchanged during training + classifier. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
-  "P4.2": { title: "LoRA-tuned LLM classifier", text: "A QLoRA fine-tune of the pinned local model, with the output held to the cause list." },
+  "P4.2": { title: "LoRA-tuned LLM classifier", text: "Gemma 4 26B-A4B (the checkpoint pinned for the prompted arms) fine-tuned on the narrative with 16-bit LoRA adapters through Unsloth. A classification layer over the cause list sits on the last token's hidden state, so one forward pass gives every cause's probability: there is no text to parse and no failed answer. The search is capped in advance: LoRA rank 8 or 16 by two learning rates, on one selection split, with early stopping; the chosen candidate's epoch count is reused by every later fit.", after: "Each fit ran on a rented GPU pod. What each search found, and what every job cost, are under \"Fine-tuned model\" below." },
   "P5": { title: "Prompted LLM", text: "A locked prompt on a pinned open-weight model with fixed decoding, reading the narrative only. It does not train, so every record is asked once; the server enforces the cause list on the answer.", after: "The prompt, the model, the decoding and what the run asked and got back are under \"Prompted model\" below. For public PHMRC data, the \"Records\" section shows every record with the narrative, the model's answer and its reasoning." },
   "P6.1": { title: "Learned fusion", text: "Out-of-fold probabilities into a meta-learner, or the embedding and the structured responses into one classifier." },
   "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
   "P6.2.1": { title: "Data-level LLM fusion (coded questionnaire)", text: "The harness's coded questionnaire — the same 166 openVA symptoms P3 reads — written as text under a pinned verbalisation rule, with the deceased's age, sex and site and the narrative, in one prompt to the pinned model. Two rules are pre-registered: V1 lists only the questions answered yes; V3 lists every question with its answer. The rule is chosen inside each fit by the A6 selection rule: highest agreement on the selection folds, among rules whose resampled CSMF accuracy is within 5 points of the comparator's.", after: "The prompt, the rules, a sample prompt filled with fabricated data, and what each fit chose are under \"Prompted model\" and \"Selection in each fit\" below." },
   "P6.2.2": { title: "Data-level LLM fusion (raw questionnaire)", text: "As P6.2.1, but from the raw PHMRC questionnaire answers — durations, categories and counts as the family gave them — rather than the binarised symptoms." },
+  "P6.3": { title: "Fine-tuned data-level fusion", text: "The trained counterpart of P6.2: Gemma 4 26B-A4B fine-tuned with 16-bit LoRA on what P6.2.1 writes under rule V3 — the deceased's age, sex and site, every coded question with its answer, and the narrative — with a classification layer over the cause list. Same capped search as P4.2. A secondary arm, outside the H1 family. It makes no out-of-fold set: nothing is trained on its outputs, and every reported figure reads the outer folds and the confirmation set.", after: "What each search found, and what every job cost, are under \"Fine-tuned model\" below." },
   "P7": { title: "Conventional + narrative ensemble", text: "The P1 and P2 probability vectors with the best narrative model, into a meta-learner." },
   "P0_null_uniform": { title: "Null: uniform", text: "The same probability for every cause. One of the two arms that must lose." },
   "P0_null_random": { title: "Null: random", text: "A random probability vector for each record, from a fixed seed. One of the two arms that must lose." },
@@ -199,7 +226,7 @@ const EXPLAIN_NOTE = [
   "Shuffling a question also breaks the questionnaire's skip logic: an answer can land on a record whose earlier answers would have skipped that question, and a record that answered nothing can become one that answered something. That is normal for this measure, and it is why the number says what the fit leaned on rather than what a real questionnaire without that question would give.",
 ];
 
-const FOLD_TIP = "The labelled records are cut into folds once, and every arm uses the same cut. Each outer fold is scored by a model that was fitted without it, so no record is scored by a model that saw it. Inside each outer fold, the inner folds choose the classifier. The holdout is a separate fifth of the records, scored once at the end. The hash names this exact cut, so runs can be compared.";
+const FOLD_TIP = "The labelled records are cut into folds once, and every arm uses the same cut. Each outer fold is scored by a model that was fitted without it, so no record is scored by a model that saw it. Inside each outer fold, the inner folds choose the classifier. The confirmation set (the harness's holdout) is a separate fifth of the records, scored by a model fitted on all the others. The hash names this exact cut, so runs can be compared.";
 const NO_NARRATIVE_TIP = "The rule for a labelled record whose narrative text is empty.";
 const NO_NARRATIVE_RULES = {
   "training-cause-frequencies": "The record gets the cause frequencies of the training records as its probability vector — the prior, with nothing read from that death. This arm reads only the narrative, so an empty narrative carries no information about the death.",
@@ -209,7 +236,7 @@ const ANCHOR_STUDY_URL = "https://doi.org/10.1371/journal.pgph.0006223";
 const ANCHOR_STUDY_CITATION = "Nabukalu D, et al. (2026). A comparison of verbal autopsy assignment methods to obtain adult cause-specific mortality in two longitudinal studies in Rakai and Kalungu districts of South Central, Uganda. PLOS Global Public Health. doi:10.1371/journal.pgph.0006223";
 const RESULT_TIPS = {
   "Scoring": "Which of the two scoring rules this row uses. Both rows score the same predictions.",
-  "Records": "Which records the row covers: the pooled outer folds, each scored by a model fitted without it, or the holdout, scored once at the end.",
+  "Records": "Which records the row covers: the pooled outer folds, each scored by a model fitted without it, or the confirmation set (the harness's holdout), scored by a model fitted on all the other records.",
   "n": "How many records the row covers.",
   "Agreement": "The share of records whose top cause is the physician's cause. An abstention counts as a disagreement. It is never called accuracy: physician coding is the reference, not a gold standard.",
   "Coverage": "The share of records the model answered. It is 1.000 when nothing abstains.",
@@ -222,9 +249,9 @@ const RESULT_TIPS = {
   "ECE": "Expected calibration error: the gap between the probability the model states for its top cause and how often that cause is right. Lower is better. The 0.4 cutoff only means something if this is small.",
 };
 const LLM_TIPS = {
-  "Fit": "Which model instance this row describes: one per outer fold, and the holdout model. Nothing is trained, so the instances differ only in which records they were asked about.",
+  "Fit": "Which model instance this row describes: one per outer fold, and the model for the confirmation set (holdout-model). Nothing is trained, so the instances differ only in which records they were asked about.",
   "Asked": "Records this instance needed an answer for. A record already answered under this configuration comes from the cache.",
-  "From cache": "Answers read back from the cache rather than asked of the model — the out-of-fold sets and the holdout re-use answers, so each record is asked once per configuration.",
+  "From cache": "Answers read back from the cache rather than asked of the model — the out-of-fold sets and the confirmation set re-use answers, so each record is asked once per configuration.",
   "Retried": "Answers cut off at the first token budget and asked again with the larger one.",
   "Failed": "Records with no complete answer after the retry: they got a uniform vector (docs/decisions.md, p5-prompt-v1).",
   "No narrative": "Records with no narrative: nothing to ask, a uniform vector.",
@@ -233,7 +260,7 @@ const LLM_TIPS = {
   "Minutes in backend": "Time the model server spent on this instance's requests, summed over requests (16 run at once, so the wall-clock is shorter).",
 };
 const RECORD_TIPS = {
-  "Record": "The record's id in the data file (newid in the PHMRC join), and the fold that scored it: an outer fold, or the holdout.",
+  "Record": "The record's id in the data file (newid in the PHMRC join), and the fold that scored it: an outer fold, or the confirmation set (shown as holdout).",
   "Narrative": "The narrative as the model saw it, with the data pack's redaction tokens in place. The word count is beside the fold.",
   "Model": "The model's top cause and the probability it gave it, from the stored prediction set — the vector that was scored. Below it, every cause the model listed. A record whose answer failed shows the fallback instead.",
   "Physician": "The physician's cause: the reference.",
@@ -242,8 +269,8 @@ const RECORD_TIPS = {
   "Rationale": "The model's one-sentence rationale, and, folded, its step-by-step reasoning. The model's words, not the harness's.",
 };
 const ENGINE_TIPS = {
-  "Fit": "Which model this row describes: the model for one outer fold, an inner fit that produced part of the out-of-fold set, or the model refitted on all non-holdout records to predict the holdout.",
-  "Stage": "outer: predicts an outer fold's test records. oof: predicts an inner fold, for the out-of-fold set. holdout: predicts the holdout.",
+  "Fit": "Which model this row describes: the model for one outer fold, an inner fit that produced part of the out-of-fold set, or the model refitted on all the other records to predict the confirmation set (holdout-model).",
+  "Stage": "outer: predicts an outer fold's test records. oof: predicts an inner fold, for the out-of-fold set. holdout: predicts the confirmation set.",
   "Training records": "Records the engine was trained on for this fit. On PHMRC data openVA trains per fit.",
   "Scored": "Records this fit predicted.",
   "Minutes": "Wall-clock minutes of this fit inside the engine.",
@@ -254,7 +281,7 @@ const ENGINE_TIPS = {
   "Reused": "The fit was read back from an earlier run of exactly this configuration on exactly these records rather than sampled again.",
 };
 const PICK_TIPS = {
-  "Fit": "Which model the row describes: the model for one outer fold, or the model refitted on all non-holdout records to predict the holdout.",
+  "Fit": "Which model the row describes: the model for one outer fold, or the model refitted on all the other records to predict the confirmation set (holdout-model).",
   "Chosen": "The candidate the random search picked for this fit.",
   "Settings": "The chosen candidate's settings.",
   "Agreement": "Its agreement on this fit's selection folds — the inner folds used for choosing, never the records it is scored on. It cannot be compared with the numbers in the results table.",
@@ -398,7 +425,7 @@ function section(title, ...children) {
 // Engines and nulls are named here; a learned arm is named by the family its selection kept,
 // and a prompted arm by its language model.
 const METHOD_NAMES = { "P1": "InterVA", "P2": "InSilicoVA", "P0_null_uniform": "Uniform", "P0_null_random": "Random" };
-const RECORD_SETS = { outer: "Pooled outer folds", holdout: "Holdout" };
+const RECORD_SETS = { outer: "Pooled outer folds", holdout: "Confirmation set" };
 // Google's description of Gemma's thinking mode, linked from the table and its tooltip.
 const THINKING_URL = "https://ai.google.dev/gemma/docs/capabilities/thinking";
 const DEFAULT_POLICY = "answer-always";
@@ -417,7 +444,7 @@ const OVERVIEW_COLUMNS = [
 ];
 const OVERVIEW_TIPS = {
   "Pipeline": "The pipeline. A prompted pipeline has one row for each language model it ran on and, for each, one row per prompt version, thinking mode and decoding.",
-  "Method/Model": "What produced the predictions: the engine, the language model, or the classifier family that selection kept. When the fits of a run kept different families, the cell names the holdout model's family and how many fits kept it. The families that lost are in the run's details.",
+  "Method/Model": "What produced the predictions: the engine, the language model, or the classifier family that selection kept. When the fits of a run kept different families, the cell names the family of the confirmation-set model and how many fits kept it. The families that lost are in the run's details.",
   "Prompt": "The prompt file the run used, by its version (the file's name). Click it to read the prompt: the system message with the cause list filled in, and the template of the user message. The hash in the window is what the run recorded. Blank for a pipeline that uses no prompt.",
   "Thinking mode": "Whether the model was allowed to reason privately before answering. on: the model wrote a hidden chain of thought first, and only the answer was constrained to the JSON schema; its thinking tokens count against the token budget. off: the model answered directly. n/a: the model has no such switch, or the pipeline uses no language model. Of the three models only Gemma 4 has the switch (Google's description: " + THINKING_URL + ").",
   "Decoding": "How the model chose each token. greedy: temperature 0, always the most likely token, so a rerun repeats the answer (apart from small server-side variation). T, p, k: sampled at that temperature, keeping only the tokens within the top-p probability mass and the top-k most likely; Google's setting for Gemma 4 is T 1.0, p 0.95, k 64. Sampling breaks the endless reasoning loops greedy decoding can fall into, at the cost of answers that vary between reruns. n/a: no language model.",
@@ -433,7 +460,7 @@ const SCORING_TIP = "The rule for scoring the predictions. The predictions are t
 function recordSetTip() {
   const d = DATA.runs[0].data;
   return `Which records the figures cover. The data file has ${d.labelled} records with a physician's cause, and each one is in exactly one of the two sets.\n\n`
-    + `Holdout: ${d.holdout} records, one fifth, set aside before any run. They are scored once, by a model fitted on all the other records.\n\n`
+    + `Confirmation set: ${d.holdout} records, one fifth, set aside before any run (the harness calls it the holdout). They are scored by a model fitted on all the other records. The team saw these scores while choosing models, prompts and thinking modes, so they confirm the outer-fold figures rather than test untouched records. A check on 2026-10-08 found that every choice would be the same if made on the pooled outer folds alone, apart from three ties (see "How the choices were made" under the table).\n\n`
     + `Pooled outer folds: the other ${d.labelled - d.holdout} records. They are cut into ${d.outer_folds} folds, each fold is scored by a model fitted without it, and the folds are pooled, so each of these records is scored once.\n\n`
     + "The Records column shows the size of the set you chose.";
 }
@@ -468,6 +495,7 @@ const keptFamily = (fit) => (fit && fit.chosen ? fit.chosen.family || familyOf(f
 
 function methodOf(run, base, tag) {
   if (run.llm) return (MODEL_NOTES[tag] || {}).name || run.llm.model || "—";
+  if (run.finetune) return "Gemma 4 26B-A4B, LoRA + classification layer";
   const kept = run.fits.map(keptFamily).filter((family) => family);
   if (!kept.length) return METHOD_NAMES[base] || (PIPELINES[base] || {}).title || "—";
   const counts = new Map();
@@ -551,7 +579,8 @@ function drawOverview() {
     if (active) attributes["aria-sort"] = VIEW.descending ? "descending" : "ascending";
     return el("th", attributes, button, info(columnTip(column.label)));
   }));
-  const body = sortedRows().map((row) => {
+  const rows = sortedRows();
+  const body = rows.map((row) => {
     const tr = el("tr", { class: "pick", tabindex: "0", "data-id": row.id },
       OVERVIEW_COLUMNS.map((column) => (column.key === "prompt"
         ? el("td", {}, row.prompt ? promptLink(row.run) : "—")
@@ -582,9 +611,180 @@ function drawOverview() {
         (value) => { VIEW.csmf = value; drawOverview(); }),
       picker("Records", recordSetTip(), "record-set", Object.entries(RECORD_SETS), VIEW.records,
         (value) => { VIEW.records = value; drawOverview(); })),
+    scatterChart(rows),
     el("p", { class: "muted" }, "Click a row to see the run. Click a column heading to sort. Each row is the newest run of that pipeline under that prompt."),
-    el("div", { class: "scroll" }, el("table", { id: "pipelines" }, el("thead", {}, head), el("tbody", {}, body)))));
+    el("div", { class: "scroll" }, el("table", { id: "pipelines" }, el("thead", {}, head), el("tbody", {}, body))),
+    choicesNote()));
   $("overview").replaceChildren(...parts);
+}
+
+// How the team's choices between rows were made, and the three that are ties (the 2026-10-08
+// ranking check, docs/decisions.md holdout-confirmation-set).
+const CHOICE_TIES = [
+  "P6.2.1, prompt v2: MedGemma 27B or Gemma 4 26B-A4B.",
+  "P6.2.1 on Gemma 4 26B-A4B: prompt v1 or v2.",
+  "P6.2.2 on Gemma 4 26B-A4B, prompt v2: thinking mode on or off.",
+];
+function choicesNote() {
+  return el("div", { class: "note" },
+    el("p", {}, el("strong", {}, "How the choices were made. "),
+      "The model behind each prompted pipeline, the prompt version and the thinking mode were chosen on the pooled outer folds. "
+      + "The confirmation set did not change any choice: made on the outer folds alone, 16 of the 19 choices pick the same row as the confirmation set does (check of 2026-10-08)."),
+    el("p", {}, "The other three are ties. The two rows differ by 0.010 or less on the outer folds and swap order on the confirmation set, so neither is better:"),
+    el("ul", {}, CHOICE_TIES.map((tie) => el("li", {}, tie))),
+    el("p", {}, "From 2026-10-08 every new choice is made on the pooled outer folds, and the confirmation set is read once, for the chosen configuration only. The first was P3.3's search epoch limit: the 10-epoch run was chosen over the 5-epoch run."));
+}
+
+// The scatter above the table: agreement across, CSMF accuracy up, one dot per table row, under
+// the same Scoring, CSMF formula and Records switches. Colour (and shape) is the row's input.
+const INPUT_GROUPS = {
+  questionnaire: { label: "Questionnaire (P1–P3)", shape: "circle" },
+  narrative: { label: "Narrative (P4, P5)", shape: "square" },
+  both: { label: "Both (P6, P7)", shape: "diamond" },
+  other: { label: "Other", shape: "circle" },
+};
+function inputOf(pipeline) {
+  if (/^P[123](\.|$)/.test(pipeline)) return "questionnaire";
+  if (/^P4(\.|$)|^P5/.test(pipeline)) return "narrative";
+  if (/^P6|^P7/.test(pipeline)) return "both";
+  return "other";
+}
+const SHORT_MODELS = { "ministral3-14b": "Ministral", "medgemma-27b": "MedGemma", "gemma4-26b-a4b": "Gemma 4" };
+function shortName(row) {
+  const id = row.run.model_id;
+  const dash = id.indexOf("-");
+  const tag = dash > 0 ? id.slice(dash + 1) : null;
+  const parts = [row.pipeline];
+  if (tag) parts.push(SHORT_MODELS[tag] || tag);
+  if (row.prompt) parts.push((String(row.prompt).match(/v\d+$/) || [row.prompt])[0]);
+  if (row.thinking === "on") parts.push("thinking");
+  return parts.join(" ");
+}
+// Expected CSMF accuracy of random allocation (Flaxman et al. 2015; va/metrics/csmf.py).
+const CHANCE_CSMF = 0.632;
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svg(tag, attributes = {}, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  for (const child of children.flat()) {
+    if (child === null || child === undefined) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+function shapeMark(shape, cx, cy, size, attributes) {
+  if (shape === "square") return svg("rect", { x: cx - size, y: cy - size, width: 2 * size, height: 2 * size, rx: 1.5, ...attributes });
+  if (shape === "diamond") {
+    const d = size * 1.35;
+    return svg("path", { d: `M${cx},${cy - d}L${cx + d},${cy}L${cx},${cy + d}L${cx - d},${cy}Z`, ...attributes });
+  }
+  return svg("circle", { cx, cy, r: size, ...attributes });
+}
+function niceDomain(values) {
+  const step = 0.05;
+  const lo = Math.max(0, Math.floor((Math.min(...values) - 0.01) / step) * step);
+  const hi = Math.min(1, Math.ceil((Math.max(...values) + 0.01) / step) * step);
+  return [lo, hi === lo ? lo + step : hi, step];
+}
+function scatterChart(rows) {
+  const csmfLabel = VIEW.csmf === "natural" ? "CSMF accuracy (natural)" : "CSMF accuracy (resampled)";
+  const points = rows.filter((r) => r.scores.agreement != null && r.scores.csmf_shown != null);
+  if (points.length < 2) return null;
+  const width = Math.max(320, Math.min(1088, ($("overview").clientWidth || 1088) - 34));
+  const narrow = width < 560;
+  const height = narrow ? 300 : 360;
+  const m = { left: 50, right: narrow ? 12 : 20, top: 14, bottom: 44 };
+  const [x0, x1, xs] = niceDomain(points.map((p) => p.scores.agreement));
+  const [y0, y1, ys] = niceDomain([...points.map((p) => p.scores.csmf_shown), CHANCE_CSMF]);
+  const X = (v) => m.left + ((v - x0) / (x1 - x0)) * (width - m.left - m.right);
+  const Y = (v) => height - m.bottom - ((v - y0) / (y1 - y0)) * (height - m.top - m.bottom);
+  const g = svg("g");
+  for (let v = x0; v <= x1 + 1e-9; v += xs) {
+    g.append(svg("line", { class: "grid", x1: X(v), x2: X(v), y1: m.top, y2: height - m.bottom }),
+      svg("text", { class: "tick", x: X(v), y: height - m.bottom + 16, "text-anchor": "middle" }, v.toFixed(2)));
+  }
+  for (let v = y0; v <= y1 + 1e-9; v += ys) {
+    g.append(svg("line", { class: "grid", x1: m.left, x2: width - m.right, y1: Y(v), y2: Y(v) }),
+      svg("text", { class: "tick", x: m.left - 8, y: Y(v) + 4, "text-anchor": "end" }, v.toFixed(2)));
+  }
+  g.append(svg("text", { class: "axis-title", x: (m.left + width - m.right) / 2, y: height - 6, "text-anchor": "middle" }, "Agreement"),
+    svg("text", { class: "axis-title", x: 12, y: (m.top + height - m.bottom) / 2, "text-anchor": "middle",
+      transform: `rotate(-90 12 ${(m.top + height - m.bottom) / 2})` }, csmfLabel));
+  // Chance: the expected CSMF accuracy of random allocation (Flaxman et al. 2015), the constant
+  // CCCSMF subtracts. Dotted, so it never reads as P3's dashed lines.
+  g.append(svg("line", { class: "chance", x1: m.left, x2: width - m.right, y1: Y(CHANCE_CSMF), y2: Y(CHANCE_CSMF) }),
+    svg("text", { class: "chance-label", x: m.left + 6, y: Y(CHANCE_CSMF) - 5 }, `Random allocation, ${CHANCE_CSMF}`));
+  // The structured comparator's two values, as dashed lines: top right of both beats P3 on both.
+  const p3 = points.find((p) => p.pipeline === "P3");
+  if (p3) {
+    g.append(svg("line", { class: "ref", x1: X(p3.scores.agreement), x2: X(p3.scores.agreement), y1: m.top, y2: height - m.bottom }),
+      svg("line", { class: "ref", x1: m.left, x2: width - m.right, y1: Y(p3.scores.csmf_shown), y2: Y(p3.scores.csmf_shown) }));
+  }
+  // Direct labels for the leaders, the selected row and P3; others on hover. A label that would
+  // overlap one already placed, or leave the plot, is skipped.
+  const byAgreement = [...points].sort((a, b) => b.scores.agreement - a.scores.agreement);
+  const byCsmf = [...points].sort((a, b) => b.scores.csmf_shown - a.scores.csmf_shown);
+  const labelled = new Set([...byAgreement.slice(0, narrow ? 2 : 3), ...byCsmf.slice(0, narrow ? 1 : 2),
+    ...byAgreement.slice(-2)].map((p) => p.id));
+  if (p3) labelled.add(p3.id);
+  labelled.add(VIEW.selected);
+  const boxes = points.map((p) => (p.id === VIEW.selected
+    ? { x: X(p.scores.agreement) - 14, y: Y(p.scores.csmf_shown) - 14, w: 28, h: 28 }
+    : { x: X(p.scores.agreement) - 8, y: Y(p.scores.csmf_shown) - 8, w: 16, h: 16 }));
+  boxes.push({ x: m.left + 4, y: Y(CHANCE_CSMF) - 17, w: 150, h: 14 });
+  const overlaps = (b) => boxes.some((o) => b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h);
+  const labels = [];
+  for (const p of points.filter((q) => labelled.has(q.id))) {
+    const text = shortName(p);
+    const w = text.length * 6.6, h = 14, cx = X(p.scores.agreement), cy = Y(p.scores.csmf_shown);
+    // Clear of the selection ring (radius 11) and its 2px stroke.
+    const tries = [[cx + 16, cy - h / 2, "start"], [cx - 16 - w, cy - h / 2, "start"], [cx - w / 2, cy - 16 - h, "start"], [cx - w / 2, cy + 16, "start"]];
+    for (const [bx, by] of tries) {
+      const box = { x: bx, y: by, w, h };
+      if (bx < m.left || bx + w > width - m.right || by < 0 || by + h > height - m.bottom) continue;
+      if (overlaps(box)) continue;
+      boxes.push(box);
+      labels.push(svg("text", { class: "label", x: bx, y: by + h - 3 }, text));
+      break;
+    }
+  }
+  const records = RECORD_SETS[VIEW.records] || VIEW.records;
+  for (const p of points) {
+    const group = inputOf(p.pipeline);
+    const cx = X(p.scores.agreement), cy = Y(p.scores.csmf_shown);
+    const name = shortName(p);
+    const tip = `${name} · ${p.method} · agreement ${fmt(p.scores.agreement)} · ${csmfLabel} ${fmt(p.scores.csmf_shown)} · ${records}`;
+    const hit = svg("circle", { class: "hit", cx, cy, r: 12, tabindex: "0", role: "button", "aria-label": tip });
+    const node = svg("g", { "data-id": p.id, class: p.id === VIEW.selected ? "selected" : "" },
+      svg("circle", { class: "ring", cx, cy, r: 11 }),
+      shapeMark(INPUT_GROUPS[group].shape, cx, cy, 5, { class: "dot", fill: `var(--s-${group})` }),
+      hit);
+    hit.addEventListener("mouseenter", () => showTip(hit, tip));
+    hit.addEventListener("focus", () => showTip(hit, tip));
+    hit.addEventListener("mouseleave", hideTip);
+    hit.addEventListener("blur", hideTip);
+    hit.addEventListener("click", () => selectPipeline(p.id));
+    hit.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      selectPipeline(p.id);
+    });
+    g.append(node);
+  }
+  g.append(...labels);
+  const present = [...new Set(points.map((p) => inputOf(p.pipeline)))];
+  const legend = el("div", { class: "legend" }, present.map((group) => el("span", {},
+    (() => { const s = svg("svg", { width: 14, height: 14, viewBox: "0 0 14 14", "aria-hidden": "true" });
+      s.append(shapeMark(INPUT_GROUPS[group].shape, 7, 7, 4.5, { fill: `var(--s-${group})` })); return s; })(),
+    INPUT_GROUPS[group].label)),
+    p3 ? el("span", {}, "Dashed lines: P3, the structured comparator") : null,
+    el("span", {}, "Dotted line: random allocation", info(VIEW.csmf === "natural"
+      ? "0.632 is the expected CSMF accuracy of random allocation against a randomly drawn cause mix (Flaxman et al. 2015), the constant CCCSMF subtracts. The natural formula tests against PHMRC's one actual cause mix, where a random guess would score a somewhat different value; the line shows the convention the literature reports against."
+      : "0.632 is the expected CSMF accuracy of random allocation against a randomly drawn cause mix (Flaxman et al. 2015), the constant CCCSMF subtracts. The resampled formula tests against randomly drawn cause mixes, so the line is its chance level.")));
+  const chart = svg("svg", { class: "plot", viewBox: `0 0 ${width} ${height}`, role: "img",
+    "aria-label": `Agreement against ${csmfLabel} for ${points.length} pipelines; the table below lists the same values.` }, g);
+  return el("div", { class: "scatter" }, legend, chart,
+    el("p", { class: "muted" }, `Each point is a row of the table below. Top right is better on both. The axes are zoomed to the data and do not start at 0. Click a point to see the run.`));
 }
 
 // The prompt column: the version as a link that opens the prompt in a window over the page.
@@ -622,6 +822,9 @@ function selectPipeline(rowKey) {
   for (const tr of $("overview").querySelectorAll("tr.pick")) {
     if (tr.dataset.id === rowKey) tr.setAttribute("aria-current", "true");
     else tr.removeAttribute("aria-current");
+  }
+  for (const g of $("overview").querySelectorAll(".scatter g[data-id]")) {
+    g.setAttribute("class", g.dataset.id === rowKey ? "selected" : "");
   }
   fillRuns();
 }
@@ -661,7 +864,9 @@ function render() {
   parts.push(metadata(run), results(run));
   if (run.engine) parts.push(engineRecord(run));
   if (run.llm) parts.push(promptedModel(run), recordsSection(run));
-  if (run.fits.length) parts.push(families(run), picks(run), candidates(run));
+  if (run.finetune) parts.push(finetunedModel(run));
+  if (run.fits.length && run.finetune) parts.push(picks(run), candidates(run));
+  else if (run.fits.length) parts.push(families(run), picks(run), candidates(run));
   else parts.push(section("Selection", el("p", { class: "muted" }, "This run has no selection log.")));
   parts.push(explanations(run));
   $("content").replaceChildren(...parts);
@@ -689,7 +894,7 @@ function metadata(run) {
     ["Fold scheme", `${run.fold_scheme_hash}: ${run.data.outer_folds} outer × ${run.data.inner_folds} inner folds`, FOLD_TIP],
     ["Label space", `${run.label_space.id}: ${run.label_space.causes} causes, ${run.label_space.verified ? "verified" : "unverified"}`],
     ["Data file", dataFile(run)],
-    ["Labelled records", `${run.data.labelled}, of which ${run.data.holdout} in the holdout`],
+    ["Labelled records", `${run.data.labelled}, of which ${run.data.holdout} in the confirmation set`],
     ["Created", run.created_at],
   ];
   if (config.embedder) {
@@ -697,7 +902,9 @@ function metadata(run) {
     rows.push(["Embedder", `${e.model_id} at ${String(e.revision).slice(0, 8)}; prefix "${e.prefix}", ${e.pooling} pooling, ${e.normalize ? "normalised" : "not normalised"}, ${e.device} ${e.dtype}`]);
   }
   if (config.candidates) {
-    rows.push(["Search", `${config.candidates.length} candidates in ${(config.families || []).length} families, search seed ${config.search_seed}`]);
+    rows.push(["Search", config.search_seed === undefined
+      ? `${config.candidates.length} candidates on a fixed grid`
+      : `${config.candidates.length} candidates in ${(config.families || []).length} families, search seed ${config.search_seed}`]);
   }
   if (config.no_narrative) {
     rows.push(["No narrative", config.no_narrative, NO_NARRATIVE_TIP, NO_NARRATIVE_RULES[config.no_narrative]]);
@@ -729,7 +936,7 @@ function results(run) {
     "CSMF accuracy", "CCCSMF", "CSMF accuracy (natural)", "CCCSMF (natural)", "CCC (causes)", "ECE"];
   const rows = [];
   for (const result of run.results) {
-    for (const [where, m] of [["pooled outer folds", result.outer], ["holdout", result.holdout]]) {
+    for (const [where, m] of [["pooled outer folds", result.outer], ["confirmation set", result.holdout]]) {
       if (!m) continue;
       rows.push([result.policy, where, m.n, fmt(m.agreement), fmt(m.coverage), fmt(m.answered_agreement),
         fmt(m.csmf_accuracy_resampled), fmt(m.cccsmf_resampled), fmt(m.csmf_accuracy), fmt(m.cccsmf),
@@ -861,6 +1068,38 @@ function explanations(run) {
   return section("What each fit leaned on", ...parts);
 }
 
+function finetunedModel(run) {
+  const f = run.finetune;
+  const st = f.settings || {};
+  const totals = f.totals || {};
+  const rows = [
+    ["Model", `${f.model || "—"} at revision ${f.revision || "—"}`],
+    ["Training", f.framework || "—"],
+    ["Classification layer", f.head || "—"],
+    ["Inputs", f.inputs || "—"],
+    ["Texts", f.texts ? `${f.texts.records} records under template ${f.texts.template}` : "—"],
+    ["Settings", `batch ${st.batch_size} sequences, constant rate after a ${fmt(100 * (st.warmup_ratio || 0), 0)}% warm-up, early stopping on the validation loss (patience ${st.patience}, at most ${st.max_epochs} epochs), gradient clipping at ${st.max_grad_norm}, up to ${st.max_seq_len} tokens per text, seed ${st.seed}`],
+    ["Search", `${(f.candidates || []).map((c) => c.name).join(", ")}. ${f.selection || ""}`],
+    ["Out-of-fold set", f.makes_oof ? "the chosen candidate refit on each selection fold, with the fixed epoch count" : "none (docs/decisions.md p6-3-no-oof): nothing is trained on this arm's outputs"],
+    ["Nothing to read", f.no_text === "training-cause-frequencies" ? "a record without a narrative gets its fit's training cause frequencies" : (f.no_text || "—")],
+    ["Pod", f.pod && f.pod.gpus && f.pod.gpus.length ? f.pod.gpus.join("; ") : "—"],
+    ["Jobs", `${totals.jobs ?? "—"} (${totals.cached ?? 0} read from the cache), ${fmt(totals.gpu_hours, 2)} GPU-hours, ${(totals.train_tokens || 0).toLocaleString()} training tokens`],
+  ];
+  const parts = [el("dl", {}, rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]))];
+  const headers = ["Fit", "Chosen", "Epochs", "Agreement (validation)", "Final fit, minutes", "Tokens per second", "Peak memory, GB", "Texts cut"];
+  const fitRows = (f.fits || []).map((fit) => {
+    const job = fit.final || {};
+    return [fit.fold_id, el("td", { class: "chosen" }, fit.chosen ? fit.chosen.name : "—"),
+      fit.chosen ? String(fit.chosen.epochs) : "—", fmt(fit.chosen_agreement),
+      job.wall_seconds !== undefined ? fmt(job.wall_seconds / 60, 1) : "—",
+      job.tokens_per_second !== undefined ? fmt(job.tokens_per_second, 0) : "—",
+      job.peak_memory_gb !== undefined ? fmt(job.peak_memory_gb, 1) : "—",
+      job.truncated !== undefined ? String(job.truncated) : "—"];
+  });
+  parts.push(table(headers, fitRows, new Set([2, 3, 4, 5, 6, 7])));
+  return section("Fine-tuned model", ...parts);
+}
+
 function promptedModel(run) {
   const l = run.llm;
   const d = l.decoding || {};
@@ -942,6 +1181,9 @@ function recordsSection(run) {
   });
   return section("Records",
     el("p", { class: "muted" }, "Every labelled record this run scored, with the narrative, the model's answer and its reasoning. Record-level data: on this site only because the PHMRC data is public, and only behind the code."),
+    run.llm && run.llm.inputs && !/narrative/.test(run.llm.inputs)
+      ? el("p", { class: "muted" }, "This pipeline never read the narrative: the model saw the demographics and the questionnaire only. The narrative is shown for reference.")
+      : null,
     el("div", {}, button), status, holder);
 }
 

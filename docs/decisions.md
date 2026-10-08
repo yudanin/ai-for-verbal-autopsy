@@ -32,10 +32,274 @@ they are touched; nothing is restated from memory.
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
+| `rhsp-untouched-test` | How RHSP gets a test set no choice has seen | **Future work, outside this project's scope** (`holdout-confirmation-set`, 2026-10-08). RHSP's fields differ materially from PHMRC's, so PHMRC-trained models cannot be applied to it; every arm is rebuilt and retrained on Rakai labels. The plan: (1) fix the method before any Rakai label is seen: the arms, the selection rule, the search grids and epoch limit, the metrics and hypotheses, and the 20% holdout and its seed; (2) build the format-specific parts without labels: the field mapping, the verbalisation texts and the prompts' input paragraphs, on the format twin and on Rakai records with the cause column removed; (3) split off the Rakai holdout when the data is loaded, its labels kept apart from the working data until the method is locked; (4) make every choice on the Rakai outer folds, then score the Rakai holdout once, for the chosen configurations only |
+| `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6. Smoke tests 2026-10-05, one H100: P4.2 about 2,000 training tokens/s, 0.14 H100-hours for a 3-epoch fit; P6.3 about 4,900 tokens/s, 1.0 H100-hour; both within, before about 12 minutes of loading per job |
 
 ---
 
 ## Taken
+
+### `hosted-llm-phmrc` — Claude may run on the public PHMRC data now; RHSP still waits
+
+**2026-10-08.** Michael's decision, while reviewing PR #11 (the hosted backend). The hosted
+backend (`AnthropicBackend`, Claude Opus 5.5 and Fable 5.1) may send PHMRC records to Anthropic's
+API now: PHMRC is public data, and the open RHSP ruling (`rhsp-processing-environment`) is about
+RHSP's narratives. For any label space that is not public, the backend stays off until RHSP
+rules. The gate should follow the label space (the list `records.py` keeps for the viewer's
+per-record tables), not a single environment switch. Nothing has run yet: no Anthropic key is
+configured, and PR #11 needs the fixes listed in its review before a real run.
+
+### `holdout-confirmation-set` — the PHMRC holdout is a confirmation set; choices are made on the pooled outer folds
+
+**2026-10-08.** Michael's decision, in reply to the argument that showing holdout scores in the
+viewer breaks the holdout's independence and the H1 verdict. The full response, with its
+citations, is `Docs/Holdout_response_2026-10-08.md` on the project Drive.
+
+What happened. The team chose the model behind each prompted arm, the prompt version (v1 or v2)
+and the thinking mode with outer-fold and holdout scores in view. The holdout was therefore not
+"touched once" as `HARNESS.md` §2 planned. H1 and H5 are unaffected in their inputs: they are
+decided on the pooled outer folds, and the holdout is a confirmation with no second test
+(`HARNESS.md` §2, §6).
+
+The check (2026-10-08), on the 24 prompted variants of P3.2, P5, P6.2.1 and P6.2.2, top-1
+agreement, no cutoff; 4,519 outer-fold records and 1,131 holdout records:
+
+- **Same choices.** Each of the 19 choices was made on the pooled outer folds alone and compared
+  with the holdout's pick. 16 of 19 pick the same variant; the rank correlation over the 24 variants
+  is 0.923. The three that differ are ties: margins of 0.010 or less on the outer folds and 0.004
+  or less on the holdout, with the order swapped. They are P6.2.1 prompt v2 (MedGemma or Gemma 4),
+  P6.2.1 on Gemma 4 (prompt v1 or v2), and P6.2.2 on Gemma 4 v2 (thinking on or off). Every choice
+  with an outer-fold margin above 0.012 holds on the holdout.
+- **Winner's curse.** For the best variant of each arm, chosen on the outer folds, the holdout
+  score is lower by 0.003 more on average than the arm's other variants. For P6.2.1 and P6.2.2 it
+  is 0.016 and 0.012 more: within the noise of one holdout score (standard error about 0.015),
+  but in the expected direction, and reported beside H1.
+- **Shared drop.** Holdout scores are about 0.013 lower than outer-fold scores for chosen and
+  unchosen variants alike; that part is not a selection effect.
+- **Prompt v2.** Its gains held where they were large (P6.2.1 on MedGemma: +0.076 outer, +0.064
+  holdout). Its guidance was written from development-record errors only (`prompt-v2-frozen`), so
+  its outer-fold gain may still be optimistic.
+
+The operative rules:
+
+1. **Past choices are outer-fold choices.** Reports and the viewer say that the choices of model,
+   prompt version and thinking mode rest on the pooled outer folds, and name the three ties as
+   ties.
+2. **The PHMRC holdout is called the confirmation set** in reports and the viewer. Reports say it
+   was seen during development, give the check above as the evidence that this changed no choice,
+   and give the shared drop of about 0.013. Code and stored runs keep the name `holdout`.
+3. **From 2026-10-08, every choice between configurations is made on the pooled outer folds,**
+   and the confirmation set is read once, for the chosen configuration only. The selection inside
+   each outer fold (`HARNESS.md` §2, §6) is unchanged. First case: P3.3's 10-epoch run was chosen
+   over the 5-epoch run (`finetune-epoch-limit-10`). Next: P6.3 and any prompt v3.
+4. **No fresh PHMRC holdout.** It would mean re-splitting the data and re-running every arm,
+   including the fine-tuned ones (the two P3.3 runs took about 44 and 50 H100-hours, about $155 and $175). The check
+   shows it would change no choice, and would remove a selection effect of 0.003 on average and
+   0.016 at most for any arm.
+
+A test set that no choice has seen belongs to RHSP; see `rhsp-untouched-test` under Open.
+
+### `finetune-epoch-limit-10` — the fine-tuned arms' search may train up to 10 epochs
+
+**2026-10-07.** Michael's decision, after the 20-epoch test. The search's epoch limit (`TrainSettings.max_epochs`),
+a default of 5 that §5 never fixed, binds for the long questionnaire texts: in the P3.3 run three
+of six chosen candidates stopped at the limit. The test trained outer fold 0's four P3.3
+candidates for 20 epochs on the real search split (2,892 training, 723 validation records), with
+stopping off: the best validation loss came at epochs 9, 5, 6 and 3 (rank 8 at 5e-5, rank 8 at
+1e-4, rank 16 at 5e-5, rank 16 at 1e-4), and every curve overfitted steadily after epoch 10
+(loss 5 to 8.5 by epoch 20). The best agreement, about 0.455, matched the 5-epoch search's 0.456,
+but the slow candidate (rank 8 at 5e-5, which the P3.3 holdout model chose) scored 0.393 at epoch
+5 against 0.433 at its best epoch. The limit is now 10; the stopping rule is unchanged (one epoch
+after the best validation loss). P3.3 is re-run under it, so that P6.3 − P3.3 compares arms trained
+under one rule; the 5-epoch P3.3 run stays stored beside it. P4.2 is unaffected: every fit stopped
+at epoch 2. The test cost about 5.8 hours on the 4-H100 pod.
+
+**Result, 2026-10-08.** The 10-epoch P3.3 run (config `bb527ba3a2f43c4b`) chose 7, 5, 5, 3 and 6
+epochs for outer folds 0–4 and 6 for the holdout model, so no fit reached the limit. On the pooled
+outer folds (no cutoff) it scored agreement 0.449 against the 5-epoch run's 0.443, and resampled
+CSMF accuracy 0.677 against 0.667, with ECE 0.070 against 0.069. It was chosen on these figures
+under `holdout-confirmation-set`, and its confirmation set (holdout) was then read once: agreement
+0.469, resampled CSMF accuracy 0.665, ECE 0.049. The 0.006 gain is the size of the GPU run-to-run
+variation measured in `finetune-stop-on-loss`, so the two runs are close to a tie; the rule picks
+the higher agreement. The run took 50.2 H100-hours over its 30 jobs, about $175 at $3.49.
+
+### `p3-2-prompt-frozen` — P3.2's prompt is frozen before any full run
+
+**2026-10-06.** `prompts/p3_2_v1.txt`, hash `9be693cb4e0505c9` with the `phmrc_adult_gs34` causes,
+frozen after the five-record mechanical smoke test on Gemma 4 (pinned revision, vLLM 0.30.0):
+under V1 and V3, 10 of 10 answers in the server-enforced format, none failed or retried; about
+2,020 prompt tokens a record under V1 and 3,500 under V3. No score was read. The prompt is prompt
+v2 for P6.2 without the narrative (`p3-2-p3-3-arms`); a change from here is a v2 of this prompt.
+Decoding is P6.2's (temperature 0, seed 0), thinking off.
+
+### `p3-2-p3-3-arms` — P3.2 and P3.3: the questionnaire alone, prompted and fine-tuned; secondary, never the comparator
+
+**2026-10-06.** Michael added two pipelines that complete the design's input × method grid (the
+questionnaire alone, through an LLM):
+
+- **P3.2, questionnaire with a prompted LLM.** P6.2.1 without the narrative: demographics and the
+  coded questionnaire under rules V1 and V3, the rule chosen inside each fit as in P6.2.1, on
+  Ministral 3 14B, MedGemma 27B and Gemma 4 26B-A4B, **no reasoning** (thinking off). Its prompt is
+  prompt v2 with the narrative removed, a new file frozen before any full run.
+- **P3.3, questionnaire with a LoRA-tuned LLM.** P6.3 without the narrative: Gemma 4, 16-bit LoRA,
+  the classification layer, rule **V3**, **30 fits, no out-of-fold set** (`p6-3-no-oof`'s
+  reasoning), the same search and stopping rule as P4.2 and P6.3.
+
+**Both are secondary and are never the comparator.** H1 compares the A6 arms with the best of
+A1–A3, and that set is pre-registered as P1, P2 and P3 (P3.1). Admitting arms added after the
+plan would change the test, so P3.2 and P3.3 are excluded from the comparator pick and from the
+A6 selection constraint, and a test enforces it. What they answer: P3.2 against P6.2.1 and P3.3
+against P6.3 measure what the narrative adds, prompted and fine-tuned; P3.3 against P3 sets a
+fine-tuned LLM against XGBoost on the same questionnaire. Cards: `docs/cards/P3.2.md`,
+`docs/cards/P3.3.md`.
+
+**Arm: A3, secondary** (Michael, 2026-10-06). Arms are defined by input — A3 the questionnaire, A4
+the narrative, A6 both — as for P4.2 (fine-tuned narrative, A4 secondary) and P6.2 (prompted, both
+inputs, A6 rather than A5).
+
+**Built 2026-10-06.** P3.2 is `StructuredPrompted` (`va/pipelines/p6_2_fusion.py`), P6.2.1's
+class with no narrative field: it refuses a prompt that has one, and its user message never
+mentions a narrative. Its prompt, `prompts/p3_2_v1.txt`, is prompt v2 for P6.2 with the narrative
+removed (a test holds the rest word for word), not frozen. P3.3 is `LoraStructured`
+(`va/pipelines/p4_2_lora.py`). The prompt loader now accepts a user section with `{narrative}` or
+`{questionnaire}`; P5 checks for the narrative field itself.
+
+### `finetune-stop-on-loss` — the search's epoch count is chosen on validation loss, not agreement
+
+**2026-10-05.** Michael asked whether the fine-tuned arms should stop on agreement; kept on loss.
+With 723 validation records agreement moves about 2 points by chance, so an epoch picked on it is
+partly random; loss uses each record's whole probability vector, and it is what CSMF accuracy and
+calibration (ECE) depend on. In the first eight P4.2 search curves agreement peaked at the same
+epoch as loss in seven, and in the eighth by 0.006. Agreement still chooses between the four
+candidates, as §5 pre-registered.
+
+**2026-10-05, the 15-epoch test: patience 1 stays.** Outer fold 0's four P4.2 candidates were
+trained for 15 epochs on the same split, every epoch checked (2.3 H100-hours). In all four, epoch
+2 had both the lowest validation loss (2.22–2.44) and the highest agreement (0.36–0.42); there was
+no second minimum. The loss climbed to 10–12 by epoch 15 and agreement settled at 0.31–0.38, plain
+overfitting. **Training is not bit-reproducible on the GPU:** the same candidate and seed gave
+epoch-2 agreement 0.390 in the P4.2 run and 0.422 here (loss 2.29 against 2.22), so differences
+of a few points between candidates on 723 records are partly run-to-run noise.
+
+### `finetune-lr-grid` — the fine-tuned arms search learning rates 5e-5 and 1e-4, with gradients clipped at 0.1
+
+**2026-10-05.** Michael's decision, after the smoke tests. The search grid of
+`docs/pipelines.md` §5 keeps its shape (LoRA rank 8 or 16 × two learning rates, four candidates)
+but its rates fall from 1e-4 and 2e-4 to **5e-5 and 1e-4**, and gradient clipping tightens from
+1.0 to **0.1**. Evidence: in the P4.2 smoke fit (rank 8, rate 1e-4, inner fold 0 of outer fold
+0) the validation loss went 3.20, 2.52, 2.52, then jumped to 3.09 in epoch 4, as Axolotl's
+Gemma 4 notes predict (intermittent gradient spikes 100–1,000 times their neighbours; they
+advise 5e-5 with clipping at 0.1). The change was made before any P4.2 or P6.3 run, on one
+development fit, and changes no reported figure.
+
+### `finetune-head-lr` — the classification layer learns at ten times the adapters' rate
+
+**2026-10-05.** Michael's decision, after the smoke tests. The classification layer
+(`finetune-classification-head`) starts from random weights, while the adapters start as a
+no-op on a trained model; at the adapters' rate the layer learned slowly (smoke fit: epoch 1
+agreement 0.09 on the validation records, near the cause frequencies). It now takes ten times
+the adapters' rate, through the same warm-up. The worker's trainer version is 2, so no result
+cached under version 1 is read for a version-2 fit.
+
+### `finetune-weights-local` — the training pod loads the weights from its container disk
+
+**2026-10-05.** Measured on the 1-GPU smoke pod: before the first training step a job spent 2.5
+minutes importing Unsloth and 9.1 minutes loading the 52 GB model from the volume disk at
+`/workspace` (about 95 MB/s), against 36 seconds of training in a 5-step job. Four jobs loading
+at once on a 4-GPU pod would share that disk. So the pod keeps the Hugging Face cache on its
+container disk (`HF_HOME=/root/hf`, container disk 120 GB, Michael 2026-10-05), which is the
+host's local disk; a volume disk is optional and holds only jobs and results. Each job still
+loads the model in its own process: keeping one loaded model per GPU across fits would remove
+the overhead but risks carrying training from one fit into the next, so it was not taken.
+
+### `p6-3-no-oof` — P6.3 makes no out-of-fold set: 30 fits, not 55
+
+**2026-10-05.** Michael's decision. An out-of-fold set exists so a meta-learner (P6.1, P7) can train
+on base predictions without leakage. Nothing is trained on P6.3's outputs: P6.1's pairings fuse
+separately trained learned models, and P7 is on hold. No reported figure reads it either: H1, H5,
+the outer-fold scores and the holdout read outer-fold and holdout sets, P6.3 selects its
+configuration and epochs on inner fold 0 inside each fit, and the pooled outer folds give one honest
+prediction per non-holdout record for record-level comparisons. Skipping saves the 25 out-of-fold
+fits, about 45% of P6.3's cost on V3. The cost: no development-stage scores for P6.3, and a contract
+change — an arm may declare that it makes no out-of-fold set; the runner then builds none, the store
+and the site accept its absence, and `require_oof()` refuses any attempt to stack it. Reversible: the
+25 fits can be added later, and the 30 already in the fit cache are not repeated.
+
+### `finetune-gemma4-lora16` — P4.2 and P6.3 fine-tune Gemma 4 with 16-bit LoRA
+
+**2026-10-04.** Michael's decision. Both fine-tuned arms start from the checkpoint pinned for the
+prompted arms, `google/gemma-4-26B-A4B-it` at revision `4d7ae4984b7db7de8f8457170b3f1a419ee76d52`,
+and train 16-bit LoRA adapters through Unsloth. This replaces "the pinned local model" (Ministral 3
+14B) and the 4-bit NF4 QLoRA that `docs/pipelines.md` §5 fixed. Reasons: Gemma 4 was best or tied
+for best in every prompted arm and uses about 4B active parameters per token, so a fit costs a
+fraction of a dense 27B model's; Unsloth's guide for this mixture-of-experts model recommends
+16-bit LoRA over 4-bit QLoRA, because routing and 4-bit quantization interact poorly. The 16-bit
+weights take about 52 GB, so each fit needs an 80 GB GPU. Thinking mode plays no part: the arms
+are trained to answer the cause directly, because PHMRC has labels but no written reasoning to
+train on. The search (rank 8 or 16 × learning rate 1e-4 or 2e-4, one inner selection split,
+early stopping, epochs reused) is unchanged. The cost figures in §5 assumed about 560 records
+per fit and are replaced after the timing test.
+
+**2026-10-05: Unsloth confirmed over Axolotl** (Michael). Both support Gemma 4 26B-A4B with
+mixture-of-experts kernels. Unsloth recommends 16-bit LoRA for this model, while Axolotl documents
+only a 4-bit expert configuration; Axolotl's strength, one fit split across GPUs, is not used
+here (one fit per GPU); and the worker builds each fit in code, which suits Unsloth's Python API.
+The worker puts adapters on the language layers' attention and MLP modules; whether they reach
+the expert layers is what the smoke test reports.
+
+### `finetune-classification-head` — the fine-tuned arms read their 34 probabilities from a classification layer
+
+**2026-10-04.** Michael's decision. P4.2 and P6.3 put a classification layer over the cause list
+on top of the tuned model and train it with the adapters. One forward pass gives all 34
+probabilities, with no text to parse and no failed answers. The alternative, scoring each
+cause name as generated text, was not taken. The timing test confirms the layer works for
+Gemma 4 before the full runs.
+
+**2026-10-05: the layer is the worker's own.** transformers has no Gemma 4 classification class
+(Gemma 2 and 3 have one; issue 45373 was closed and pull request 45294 is still open), so the
+worker puts a linear layer on the decoder's last-token hidden state and trains it with the
+adapters; its bias starts at the training records' log cause frequencies. If Unsloth's speed-ups
+do not survive the extra layer, the fallback keeps this decision's properties: the model's own
+output layer restricted to 34 single label tokens.
+
+### `p6-3-arm` — P6.3, fine-tuned data-level fusion, on the full questionnaire
+
+**2026-10-04.** Michael added P6.3: the trained counterpart of P6.2. Gemma 4, tuned as above, reads
+demographics, the questionnaire and the narrative in P6.2.1's order. Input rule **V3**, every
+coded question with its answer (about 2,000 Gemma 4 tokens of questionnaire per record), fixed in
+advance, so the arm adds no rule search. P6.3 is **secondary**: it is outside the H1 family, so
+the Holm correction for P6.1 and P6.2 is unchanged. It was added before any P6.3 result existed,
+because every LLM gained when the questions joined the narrative (P5 against P6.2.1, prompt v2:
+Ministral 0.388 → 0.422, MedGemma 0.408 → 0.453, Gemma 4 0.414 → 0.452). Comparisons it serves:
+against P4.2 (what the questions add under fine-tuning), against P6.1 (one tuned model against a
+stack), against P6.2 (what training adds over prompting). Its search is P4.2's, without the out-of-fold
+fits (`p6-3-no-oof`).
+
+### `training-pod` — fine-tuning runs on a separate pod with four H100s, started and stopped by Michael
+
+**2026-10-04.** Fine-tuning runs on its own pod, four H100 80 GB GPUs, one fit per GPU, in
+whichever data centre has them. Michael starts and stops it; the harness and its assistant never
+start, stop, resume or change a pod (`pod-control`). The serving pod is separate. A pod outside
+EUR-IS-1 cannot mount the network volume, so it downloads the weights once, with the token. Every
+fit is checkpointed, so a stopped pod loses at most the fit in progress. Training sends labelled
+records to a rented GPU: fine for public PHMRC; for Rakai it waits on `rhsp-processing-environment`.
+
+**2026-10-05:** the disks are a 120 GB container disk holding the weights
+(`finetune-weights-local`) and, optionally, a volume disk at `/workspace` for jobs and results.
+The template is `unsloth/unsloth:core` at the pinned digest with the bootstrap start command and
+port 8001; a pod deployed from a vLLM template cannot run the worker (its entry point is
+`vllm serve`).
+
+### `p7-on-hold` — P7 is on hold; nothing is built or run for it on PHMRC
+
+**2026-10-04.** Michael put P7 (A7, the secondary arm that combines P1 and P2 with the narrative
+model) on hold. On PHMRC, P1 and P2 trail P3 by 17 to 21 points of agreement. On development
+records only, P2 is right on 3.7% of the records that both P3 and P6.2.1 on Gemma 4 miss, and P1
+on 3.1%; P4.1 is right on 6.0% of them. So P1 and P2 add little that a meta-learner could use, and
+P7 on PHMRC is expected at or below P6.1. The decision was taken before any P7 result existed.
+A7 is secondary and carries no part of H1, so the hypothesis family is unchanged. P7 may be
+reopened on the Rakai data, where P1 and P2 run without labels and the trained arms have far fewer
+labelled records to learn from.
 
 ### `p5-model-pinned` — P5 runs Ministral 3 14B Instruct in BF16 on a rented A100
 

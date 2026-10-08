@@ -43,7 +43,7 @@ from va.llm import (
 from va.paths import REPO_ROOT, InsideRepositoryError
 from va.pipelines.base import FitContext, PipelineError
 from va.pipelines.p5_prompted import PromptedLLM
-from va.pipelines.p6_2_fusion import DataLevelFusion, RawDataLevelFusion
+from va.pipelines.p6_2_fusion import DataLevelFusion, RawDataLevelFusion, StructuredPrompted
 from va.select_a6 import comparator_constraints
 from va.store import arm_run, find_arm_runs, save_arm_run
 from va.verbalize import (
@@ -60,6 +60,8 @@ from va.verbalize import (
 #: The prompt a run uses unless told otherwise. Its hash is what a run records.
 DEFAULT_PROMPT = REPO_ROOT / "prompts" / "p5_v1.txt"
 DEFAULT_FUSION_PROMPT = REPO_ROOT / "prompts" / "p6_2_v1.txt"
+#: P3.2's prompt: prompt v2 without the narrative (docs/decisions.md, p3-2-p3-3-arms).
+DEFAULT_STRUCTURED_PROMPT = REPO_ROOT / "prompts" / "p3_2_v1.txt"
 
 #: The repeatability check (P5 card §5): this many development records, this many repeat passes.
 REPEAT_RECORDS = 200
@@ -101,6 +103,23 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
         "--overwrite", action="store_true", help="replace a stored run of the same configuration"
     )
 
+    p32 = run_sub.add_parser(
+        "p3.2",
+        help="P3.2: the coded questionnaire verbalised, without the narrative, in one prompt",
+    )
+    _common(p32, folds=True, fusion=True, structured=True)
+    p32.add_argument("--results", required=True, help="the result store's root folder")
+    p32.add_argument(
+        "--rules",
+        nargs="+",
+        default=list(RULES),
+        choices=list(RULES),
+        help=f"the verbalisation rules to choose between (default {' '.join(RULES)})",
+    )
+    p32.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run of the same configuration"
+    )
+
     p622 = run_sub.add_parser(
         "p6.2.2",
         help="P6.2.2: the raw questionnaire verbalised, with the narrative, in one prompt",
@@ -134,14 +153,14 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
     smoke.add_argument(
         "--arm",
         default="p5",
-        choices=["p5", "p6.2.1", "p6.2.2"],
+        choices=["p5", "p6.2.1", "p6.2.2", "p3.2"],
         help="which prompted arm (default p5)",
     )
     smoke.add_argument(
         "--rule",
         default=None,
         choices=[*RULES, *RAW_RULES],
-        help="p6.2.1: V1 or V3 (default V1); p6.2.2: R1 or R3 (default R1)",
+        help="p6.2.1 and p3.2: V1 or V3 (default V1); p6.2.2: R1 or R3 (default R1)",
     )
     smoke.add_argument("--raw-answers", help="p6.2.2: the raw questionnaire export")
     smoke.add_argument("--raw-codebook", help="p6.2.2: the raw export's codebook")
@@ -166,7 +185,12 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
 
 
 def _common(
-    parser: argparse.ArgumentParser, *, folds: bool, fusion: bool = False, raw: bool = False
+    parser: argparse.ArgumentParser,
+    *,
+    folds: bool,
+    fusion: bool = False,
+    raw: bool = False,
+    structured: bool = False,
 ) -> None:
     parser.add_argument("--data", required=True, help="the data file")
     parser.add_argument("--label-space", required=True, help="label space id")
@@ -184,7 +208,13 @@ def _common(
         parser.add_argument(
             "--raw-codebook", required=True, help="the raw export's codebook (texts, types, units)"
         )
-    default_prompt = DEFAULT_FUSION_PROMPT if fusion else DEFAULT_PROMPT
+    default_prompt = (
+        DEFAULT_STRUCTURED_PROMPT
+        if structured
+        else DEFAULT_FUSION_PROMPT
+        if fusion
+        else DEFAULT_PROMPT
+    )
     parser.add_argument(
         "--prompt", default=str(default_prompt), help=f"prompt file (default {default_prompt.name})"
     )
@@ -239,7 +269,7 @@ def dispatch(args: argparse.Namespace, progress: Callable[[str], None]) -> int |
     """Run the command the arguments name, or ``None`` when they name another command."""
     if args.command == "run" and args.arm == "p5":
         return run_p5(args, progress)
-    if args.command == "run" and args.arm in ("p6.2.1", "p6.2.2"):
+    if args.command == "run" and args.arm in ("p6.2.1", "p6.2.2", "p3.2"):
         return run_p6_2(args, progress)
     if args.command == "llm" and args.llm_command == "check":
         return llm_check(args)
@@ -350,19 +380,21 @@ def llm_smoke(args: argparse.Namespace) -> int:
     if space is None:
         return 2
     _resolve_model(args)
-    fusion = args.arm in ("p6.2.1", "p6.2.2")
+    fusion = args.arm in ("p6.2.1", "p6.2.2", "p3.2")
     if fusion and args.prompt == str(DEFAULT_PROMPT):
-        args.prompt = str(DEFAULT_FUSION_PROMPT)
+        args.prompt = str(
+            DEFAULT_STRUCTURED_PROMPT if args.arm == "p3.2" else DEFAULT_FUSION_PROMPT
+        )
     if args.rule is None:
-        args.rule = {"p6.2.1": RULES[0], "p6.2.2": RAW_RULES[0]}.get(args.arm)
+        args.rule = {"p6.2.1": RULES[0], "p6.2.2": RAW_RULES[0], "p3.2": RULES[0]}.get(args.arm)
     try:
         backend = _backend(args)
         prompt = _prompt(args, space)
         cache = AnswerCache(args.cache)
         dataset = load_dataset(args.data, space, codebook=args.codebook)
         if fusion:
-            if args.arm == "p6.2.1" and not args.codebook:
-                raise RunError("p6.2.1 needs --codebook for the question texts")
+            if args.arm in ("p6.2.1", "p3.2") and not args.codebook:
+                raise RunError(f"{args.arm} needs --codebook for the question texts")
             if args.arm == "p6.2.2" and not (args.raw_answers and args.raw_codebook):
                 raise RunError("p6.2.2 needs --raw-answers and --raw-codebook")
             arm = _fusion_arm(args, space, backend, prompt, cache, dataset, [args.rule])
@@ -494,7 +526,7 @@ def _fusion_arm(
     else:
         texts = read_question_texts(args.codebook)
         verbalisers = [Verbaliser(rule, tuple(dataset.questions), texts) for rule in rules]
-        cls = DataLevelFusion
+        cls = StructuredPrompted if args.arm == "p3.2" else DataLevelFusion
     return cls(
         space,
         backend=backend,

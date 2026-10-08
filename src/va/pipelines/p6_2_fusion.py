@@ -68,6 +68,10 @@ class DataLevelFusion(PromptedLLM):
     base_id = "P6.2.1"
     id = "P6.2.1"
     version = "0.1.0"
+    #: Whether the prompt carries the narrative: P6.2 does, P3.2 does not.
+    uses_narrative = True
+    #: The fields are checked here, against ``uses_narrative``, not by P5's check.
+    prompt_fields: tuple[str, ...] = ()
     capabilities = Capabilities(
         trains=True,
         is_conventional=False,
@@ -99,12 +103,20 @@ class DataLevelFusion(PromptedLLM):
             raise PipelineError(f"{self.id} needs at least one verbalisation rule")
         if len({v.rule for v in verbalisers}) != len(verbalisers):
             raise PipelineError(f"{self.id} was given the same rule twice")
-        for field in ("{demographics}", "{questionnaire}", "{narrative}"):
+        fields = ("{demographics}", "{questionnaire}") + (
+            ("{narrative}",) if self.uses_narrative else ()
+        )
+        for field in fields:
             if field not in prompt.user_template:
                 raise PipelineError(
                     f"{self.id} needs a prompt whose user template carries {field}; "
                     f"{prompt.path} does not (P5's prompt is not P6.2's)"
                 )
+        if not self.uses_narrative and "{narrative}" in prompt.user_template:
+            raise PipelineError(
+                f"{self.id} reads the questionnaire alone, and {prompt.path} has a narrative "
+                "field (P6.2's prompt is not P3.2's)"
+            )
         self.verbalisers = {v.rule: v for v in verbalisers}
         self.constraints = dict(constraints or {})
         self.csmf_margin = csmf_margin
@@ -147,7 +159,9 @@ class DataLevelFusion(PromptedLLM):
     def sample_prompts(self) -> dict[str, str]:
         """The user message each rule writes for the fabricated sample record — no real data."""
         return {
-            rule: sample_raw_prompt(v) if isinstance(v, RawVerbaliser) else sample_prompt(v)
+            rule: sample_raw_prompt(v)
+            if isinstance(v, RawVerbaliser)
+            else sample_prompt(v, include_narrative=self.uses_narrative)
             for rule, v in self.verbalisers.items()
         }
 
@@ -266,13 +280,15 @@ class DataLevelFusion(PromptedLLM):
         probs = np.full((len(data.records), n_causes), 1.0 / n_causes)
         messages = []
         for i, record in enumerate(data.records):
-            user = self.prompt.fill(
-                demographics=demographics_line(
+            fields = {
+                "demographics": demographics_line(
                     sex=record.sex, age_years=record.age_years, site=record.site
                 ),
-                questionnaire=verbaliser.questionnaire_of(record),
-                narrative=narrative_text(record.narrative),
-            )
+                "questionnaire": verbaliser.questionnaire_of(record),
+            }
+            if self.uses_narrative:
+                fields["narrative"] = narrative_text(record.narrative)
+            user = self.prompt.fill(**fields)
             messages.append((i, record.record_id, user))
         self._answer_rows(messages, probs, stage_name, inputs_hash=verbaliser.hash)
         return probs
@@ -327,4 +343,34 @@ class RawDataLevelFusion(DataLevelFusion):
         return base
 
 
-__all__ = ["FAMILY", "DataLevelFusion", "RawDataLevelFusion", "_hash"]
+class StructuredPrompted(DataLevelFusion):
+    """P3.2: the coded questionnaire alone, verbalised, in one prompt to the pinned model.
+
+    P6.2.1 without the narrative (docs/decisions.md ``p3-2-p3-3-arms``): the same rules, model,
+    decoding, cache and selection, so P6.2.1 − P3.2 is what the narrative adds. The prompt must
+    have no narrative field, and the user message says nothing about a narrative. A secondary
+    A3 arm that is never the H1 comparator (``select_a6.COMPARATOR_ARMS`` names P1–P3 only).
+    """
+
+    base_id = "P3.2"
+    id = "P3.2"
+    version = "0.1.0"
+    uses_narrative = False
+    capabilities = Capabilities(
+        trains=True,
+        is_conventional=False,
+        consumes=frozenset({STRUCTURED}),
+        notes="The coded questionnaire written as text under a pinned rule, with the deceased's "
+        "age, sex and site, in one prompt to the pinned model; no narrative. The only learning "
+        "is the choice of rule, made on the selection folds by P6.2.1's rule.",
+    )
+
+    def config(self) -> dict[str, Any]:
+        base = super().config()
+        base["inputs"] = "demographics (age, sex, site) and the coded questionnaire verbalised"
+        base["no_narrative"] = "not applicable: the arm never reads the narrative"
+        base["verbalisation"]["order"] = "demographics, questionnaire"
+        return base
+
+
+__all__ = ["FAMILY", "DataLevelFusion", "RawDataLevelFusion", "StructuredPrompted", "_hash"]

@@ -5,7 +5,8 @@ A stored arm run is one folder, addressed by model, config hash and fold scheme:
     <root>/<model_id>/<config_hash>/<fold_scheme_hash>/
         run.json         what the folder holds
         outer-0.npz …    one set per outer fold
-        oof-0.npz …      one out-of-fold set per outer fold
+        oof-0.npz …      one out-of-fold set per outer fold (none for an arm that makes
+                         none; ``run.json`` records how many)
         holdout.npz      when the fold file has a holdout
 
 Each ``.npz`` holds the record ids, the probabilities, the abstention flags and the provenance as
@@ -66,6 +67,8 @@ def save_arm_run(run: ArmRun, root: str | Path, *, overwrite: bool = False) -> P
 
     for k, predictions in enumerate(run.outer):
         _write_set(predictions, directory / f"outer-{k}.npz")
+    if len(run.oof) not in (0, len(run.outer)):
+        raise StoreError(f"{len(run.oof)} out-of-fold sets for {len(run.outer)} outer folds")
     for k, predictions in enumerate(run.oof):
         _write_set(predictions, directory / f"oof-{k}.npz")
     if run.holdout is not None:
@@ -78,6 +81,7 @@ def save_arm_run(run: ArmRun, root: str | Path, *, overwrite: bool = False) -> P
         "label_space_id": first.label_space_id,
         "label_space_hash": first.label_space_hash,
         "n_outer": len(run.outer),
+        "n_oof": len(run.oof),
         "holdout": run.holdout is not None,
     }
     (directory / RUN_INDEX).write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
@@ -90,16 +94,20 @@ def load_arm_run(directory: str | Path, label_space: LabelSpace) -> ArmRun:
     try:
         index = json.loads((directory / RUN_INDEX).read_text(encoding="utf-8"))
         n_outer = int(index["n_outer"])
+        # Runs stored before arms could skip the out-of-fold set have one per outer fold.
+        n_oof = int(index.get("n_oof", n_outer))
         holdout = bool(index["holdout"])
         model_id = str(index["model_id"])
         scheme = str(index["fold_scheme_hash"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise StoreError(f"{directory} holds no readable {RUN_INDEX}: {exc}") from exc
+    if n_oof not in (0, n_outer):
+        raise StoreError(f"{directory}: {n_oof} out-of-fold sets for {n_outer} outer folds")
     run = ArmRun(
         model_id=model_id,
         fold_scheme_hash=scheme,
         outer=tuple(_read_set(directory / f"outer-{k}.npz", label_space) for k in range(n_outer)),
-        oof=tuple(_read_set(directory / f"oof-{k}.npz", label_space) for k in range(n_outer)),
+        oof=tuple(_read_set(directory / f"oof-{k}.npz", label_space) for k in range(n_oof)),
         holdout=_read_set(directory / "holdout.npz", label_space) if holdout else None,
     )
     sets = run.sets()

@@ -109,6 +109,8 @@ class PromptedLLM(Pipeline):
     #: The arm's id without the model: the instance id is ``<base_id>-<model tag>``, so each
     #: model the arm runs on is its own pipeline in the store and the viewer.
     base_id = "P5"
+    #: The user-template fields this arm needs; the data-level arms check their own.
+    prompt_fields: tuple[str, ...] = ("{narrative}",)
     id = "P5"
     version = "0.1.0"
     capabilities = Capabilities(
@@ -137,6 +139,13 @@ class PromptedLLM(Pipeline):
         if concurrency < 1:
             raise PipelineError("concurrency must be at least 1")
         self.backend = backend
+        if type(self).prompt_fields and not all(
+            f in prompt.user_template for f in self.prompt_fields
+        ):
+            raise PipelineError(
+                f"{self.base_id} needs a prompt whose user template carries "
+                f"{', '.join(self.prompt_fields)}; {prompt.path} does not"
+            )
         self.prompt = prompt
         self.cache = cache
         self.model = model
