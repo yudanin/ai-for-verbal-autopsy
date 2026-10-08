@@ -110,6 +110,7 @@ a { color: var(--accent); }
 .pipeline ul { margin: 6px 0 0; padding-left: 20px; }
 .note { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin: 0 0 12px; }
 .note p { margin: 4px 0; font-size: .88rem; }
+.note ul { margin: 4px 0; padding-left: 20px; font-size: .88rem; }
 .info {
   display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px;
   margin-left: 5px; border: 1px solid var(--line); border-radius: 50%; color: var(--muted);
@@ -177,7 +178,7 @@ const PIPELINES = {
   "P2": { title: "InSilicoVA", text: "InSilicoVA-v1.4 through openVA, also emitting full probability vectors, with the same two modes as P1: untrained on WHO-instrument data, fitted per fold on PHMRC data.", after: "InSilicoVA samples its answers, so every fit is checked for convergence and the run's engine record below says what each chain did." },
   "P3": { title: "Structured supervised", text: "A classifier on the coded responses. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P3.2": { title: "Questionnaire with a prompted LLM", text: "P6.2.1 without the narrative: the deceased's age, sex and site and the coded questionnaire — the same 166 openVA symptoms P3 reads — written as text under rule V1 (yes answers only) or V3 (every answer), in one prompt to the pinned model, with no reasoning. The rule is chosen inside each fit as in P6.2.1. A secondary pipeline added after the analysis plan; never the H1 comparator.", after: "Set against P6.2.1 on the same model, it shows what the narrative adds to a prompted model that already has the questions. The prompt, the rules and what each fit chose are under \"Prompted model\" and \"Selection in each fit\" below." },
-  "P3.3": { title: "Questionnaire with a LoRA-tuned LLM", text: "P6.3 without the narrative: Gemma 4 26B-A4B fine-tuned with 16-bit LoRA on the deceased's age, sex and site and every coded question with its answer (rule V3), with a classification layer over the cause list. The same capped search as P4.2 and P6.3; no out-of-fold set. A secondary pipeline added after the analysis plan; never the H1 comparator.", after: "Set against P6.3 it shows what the narrative adds under fine-tuning, and against P3 a fine-tuned LLM against XGBoost on the same questionnaire. What each search found and what every job cost are under \"Fine-tuned model\" below." },
+  "P3.3": { title: "Questionnaire with a LoRA-tuned LLM", text: "P6.3 without the narrative: Gemma 4 26B-A4B fine-tuned with 16-bit LoRA on the deceased's age, sex and site and every coded question with its answer (rule V3), with a classification layer over the cause list. The same capped search as P4.2 and P6.3; no out-of-fold set. It ran twice: with search fits stopped at 5 epochs, then at 10 (docs/decisions.md finetune-epoch-limit-10). The 10-epoch run was chosen on the pooled outer folds, and the confirmation set was read once, for it; both runs are in the run list. A secondary pipeline added after the analysis plan; never the H1 comparator.", after: "Set against P6.3 it shows what the narrative adds under fine-tuning, and against P3 a fine-tuned LLM against XGBoost on the same questionnaire. What each search found and what every job cost are under \"Fine-tuned model\" below." },
   "P4.1": { title: "Frozen embedding + classifier", text: "Embeddings of the narrative unchanged during training + classifier. Try:", list: ["Penalised multinomial regression", "Random Forest", "XGBoost", "Small NN"], after: "Choose the best-performing one." },
   "P4.2": { title: "LoRA-tuned LLM classifier", text: "Gemma 4 26B-A4B (the checkpoint pinned for the prompted arms) fine-tuned on the narrative with 16-bit LoRA adapters through Unsloth. A classification layer over the cause list sits on the last token's hidden state, so one forward pass gives every cause's probability: there is no text to parse and no failed answer. The search is capped in advance: LoRA rank 8 or 16 by two learning rates, on one selection split, with early stopping; the chosen candidate's epoch count is reused by every later fit.", after: "Each fit ran on a rented GPU pod. What each search found, and what every job cost, are under \"Fine-tuned model\" below." },
   "P5": { title: "Prompted LLM", text: "A locked prompt on a pinned open-weight model with fixed decoding, reading the narrative only. It does not train, so every record is asked once; the server enforces the cause list on the answer.", after: "The prompt, the model, the decoding and what the run asked and got back are under \"Prompted model\" below. For public PHMRC data, the \"Records\" section shows every record with the narrative, the model's answer and its reasoning." },
@@ -185,7 +186,7 @@ const PIPELINES = {
   "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
   "P6.2.1": { title: "Data-level LLM fusion (coded questionnaire)", text: "The harness's coded questionnaire — the same 166 openVA symptoms P3 reads — written as text under a pinned verbalisation rule, with the deceased's age, sex and site and the narrative, in one prompt to the pinned model. Two rules are pre-registered: V1 lists only the questions answered yes; V3 lists every question with its answer. The rule is chosen inside each fit by the A6 selection rule: highest agreement on the selection folds, among rules whose resampled CSMF accuracy is within 5 points of the comparator's.", after: "The prompt, the rules, a sample prompt filled with fabricated data, and what each fit chose are under \"Prompted model\" and \"Selection in each fit\" below." },
   "P6.2.2": { title: "Data-level LLM fusion (raw questionnaire)", text: "As P6.2.1, but from the raw PHMRC questionnaire answers — durations, categories and counts as the family gave them — rather than the binarised symptoms." },
-  "P6.3": { title: "Fine-tuned data-level fusion", text: "The trained counterpart of P6.2: Gemma 4 26B-A4B fine-tuned with 16-bit LoRA on what P6.2.1 writes under rule V3 — the deceased's age, sex and site, every coded question with its answer, and the narrative — with a classification layer over the cause list. Same capped search as P4.2. A secondary arm, outside the H1 family. It makes no out-of-fold set: nothing is trained on its outputs, and every reported figure reads the outer folds and the holdout.", after: "What each search found, and what every job cost, are under \"Fine-tuned model\" below." },
+  "P6.3": { title: "Fine-tuned data-level fusion", text: "The trained counterpart of P6.2: Gemma 4 26B-A4B fine-tuned with 16-bit LoRA on what P6.2.1 writes under rule V3 — the deceased's age, sex and site, every coded question with its answer, and the narrative — with a classification layer over the cause list. Same capped search as P4.2. A secondary arm, outside the H1 family. It makes no out-of-fold set: nothing is trained on its outputs, and every reported figure reads the outer folds and the confirmation set.", after: "What each search found, and what every job cost, are under \"Fine-tuned model\" below." },
   "P7": { title: "Conventional + narrative ensemble", text: "The P1 and P2 probability vectors with the best narrative model, into a meta-learner." },
   "P0_null_uniform": { title: "Null: uniform", text: "The same probability for every cause. One of the two arms that must lose." },
   "P0_null_random": { title: "Null: random", text: "A random probability vector for each record, from a fixed seed. One of the two arms that must lose." },
@@ -225,7 +226,7 @@ const EXPLAIN_NOTE = [
   "Shuffling a question also breaks the questionnaire's skip logic: an answer can land on a record whose earlier answers would have skipped that question, and a record that answered nothing can become one that answered something. That is normal for this measure, and it is why the number says what the fit leaned on rather than what a real questionnaire without that question would give.",
 ];
 
-const FOLD_TIP = "The labelled records are cut into folds once, and every arm uses the same cut. Each outer fold is scored by a model that was fitted without it, so no record is scored by a model that saw it. Inside each outer fold, the inner folds choose the classifier. The holdout is a separate fifth of the records, scored once at the end. The hash names this exact cut, so runs can be compared.";
+const FOLD_TIP = "The labelled records are cut into folds once, and every arm uses the same cut. Each outer fold is scored by a model that was fitted without it, so no record is scored by a model that saw it. Inside each outer fold, the inner folds choose the classifier. The confirmation set (the harness's holdout) is a separate fifth of the records, scored by a model fitted on all the others. The hash names this exact cut, so runs can be compared.";
 const NO_NARRATIVE_TIP = "The rule for a labelled record whose narrative text is empty.";
 const NO_NARRATIVE_RULES = {
   "training-cause-frequencies": "The record gets the cause frequencies of the training records as its probability vector — the prior, with nothing read from that death. This arm reads only the narrative, so an empty narrative carries no information about the death.",
@@ -235,7 +236,7 @@ const ANCHOR_STUDY_URL = "https://doi.org/10.1371/journal.pgph.0006223";
 const ANCHOR_STUDY_CITATION = "Nabukalu D, et al. (2026). A comparison of verbal autopsy assignment methods to obtain adult cause-specific mortality in two longitudinal studies in Rakai and Kalungu districts of South Central, Uganda. PLOS Global Public Health. doi:10.1371/journal.pgph.0006223";
 const RESULT_TIPS = {
   "Scoring": "Which of the two scoring rules this row uses. Both rows score the same predictions.",
-  "Records": "Which records the row covers: the pooled outer folds, each scored by a model fitted without it, or the holdout, scored once at the end.",
+  "Records": "Which records the row covers: the pooled outer folds, each scored by a model fitted without it, or the confirmation set (the harness's holdout), scored by a model fitted on all the other records.",
   "n": "How many records the row covers.",
   "Agreement": "The share of records whose top cause is the physician's cause. An abstention counts as a disagreement. It is never called accuracy: physician coding is the reference, not a gold standard.",
   "Coverage": "The share of records the model answered. It is 1.000 when nothing abstains.",
@@ -248,9 +249,9 @@ const RESULT_TIPS = {
   "ECE": "Expected calibration error: the gap between the probability the model states for its top cause and how often that cause is right. Lower is better. The 0.4 cutoff only means something if this is small.",
 };
 const LLM_TIPS = {
-  "Fit": "Which model instance this row describes: one per outer fold, and the holdout model. Nothing is trained, so the instances differ only in which records they were asked about.",
+  "Fit": "Which model instance this row describes: one per outer fold, and the model for the confirmation set (holdout-model). Nothing is trained, so the instances differ only in which records they were asked about.",
   "Asked": "Records this instance needed an answer for. A record already answered under this configuration comes from the cache.",
-  "From cache": "Answers read back from the cache rather than asked of the model — the out-of-fold sets and the holdout re-use answers, so each record is asked once per configuration.",
+  "From cache": "Answers read back from the cache rather than asked of the model — the out-of-fold sets and the confirmation set re-use answers, so each record is asked once per configuration.",
   "Retried": "Answers cut off at the first token budget and asked again with the larger one.",
   "Failed": "Records with no complete answer after the retry: they got a uniform vector (docs/decisions.md, p5-prompt-v1).",
   "No narrative": "Records with no narrative: nothing to ask, a uniform vector.",
@@ -259,7 +260,7 @@ const LLM_TIPS = {
   "Minutes in backend": "Time the model server spent on this instance's requests, summed over requests (16 run at once, so the wall-clock is shorter).",
 };
 const RECORD_TIPS = {
-  "Record": "The record's id in the data file (newid in the PHMRC join), and the fold that scored it: an outer fold, or the holdout.",
+  "Record": "The record's id in the data file (newid in the PHMRC join), and the fold that scored it: an outer fold, or the confirmation set (shown as holdout).",
   "Narrative": "The narrative as the model saw it, with the data pack's redaction tokens in place. The word count is beside the fold.",
   "Model": "The model's top cause and the probability it gave it, from the stored prediction set — the vector that was scored. Below it, every cause the model listed. A record whose answer failed shows the fallback instead.",
   "Physician": "The physician's cause: the reference.",
@@ -268,8 +269,8 @@ const RECORD_TIPS = {
   "Rationale": "The model's one-sentence rationale, and, folded, its step-by-step reasoning. The model's words, not the harness's.",
 };
 const ENGINE_TIPS = {
-  "Fit": "Which model this row describes: the model for one outer fold, an inner fit that produced part of the out-of-fold set, or the model refitted on all non-holdout records to predict the holdout.",
-  "Stage": "outer: predicts an outer fold's test records. oof: predicts an inner fold, for the out-of-fold set. holdout: predicts the holdout.",
+  "Fit": "Which model this row describes: the model for one outer fold, an inner fit that produced part of the out-of-fold set, or the model refitted on all the other records to predict the confirmation set (holdout-model).",
+  "Stage": "outer: predicts an outer fold's test records. oof: predicts an inner fold, for the out-of-fold set. holdout: predicts the confirmation set.",
   "Training records": "Records the engine was trained on for this fit. On PHMRC data openVA trains per fit.",
   "Scored": "Records this fit predicted.",
   "Minutes": "Wall-clock minutes of this fit inside the engine.",
@@ -280,7 +281,7 @@ const ENGINE_TIPS = {
   "Reused": "The fit was read back from an earlier run of exactly this configuration on exactly these records rather than sampled again.",
 };
 const PICK_TIPS = {
-  "Fit": "Which model the row describes: the model for one outer fold, or the model refitted on all non-holdout records to predict the holdout.",
+  "Fit": "Which model the row describes: the model for one outer fold, or the model refitted on all the other records to predict the confirmation set (holdout-model).",
   "Chosen": "The candidate the random search picked for this fit.",
   "Settings": "The chosen candidate's settings.",
   "Agreement": "Its agreement on this fit's selection folds — the inner folds used for choosing, never the records it is scored on. It cannot be compared with the numbers in the results table.",
@@ -424,7 +425,7 @@ function section(title, ...children) {
 // Engines and nulls are named here; a learned arm is named by the family its selection kept,
 // and a prompted arm by its language model.
 const METHOD_NAMES = { "P1": "InterVA", "P2": "InSilicoVA", "P0_null_uniform": "Uniform", "P0_null_random": "Random" };
-const RECORD_SETS = { outer: "Pooled outer folds", holdout: "Holdout" };
+const RECORD_SETS = { outer: "Pooled outer folds", holdout: "Confirmation set" };
 // Google's description of Gemma's thinking mode, linked from the table and its tooltip.
 const THINKING_URL = "https://ai.google.dev/gemma/docs/capabilities/thinking";
 const DEFAULT_POLICY = "answer-always";
@@ -443,7 +444,7 @@ const OVERVIEW_COLUMNS = [
 ];
 const OVERVIEW_TIPS = {
   "Pipeline": "The pipeline. A prompted pipeline has one row for each language model it ran on and, for each, one row per prompt version, thinking mode and decoding.",
-  "Method/Model": "What produced the predictions: the engine, the language model, or the classifier family that selection kept. When the fits of a run kept different families, the cell names the holdout model's family and how many fits kept it. The families that lost are in the run's details.",
+  "Method/Model": "What produced the predictions: the engine, the language model, or the classifier family that selection kept. When the fits of a run kept different families, the cell names the family of the confirmation-set model and how many fits kept it. The families that lost are in the run's details.",
   "Prompt": "The prompt file the run used, by its version (the file's name). Click it to read the prompt: the system message with the cause list filled in, and the template of the user message. The hash in the window is what the run recorded. Blank for a pipeline that uses no prompt.",
   "Thinking mode": "Whether the model was allowed to reason privately before answering. on: the model wrote a hidden chain of thought first, and only the answer was constrained to the JSON schema; its thinking tokens count against the token budget. off: the model answered directly. n/a: the model has no such switch, or the pipeline uses no language model. Of the three models only Gemma 4 has the switch (Google's description: " + THINKING_URL + ").",
   "Decoding": "How the model chose each token. greedy: temperature 0, always the most likely token, so a rerun repeats the answer (apart from small server-side variation). T, p, k: sampled at that temperature, keeping only the tokens within the top-p probability mass and the top-k most likely; Google's setting for Gemma 4 is T 1.0, p 0.95, k 64. Sampling breaks the endless reasoning loops greedy decoding can fall into, at the cost of answers that vary between reruns. n/a: no language model.",
@@ -459,7 +460,7 @@ const SCORING_TIP = "The rule for scoring the predictions. The predictions are t
 function recordSetTip() {
   const d = DATA.runs[0].data;
   return `Which records the figures cover. The data file has ${d.labelled} records with a physician's cause, and each one is in exactly one of the two sets.\n\n`
-    + `Holdout: ${d.holdout} records, one fifth, set aside before any run. They are scored once, by a model fitted on all the other records.\n\n`
+    + `Confirmation set: ${d.holdout} records, one fifth, set aside before any run (the harness calls it the holdout). They are scored by a model fitted on all the other records. The team saw these scores while choosing models, prompts and thinking modes, so they confirm the outer-fold figures rather than test untouched records. A check on 2026-10-08 found that every choice would be the same if made on the pooled outer folds alone, apart from three ties (see "How the choices were made" under the table).\n\n`
     + `Pooled outer folds: the other ${d.labelled - d.holdout} records. They are cut into ${d.outer_folds} folds, each fold is scored by a model fitted without it, and the folds are pooled, so each of these records is scored once.\n\n`
     + "The Records column shows the size of the set you chose.";
 }
@@ -612,8 +613,26 @@ function drawOverview() {
         (value) => { VIEW.records = value; drawOverview(); })),
     scatterChart(rows),
     el("p", { class: "muted" }, "Click a row to see the run. Click a column heading to sort. Each row is the newest run of that pipeline under that prompt."),
-    el("div", { class: "scroll" }, el("table", { id: "pipelines" }, el("thead", {}, head), el("tbody", {}, body)))));
+    el("div", { class: "scroll" }, el("table", { id: "pipelines" }, el("thead", {}, head), el("tbody", {}, body))),
+    choicesNote()));
   $("overview").replaceChildren(...parts);
+}
+
+// How the team's choices between rows were made, and the three that are ties (the 2026-10-08
+// ranking check, docs/decisions.md holdout-confirmation-set).
+const CHOICE_TIES = [
+  "P6.2.1, prompt v2: MedGemma 27B or Gemma 4 26B-A4B.",
+  "P6.2.1 on Gemma 4 26B-A4B: prompt v1 or v2.",
+  "P6.2.2 on Gemma 4 26B-A4B, prompt v2: thinking mode on or off.",
+];
+function choicesNote() {
+  return el("div", { class: "note" },
+    el("p", {}, el("strong", {}, "How the choices were made. "),
+      "The model behind each prompted pipeline, the prompt version and the thinking mode were chosen on the pooled outer folds. "
+      + "The confirmation set did not change any choice: made on the outer folds alone, 16 of the 19 choices pick the same row as the confirmation set does (check of 2026-10-08)."),
+    el("p", {}, "The other three are ties. The two rows differ by 0.010 or less on the outer folds and swap order on the confirmation set, so neither is better:"),
+    el("ul", {}, CHOICE_TIES.map((tie) => el("li", {}, tie))),
+    el("p", {}, "From 2026-10-08 every new choice is made on the pooled outer folds, and the confirmation set is read once, for the chosen configuration only. The first was P3.3's search epoch limit: the 10-epoch run was chosen over the 5-epoch run."));
 }
 
 // The scatter above the table: agreement across, CSMF accuracy up, one dot per table row, under
@@ -875,7 +894,7 @@ function metadata(run) {
     ["Fold scheme", `${run.fold_scheme_hash}: ${run.data.outer_folds} outer × ${run.data.inner_folds} inner folds`, FOLD_TIP],
     ["Label space", `${run.label_space.id}: ${run.label_space.causes} causes, ${run.label_space.verified ? "verified" : "unverified"}`],
     ["Data file", dataFile(run)],
-    ["Labelled records", `${run.data.labelled}, of which ${run.data.holdout} in the holdout`],
+    ["Labelled records", `${run.data.labelled}, of which ${run.data.holdout} in the confirmation set`],
     ["Created", run.created_at],
   ];
   if (config.embedder) {
@@ -917,7 +936,7 @@ function results(run) {
     "CSMF accuracy", "CCCSMF", "CSMF accuracy (natural)", "CCCSMF (natural)", "CCC (causes)", "ECE"];
   const rows = [];
   for (const result of run.results) {
-    for (const [where, m] of [["pooled outer folds", result.outer], ["holdout", result.holdout]]) {
+    for (const [where, m] of [["pooled outer folds", result.outer], ["confirmation set", result.holdout]]) {
       if (!m) continue;
       rows.push([result.policy, where, m.n, fmt(m.agreement), fmt(m.coverage), fmt(m.answered_agreement),
         fmt(m.csmf_accuracy_resampled), fmt(m.cccsmf_resampled), fmt(m.csmf_accuracy), fmt(m.cccsmf),

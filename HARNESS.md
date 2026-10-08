@@ -53,6 +53,13 @@ Three tiers, plus deployment. Nested CV: the inner loop selects, the outer loop 
    reported as a confirmation — the estimate and its 97.5% interval, read on the no-cutoff run
    like the decision, with the 0.4-cutoff run beside it — and carries no second test.
 
+   **Since 2026-10-08 it is called the confirmation set** (`holdout-confirmation-set` in
+   docs/decisions.md). On PHMRC it was not touched once: the team saw its scores while choosing
+   the prompted arms' models, prompt versions and thinking modes. A check found that every such
+   choice is the same when made on the pooled outer folds alone, apart from three ties. From that
+   date, choices between configurations are made on the pooled outer folds, and the confirmation
+   set is read once, for the chosen configuration only. Code and stored runs keep `holdout`.
+
 `Stage.OOF` is the out-of-fold matrix: row *i* comes from a model that did not train on
 record *i*, stitched across inner folds by `contract.stack_oof()`. It is the only input a
 meta-learner (P6.1, P7) may train on, enforced by `pipelines.require_oof()`.

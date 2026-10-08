@@ -32,11 +32,62 @@ they are touched; nothing is restated from memory.
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
 | `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
+| `rhsp-untouched-test` | How RHSP gets a test set no choice has seen | **Future work, outside this project's scope** (`holdout-confirmation-set`, 2026-10-08). RHSP's fields differ materially from PHMRC's, so PHMRC-trained models cannot be applied to it; every arm is rebuilt and retrained on Rakai labels. The plan: (1) fix the method before any Rakai label is seen: the arms, the selection rule, the search grids and epoch limit, the metrics and hypotheses, and the 20% holdout and its seed; (2) build the format-specific parts without labels: the field mapping, the verbalisation texts and the prompts' input paragraphs, on the format twin and on Rakai records with the cause column removed; (3) split off the Rakai holdout when the data is loaded, its labels kept apart from the working data until the method is locked; (4) make every choice on the Rakai outer folds, then score the Rakai holdout once, for the chosen configurations only |
 | `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6. Smoke tests 2026-10-05, one H100: P4.2 about 2,000 training tokens/s, 0.14 H100-hours for a 3-epoch fit; P6.3 about 4,900 tokens/s, 1.0 H100-hour; both within, before about 12 minutes of loading per job |
 
 ---
 
 ## Taken
+
+### `holdout-confirmation-set` — the PHMRC holdout is a confirmation set; choices are made on the pooled outer folds
+
+**2026-10-08.** Michael's decision, in reply to the argument that showing holdout scores in the
+viewer breaks the holdout's independence and the H1 verdict. The full response, with its
+citations, is `Docs/Holdout_response_2026-10-08.md` on the project Drive.
+
+What happened. The team chose the model behind each prompted arm, the prompt version (v1 or v2)
+and the thinking mode with outer-fold and holdout scores in view. The holdout was therefore not
+"touched once" as `HARNESS.md` §2 planned. H1 and H5 are unaffected in their inputs: they are
+decided on the pooled outer folds, and the holdout is a confirmation with no second test
+(`HARNESS.md` §2, §6).
+
+The check (2026-10-08), on the 24 prompted variants of P3.2, P5, P6.2.1 and P6.2.2, top-1
+agreement, no cutoff; 4,519 outer-fold records and 1,131 holdout records:
+
+- **Same choices.** Each of the 19 choices was made on the pooled outer folds alone and compared
+  with the holdout's pick. 16 of 19 pick the same variant; the rank correlation over the 24 variants
+  is 0.923. The three that differ are ties: margins of 0.010 or less on the outer folds and 0.004
+  or less on the holdout, with the order swapped. They are P6.2.1 prompt v2 (MedGemma or Gemma 4),
+  P6.2.1 on Gemma 4 (prompt v1 or v2), and P6.2.2 on Gemma 4 v2 (thinking on or off). Every choice
+  with an outer-fold margin above 0.012 holds on the holdout.
+- **Winner's curse.** For the best variant of each arm, chosen on the outer folds, the holdout
+  score is lower by 0.003 more on average than the arm's other variants. For P6.2.1 and P6.2.2 it
+  is 0.016 and 0.012 more: within the noise of one holdout score (standard error about 0.015),
+  but in the expected direction, and reported beside H1.
+- **Shared drop.** Holdout scores are about 0.013 lower than outer-fold scores for chosen and
+  unchosen variants alike; that part is not a selection effect.
+- **Prompt v2.** Its gains held where they were large (P6.2.1 on MedGemma: +0.076 outer, +0.064
+  holdout). Its guidance was written from development-record errors only (`prompt-v2-frozen`), so
+  its outer-fold gain may still be optimistic.
+
+The operative rules:
+
+1. **Past choices are outer-fold choices.** Reports and the viewer say that the choices of model,
+   prompt version and thinking mode rest on the pooled outer folds, and name the three ties as
+   ties.
+2. **The PHMRC holdout is called the confirmation set** in reports and the viewer. Reports say it
+   was seen during development, give the check above as the evidence that this changed no choice,
+   and give the shared drop of about 0.013. Code and stored runs keep the name `holdout`.
+3. **From 2026-10-08, every choice between configurations is made on the pooled outer folds,**
+   and the confirmation set is read once, for the chosen configuration only. The selection inside
+   each outer fold (`HARNESS.md` §2, §6) is unchanged. First case: P3.3's 10-epoch run was chosen
+   over the 5-epoch run (`finetune-epoch-limit-10`). Next: P6.3 and any prompt v3.
+4. **No fresh PHMRC holdout.** It would mean re-splitting the data and re-running every arm,
+   including the fine-tuned ones (the two P3.3 runs took about 44 and 50 H100-hours, about $155 and $175). The check
+   shows it would change no choice, and would remove a selection effect of 0.003 on average and
+   0.016 at most for any arm.
+
+A test set that no choice has seen belongs to RHSP; see `rhsp-untouched-test` under Open.
 
 ### `finetune-epoch-limit-10` — the fine-tuned arms' search may train up to 10 epochs
 
@@ -52,6 +103,15 @@ but the slow candidate (rank 8 at 5e-5, which the P3.3 holdout model chose) scor
 after the best validation loss). P3.3 is re-run under it, so that P6.3 − P3.3 compares arms trained
 under one rule; the 5-epoch P3.3 run stays stored beside it. P4.2 is unaffected: every fit stopped
 at epoch 2. The test cost about 5.8 hours on the 4-H100 pod.
+
+**Result, 2026-10-08.** The 10-epoch P3.3 run (config `bb527ba3a2f43c4b`) chose 7, 5, 5, 3 and 6
+epochs for outer folds 0–4 and 6 for the holdout model, so no fit reached the limit. On the pooled
+outer folds (no cutoff) it scored agreement 0.449 against the 5-epoch run's 0.443, and resampled
+CSMF accuracy 0.677 against 0.667, with ECE 0.070 against 0.069. It was chosen on these figures
+under `holdout-confirmation-set`, and its confirmation set (holdout) was then read once: agreement
+0.469, resampled CSMF accuracy 0.665, ECE 0.049. The 0.006 gain is the size of the GPU run-to-run
+variation measured in `finetune-stop-on-loss`, so the two runs are close to a tie; the rule picks
+the higher agreement. The run took 50.2 H100-hours over its 30 jobs, about $175 at $3.49.
 
 ### `p3-2-prompt-frozen` — P3.2's prompt is frozen before any full run
 
