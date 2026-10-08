@@ -46,8 +46,18 @@ backend (`AnthropicBackend`, Claude Opus 5.5 and Fable 5.1) may send PHMRC recor
 API now: PHMRC is public data, and the open RHSP ruling (`rhsp-processing-environment`) is about
 RHSP's narratives. For any label space that is not public, the backend stays off until RHSP
 rules. The gate should follow the label space (the list `records.py` keeps for the viewer's
-per-record tables), not a single environment switch. Nothing has run yet: no Anthropic key is
-configured, and PR #11 needs the fixes listed in its review before a real run.
+per-record tables), not a single environment switch.
+
+**The backend as built (PR #11 with its review fixes, 2026-10-08).** Public label spaces need no
+switch; `VA_ALLOW_HOSTED_LLM=yes` opens the rest and waits on RHSP. The hosted models always think
+(adaptive thinking cannot be turned off on Opus 5.5 or Fable 5.1), so each has its own budget,
+asked once (16,000 and 32,000 tokens), and its effort level pinned explicitly, by default the
+API's own (medium on Opus 5.5, high on Fable 5.1); thinking and effort enter the configuration
+hash and the answer cache's key. Any prompted run stops once more than a quarter of at least 50
+answers fail, and the smoke test fails above 5%. The system prompt is marked for the prompt
+cache; `--batch` uses the Message Batches API at half price. Rate limits are waited out
+(`retry-after`). Run records carry the tokens and an estimated price. Nothing has run yet: no
+Anthropic key is configured.
 
 ### `holdout-confirmation-set` — the PHMRC holdout is a confirmation set; choices are made on the pooled outer folds
 

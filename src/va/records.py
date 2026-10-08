@@ -27,7 +27,7 @@ import numpy as np
 
 from va.folds import PUBLIC_LABEL_SPACES, FoldAssignment
 from va.ingest import Dataset
-from va.llm import AnswerCache, CacheKey, Decoding, parse_answer, thinking_mode
+from va.llm import AnswerCache, CacheKey, Decoding, answer_mode, parse_answer
 from va.report import prompted_record_path
 from va.store import find_arm_runs, load_arm_run
 
@@ -139,8 +139,9 @@ def record_table(
                 decoding=decoding,
                 record_id=record_id,
                 inputs_hash=inputs_hash,
-                # A thinking run's answers are cached under their own key (CacheKey.mode).
-                mode="thinking" if thinking_mode(config.get("request_extra")) == "on" else "",
+                # A thinking run's answers are cached under their own key (CacheKey.mode),
+                # and a hosted run's under its effort level too.
+                mode=answer_mode(config.get("request_extra")),
             )
             row = _row(
                 record,

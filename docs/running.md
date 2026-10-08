@@ -169,38 +169,69 @@ image too. `stop` and `terminate` refuse without `--yes`: a stopped pod often ca
 again (decision `pod-control`). `~/work/llm-sweep.sh` strings the models and arms together for an
 unattended sweep; it never stops the pod unless asked.
 
-### The hosted backend (Claude): off until RHSP rules
+### The hosted backend (Claude): public PHMRC data only
 
-P5's card names two backends behind one interface, local and hosted. The hosted one is
-`AnthropicBackend` in `va/llm.py`, for the models in `HOSTED_MODELS` (`--llm claude-opus-5-5 |
-claude-fable-5-1`). It takes the same `chat()` / `models()` calls and returns the same `Reply`, so
-P5, P6.2 and the answer cache need no change.
+`AnthropicBackend` in `va/llm.py` serves the models in `HOSTED_MODELS` (`--llm claude-opus-5-5 |
+claude-fable-5-1`) through Anthropic's Messages API. It takes the same calls and returns the same
+answers as the vLLM backend, so every prompted arm runs on it unchanged: P5, P6.2.1, P6.2.2 and
+P3.2, and `va llm smoke` and `va llm repeat`. The fine-tuned arms (P4.2, P3.3, P6.3) cannot: the
+API offers no fine-tuning of these models.
 
-It is **off**. Whether a hosted model may read the narratives is RHSP's ruling
-(`rhsp-processing-environment` in `docs/decisions.md`), still open; until then every call refuses
-before anything is sent. Only after that ruling allows it:
+**Which data may go.** Records of a public label space only (`phmrc_adult_gs34`;
+`hosted-llm-phmrc` in `docs/decisions.md`). Any other label space waits on RHSP's ruling
+(`rhsp-processing-environment`); `VA_ALLOW_HOSTED_LLM=yes` is the switch for that day and must not
+be set before it.
+
+**The key.** Create an API key in the Claude Console (platform.claude.com, API keys). It is billed
+to that organization's API credits, apart from any claude.ai subscription; a monthly spend limit
+in the Console is worth setting. Add it to `~/.config/va/llm.env`, which lives in your home folder,
+outside every repository, and is read with `source` before a run:
 
 ```bash
-export VA_ALLOW_HOSTED_LLM=yes      # anything else, or unset: off
-export ANTHROPIC_API_KEY=...        # never written anywhere by the harness
-va llm check --llm claude-opus-5-5
-va run p5 --llm claude-opus-5-5 --temperature 1 ...
+echo 'export ANTHROPIC_API_KEY=<your key>' >> ~/.config/va/llm.env
 ```
 
-Two differences from the served models, both recorded rather than hidden:
+The harness never writes the key anywhere, and error messages never show it.
 
-* **No greedy decoding, no seed.** Claude models newer than Opus 4.6 accept only the default
-  sampling (temperature 1.0, no top-p or top-k), and the Messages API has no seed. The backend
-  refuses any other setting, so a hosted run must say `--temperature 1`, and its configuration
-  hash records that. The repeatability check (`va llm repeat`) carries more weight for it.
+**A run.** Smoke-test first; the smoke test fails when more than 5% of its answers fail:
+
+```bash
+source ~/.config/va/llm.env
+va llm check --llm claude-opus-5-5
+va llm smoke --arm p3.2 --llm claude-opus-5-5 --temperature 1 --data ... --codebook ... \
+  --label-space phmrc_adult_gs34
+va run p3.2 --llm claude-opus-5-5 --temperature 1 --batch ...
+```
+
+How the hosted models differ from the served ones, all recorded in the run's configuration:
+
+* **No greedy decoding, no seed.** These models accept only temperature 1.0 (no top-p or top-k),
+  and the API has no seed. A run must say `--temperature 1`; anything else is refused. The
+  repeatability check (`va llm repeat`) carries more weight for them.
+* **They always think.** Adaptive thinking cannot be turned off on Opus 5.5 or Fable 5.1, and the
+  thinking counts against `max_tokens`. So each model has its own budget (16,000 tokens on Opus
+  5.5, 32,000 on Fable 5.1), asked once, and its effort level is pinned explicitly: the API's own
+  default unless `--effort` says otherwise (medium on Opus 5.5, high on Fable 5.1). Thinking and
+  effort are part of the configuration hash and of the answer cache's key, and the viewer shows
+  them in the Thinking column.
+* **A failing run stops.** Any prompted run stops once more than a quarter of at least 50
+  answers have failed: that is a budget or server fault, and every further answer would be a
+  uniform vector paid for. Answers so far stay cached.
 * **The schema, less its bounds.** The server enforces the answer schema (`output_config.format`)
-  with the cause list as an enum, but does not accept `minItems`, `maxItems`, `minimum` or
-  `maximum`; those are removed from what is sent. `parse_answer` still refuses a negative
-  probability or a cause outside the list. The arm keeps the hash of the full schema; the reply's
-  fingerprint records the API version and the hash of the schema the server enforced.
+  with the cause list as an enum, but not `minItems`, `maxItems`, `minimum` or `maximum`; those are
+  removed from what is sent. `parse_answer` still refuses a negative probability or a cause
+  outside the list.
+* **A refusal is not an answer.** `stop_reason` `refusal` gives the record the uniform vector,
+  counted as failed.
 
-A refusal (`stop_reason` `refusal`) is not an answer: the record gets the uniform vector and is
-counted as failed, as a cut-off answer is after its retry.
+**Cost.** Every record repeats the same system prompt, so it is marked for the prompt cache
+(cached reads cost 5% of the input price on Opus 5.5, 2.5% on Fable 5.1). `--batch` sends the
+requests through the Message Batches API at half price; the requests in flight (1,000 by default
+with `--batch`) go as one batch, and most batches end within an hour, so a batched run takes
+longer. Without `--batch`, 4 requests are in flight, and a rate-limited request waits as long as
+the server's `retry-after` asks. Each run record (`backend.usage`) and the end of each run give the
+tokens and the estimated price, at the prices of 2026-10-08 (Opus 5.5: $4 input, $20 output per
+million tokens; Fable 5.1: $10 and $50). Answers read from the harness's own cache cost nothing.
 
 ### P6.2.1 — data-level fusion on the coded questionnaire
 

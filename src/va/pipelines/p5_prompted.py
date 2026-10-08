@@ -34,6 +34,7 @@ from va.labels import LabelSpace
 from va.llm import (
     DEFAULT_MODEL,
     DEFAULT_REVISION,
+    HOSTED_MODELS,
     MAX_CAUSES,
     MODELS,
     AnswerCache,
@@ -43,11 +44,11 @@ from va.llm import (
     LLMError,
     Prompt,
     Reply,
+    answer_mode,
     answer_schema,
     model_tag,
     parse_answer,
     schema_hash,
-    thinking_mode,
     thinking_request_extra,
 )
 from va.pipelines.base import NARRATIVE, Capabilities, Pipeline, PipelineError
@@ -55,6 +56,13 @@ from va.pipelines.base import NARRATIVE, Capabilities, Pipeline, PipelineError
 #: What a record with no narrative, or no complete answer, is predicted.
 NO_NARRATIVE_RULE = "uniform"
 FAILED_ANSWER_RULE = "retry once at retry_max_tokens, then uniform"
+
+#: A run stops once this share of its answers has failed, after at least
+#: :data:`FAILURE_GUARD_MIN_ANSWERS` answers: it is a budget or a server fault, not the
+#: model's judgement, and every further answer would be a uniform vector paid for. The worst
+#: run so far lost 5.5% (P5 v1 on Gemma 4).
+FAILURE_GUARD_SHARE = 0.25
+FAILURE_GUARD_MIN_ANSWERS = 50
 
 
 @dataclass
@@ -135,6 +143,7 @@ class PromptedLLM(Pipeline):
         repeat: int = 0,
         progress: Callable[[str], None] | None = None,
         thinking: bool | None = None,
+        effort: str | None = None,
     ) -> None:
         if concurrency < 1:
             raise PipelineError("concurrency must be at least 1")
@@ -153,14 +162,27 @@ class PromptedLLM(Pipeline):
         self.model_tag = model_tag(model)
         self.id = f"{self.base_id}-{self.model_tag}"
         served = MODELS.get(self.model_tag)
-        self.request_extra = dict(served.request_extra) if served else {}
-        if thinking is not None:
-            if not (served and served.thinking_switch):
-                raise PipelineError(f"{self.model_tag} has no thinking switch")
-            self.request_extra.update(thinking_request_extra(thinking))
-        #: Separates a thinking run's cached answers from a plain run's: same prompt, same
-        #: decoding, a different way of answering.
-        self.cache_mode = "thinking" if thinking_mode(self.request_extra) == "on" else ""
+        hosted = HOSTED_MODELS.get(self.model_tag)
+        if hosted is not None:
+            # A hosted model always thinks (adaptive); its effort level is pinned explicitly.
+            if thinking is False:
+                raise PipelineError(f"{self.model_tag} always thinks; it cannot be turned off")
+            try:
+                self.request_extra = hosted.request_extra(effort)
+            except LLMError as exc:
+                raise PipelineError(f"{self.base_id}-{self.model_tag}: {exc}") from exc
+        else:
+            if effort is not None:
+                raise PipelineError(f"{self.model_tag} takes no effort level (hosted models do)")
+            self.request_extra = dict(served.request_extra) if served else {}
+            if thinking is not None:
+                if not (served and served.thinking_switch):
+                    raise PipelineError(f"{self.model_tag} has no thinking switch")
+                self.request_extra.update(thinking_request_extra(thinking))
+        #: Separates a thinking run's cached answers from a plain run's, and a hosted run's at
+        #: one effort level from another's: same prompt, same decoding, a different way of
+        #: answering.
+        self.cache_mode = answer_mode(self.request_extra)
         self.decoding = Decoding() if decoding is None else decoding
         self.concurrency = concurrency
         #: Which repeat pass this is: 0 for a run, 1.. for the repeatability check, which asks the
@@ -249,22 +271,31 @@ class PromptedLLM(Pipeline):
         next_mark = 10
         started = time.perf_counter()
         with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
-            for i, listed in pool.map(
-                lambda item: (item[0], self._answer(item[1], item[2], inputs_hash=inputs_hash)),
-                messages,
-            ):
-                if listed is not None:
-                    probs[i] = _vector(listed, self.label_space)
-                done += 1
-                percent = done * 100 // len(messages)
-                if percent >= next_mark:
-                    elapsed = time.perf_counter() - started
-                    left = elapsed * (len(messages) - done) / done
-                    self._say(
-                        f"{stage_name}: {done} of {len(messages)} answers ({percent}%), "
-                        f"{elapsed / 60:.1f} min so far, about {left / 60:.0f} min left"
-                    )
-                    next_mark = (percent // 10 + 1) * 10
+            try:
+                for i, listed in pool.map(
+                    lambda item: (
+                        item[0],
+                        self._answer(item[1], item[2], inputs_hash=inputs_hash),
+                    ),
+                    messages,
+                ):
+                    if listed is not None:
+                        probs[i] = _vector(listed, self.label_space)
+                    done += 1
+                    percent = done * 100 // len(messages)
+                    if percent >= next_mark:
+                        elapsed = time.perf_counter() - started
+                        left = elapsed * (len(messages) - done) / done
+                        self._say(
+                            f"{stage_name}: {done} of {len(messages)} answers ({percent}%), "
+                            f"{elapsed / 60:.1f} min so far, about {left / 60:.0f} min left"
+                        )
+                        next_mark = (percent // 10 + 1) * 10
+            except BaseException:
+                # A stopped run sends nothing more: the requests still queued are dropped, and
+                # only those already in flight finish.
+                pool.shutdown(wait=True, cancel_futures=True)
+                raise
 
     def _answer(
         self, record_id: str, user: str, *, inputs_hash: str = ""
@@ -303,8 +334,20 @@ class PromptedLLM(Pipeline):
         listed = parse_answer(final.content, self.label_space.causes)
         if listed is None or final.finish_reason == "length":
             self.stats.failed += 1
+            self._check_failures()
             return None
         return listed
+
+    def _check_failures(self) -> None:
+        """Stop the run when too many answers fail (:data:`FAILURE_GUARD_SHARE`)."""
+        asked, failed = self.stats.asked, self.stats.failed
+        if asked >= FAILURE_GUARD_MIN_ANSWERS and failed > FAILURE_GUARD_SHARE * asked:
+            raise PipelineError(
+                f"{self.id}: {failed} of {asked} answers failed (cut off or unreadable). That "
+                "is a budget or server fault, not the model's judgement; the run stops. Check "
+                "--max-tokens (a thinking model spends its budget on thinking first) and the "
+                "smoke test. Answers so far are cached."
+            )
 
     def _ask(self, user: str) -> list[Reply]:
         replies = []

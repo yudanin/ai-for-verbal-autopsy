@@ -197,6 +197,8 @@ const MODEL_NOTES = {
   "ministral3-14b": { name: "Ministral 3 14B Instruct", text: "The pinned baseline: Mistral's 14B dense model (Apache 2.0), the model every prompted arm was first built and run on." },
   "medgemma-27b": { name: "MedGemma 27B (text)", text: "The knowledge arm: Google's MedGemma 27B, a Gemma 3 27B tuned on medical text — the only open model with medical training. On medical exams it scores far above its base (MedQA 89.8 against 74.9; AfriMed-QA 84.0 against 72.0), but its general reasoning is a generation old (no thinking mode) and it runs under the Health AI Developer Foundations terms, so it is run here on public PHMRC data only. It tests whether what we lack is medical knowledge." },
   "gemma4-26b-a4b": { name: "Gemma 4 26B-A4B", text: "The reasoning arm: Google's Gemma 4 mixture-of-experts model, 25B parameters with 3.8B active per token, Apache 2.0. On general reasoning it scores far above the baseline (GPQA Diamond 82.3 against Ministral's 71.2; MMLU-Pro 82.6), and decodes about as fast as a 4B model. Its thinking mode is pinned off so the three models get the same prompt and budget. It tests whether what we lack is reasoning." },
+  "claude-opus-5-5": { name: "Claude Opus 5.5", text: "The hosted arm: Anthropic's Claude Opus 5.5, reached through Anthropic's API rather than a rented GPU, on the public PHMRC data only (docs/decisions.md, hosted-llm-phmrc). It thinks before every answer (adaptive thinking cannot be turned off), at the effort level the configuration pins. The API accepts no sampling setting but temperature 1 and has no seed, so its answers are not repeatable the way the greedy runs are." },
+  "claude-fable-5-1": { name: "Claude Fable 5.1", text: "The hosted alternative: Anthropic's Claude Fable 5.1, through Anthropic's API, on the public PHMRC data only (hosted-llm-phmrc). It always thinks, at the effort level the configuration pins; temperature 1, no seed." },
 };
 
 function pipelineAbout(modelId) {
@@ -428,6 +430,9 @@ const METHOD_NAMES = { "P1": "InterVA", "P2": "InSilicoVA", "P0_null_uniform": "
 const RECORD_SETS = { outer: "Pooled outer folds", holdout: "Confirmation set" };
 // Google's description of Gemma's thinking mode, linked from the table and its tooltip.
 const THINKING_URL = "https://ai.google.dev/gemma/docs/capabilities/thinking";
+// Anthropic's description of thinking, for the hosted Claude rows.
+const CLAUDE_THINKING_URL = "https://platform.claude.com/docs/en/build-with-claude/thinking";
+const thinkingUrlOf = (run) => (run && run.llm && String(run.llm.model || "").startsWith("claude") ? CLAUDE_THINKING_URL : THINKING_URL);
 const DEFAULT_POLICY = "answer-always";
 const OVERVIEW_COLUMNS = [
   { key: "pipeline", label: "Pipeline", text: true },
@@ -446,7 +451,7 @@ const OVERVIEW_TIPS = {
   "Pipeline": "The pipeline. A prompted pipeline has one row for each language model it ran on and, for each, one row per prompt version, thinking mode and decoding.",
   "Method/Model": "What produced the predictions: the engine, the language model, or the classifier family that selection kept. When the fits of a run kept different families, the cell names the family of the confirmation-set model and how many fits kept it. The families that lost are in the run's details.",
   "Prompt": "The prompt file the run used, by its version (the file's name). Click it to read the prompt: the system message with the cause list filled in, and the template of the user message. The hash in the window is what the run recorded. Blank for a pipeline that uses no prompt.",
-  "Thinking mode": "Whether the model was allowed to reason privately before answering. on: the model wrote a hidden chain of thought first, and only the answer was constrained to the JSON schema; its thinking tokens count against the token budget. off: the model answered directly. n/a: the model has no such switch, or the pipeline uses no language model. Of the three models only Gemma 4 has the switch (Google's description: " + THINKING_URL + ").",
+  "Thinking mode": "Whether the model was allowed to reason privately before answering. on: the model wrote a hidden chain of thought first, and only the answer was constrained to the JSON schema; its thinking tokens count against the token budget. off: the model answered directly. n/a: the model has no such switch, or the pipeline uses no language model. Of the three open-weight models only Gemma 4 has the switch (Google's description: " + THINKING_URL + "). The hosted Claude models always think (adaptive thinking, which cannot be turned off), so their cell reads on, with the effort level the run pinned (Anthropic's description: " + CLAUDE_THINKING_URL + ").",
   "Decoding": "How the model chose each token. greedy: temperature 0, always the most likely token, so a rerun repeats the answer (apart from small server-side variation). T, p, k: sampled at that temperature, keeping only the tokens within the top-p probability mass and the top-k most likely; Google's setting for Gemma 4 is T 1.0, p 0.95, k 64. Sampling breaks the endless reasoning loops greedy decoding can fall into, at the cost of answers that vary between reruns. n/a: no language model.",
   "Records": RESULT_TIPS["n"],
   "Agreement": RESULT_TIPS["Agreement"],
@@ -476,7 +481,11 @@ const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", sort
 // prompt it ran with, so v1 and v2 sit side by side. The row key is "<model id>|<prompt version>".
 const promptVersionOf = (run) => (run.llm && run.llm.prompt ? run.llm.prompt.version : "");
 // "on", "off", or "" for a model with no thinking switch (and for every pipeline without a model).
-const thinkingOf = (run) => (run.llm && run.llm.thinking) || "";
+// "on" or "off" (with the effort level for a hosted run), or "" for a model with no switch.
+const thinkingOf = (run) => {
+  const thinking = (run.llm && run.llm.thinking) || "";
+  return thinking && run.llm.effort ? `${thinking}, effort ${run.llm.effort}` : thinking;
+};
 // "greedy" at temperature 0, else the sampling settings; "" for a pipeline with no language model.
 function decodingOf(run) {
   const d = run.llm && run.llm.decoding;
@@ -585,7 +594,7 @@ function drawOverview() {
       OVERVIEW_COLUMNS.map((column) => (column.key === "prompt"
         ? el("td", {}, row.prompt ? promptLink(row.run) : "—")
         : column.key === "thinking" && row.thinking !== "n/a"
-          ? el("td", {}, el("a", { href: THINKING_URL, target: "_blank", rel: "noopener noreferrer", title: "Google's description of thinking mode" }, row.thinking))
+          ? el("td", {}, el("a", { href: thinkingUrlOf(row.run), target: "_blank", rel: "noopener noreferrer", title: "What thinking mode is" }, row.thinking))
         : column.text
           ? el("td", {}, row[column.key])
           : el("td", { class: "num" }, fmt(row.scores[column.key], column.digits ?? 3)))));
