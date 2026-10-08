@@ -7,6 +7,9 @@ module holds everything that is not the arm itself:
   rented GPU today, another server or a hosted API later — through the standard library, so the
   harness gains no dependency. The address and the key come from the environment
   (:func:`backend_from_env`); the key is never written anywhere by this code.
+* :class:`AnthropicBackend` offers the same interface for the P5 card's hosted backend (Claude,
+  :data:`HOSTED_MODELS`). It is off unless ``VA_ALLOW_HOSTED_LLM=yes``: whether a hosted model
+  may read the narratives is RHSP's ruling, still open (``rhsp-processing-environment``).
 * :func:`load_prompt` reads a prompt file with ``[system]`` and ``[user]`` sections and fills its
   placeholders — the cause list from the label space, the redaction tokens the data pack uses —
   so the hash of the filled prompt (:func:`prompt_hash`) covers the exact names the model saw.
@@ -28,9 +31,11 @@ import http.client
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -77,11 +82,33 @@ def thinking_request_extra(on: bool) -> dict[str, Any]:
 
 def thinking_mode(request_extra: Mapping[str, Any] | None) -> str | None:
     """``"on"``, ``"off"`` or ``None`` (the model has no switch), read from a run's request
-    extras — the one place a run records it."""
-    kwargs = (request_extra or {}).get("chat_template_kwargs") or {}
+    extras — the one place a run records it. A hosted model's ``thinking`` field (Anthropic's
+    form) counts too: adaptive thinking is on."""
+    extra = request_extra or {}
+    hosted = extra.get("thinking")
+    if isinstance(hosted, Mapping):
+        return "off" if hosted.get("type") == "disabled" else "on"
+    kwargs = extra.get("chat_template_kwargs") or {}
     if "enable_thinking" not in kwargs:
         return None
     return "on" if kwargs["enable_thinking"] else "off"
+
+
+def effort_of(request_extra: Mapping[str, Any] | None) -> str | None:
+    """The effort level a hosted run pinned (``output_config.effort``), or ``None``."""
+    output = (request_extra or {}).get("output_config") or {}
+    return output.get("effort") if isinstance(output, Mapping) else None
+
+
+def answer_mode(request_extra: Mapping[str, Any] | None) -> str:
+    """The cache's ``mode`` for a run: ``""`` without thinking, ``"thinking"`` for an
+    open-weight thinking run (the key every earlier thinking answer was stored under), and
+    ``"thinking-<effort>"`` for a hosted run, so answers given at one effort level are never
+    read back for another."""
+    if thinking_mode(request_extra) != "on":
+        return ""
+    effort = effort_of(request_extra)
+    return f"thinking-{effort}" if effort else "thinking"
 
 
 #: The three models of the P5 / P6.2 comparison, by tag.
@@ -577,6 +604,632 @@ def backend_from_env(environ: Mapping[str, str] | None = None, **kwargs: Any) ->
         )
     kwargs.setdefault("stream", True)
     return ChatBackend(base_url, env.get(API_KEY_VAR) or None, **kwargs)
+
+
+# -- hosted models: Anthropic's Claude, behind the same interface ------------------------------
+
+#: Hosted processing of a label space that is not public waits on RHSP's ruling
+#: (``rhsp-processing-environment``); this variable, set to ``yes``, is the switch for that day.
+#: Public label spaces (:data:`va.folds.PUBLIC_LABEL_SPACES`) need no switch
+#: (``hosted-llm-phmrc``, 2026-10-08).
+ALLOW_HOSTED_VAR = "VA_ALLOW_HOSTED_LLM"
+ANTHROPIC_KEY_VAR = "ANTHROPIC_API_KEY"
+ANTHROPIC_BASE_URL_VAR = "VA_ANTHROPIC_BASE_URL"
+ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
+#: The Messages API version header every request carries.
+ANTHROPIC_VERSION = "2023-06-01"
+
+#: JSON-schema keywords Anthropic's structured outputs do not accept. They are removed from the
+#: schema the server enforces; :func:`parse_answer` still checks the probabilities, and the arm
+#: keeps the hash of the full schema, so the configuration is the same one P5 pre-registered.
+UNSUPPORTED_SCHEMA_KEYWORDS = frozenset(
+    {
+        "minItems",
+        "maxItems",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "minLength",
+        "maxLength",
+        "multipleOf",
+    }
+)
+
+#: The effort levels the Messages API accepts (``output_config.effort``).
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+#: Attempts for one hosted request (connection errors, 429, 5xx), and the longest single wait.
+#: A rate-limited hosted run waits rather than stops: a stop throws away nothing (the cache
+#: keeps every answer) but needs someone to restart it.
+HOSTED_ATTEMPTS = 10
+HOSTED_MAX_WAIT_SECONDS = 120.0
+
+#: Prompt-cache price multipliers on the input price (Anthropic's pricing page, 2026-10-08):
+#: a 5-minute cache write costs 1.25x, a 1-hour write 2x; a read costs the model's own share.
+#: The Batch API halves everything.
+CACHE_WRITE_5M = 1.25
+CACHE_WRITE_1H = 2.0
+BATCH_DISCOUNT = 0.5
+
+
+@dataclass(frozen=True)
+class HostedModel:
+    """One hosted model the prompted arms may run on.
+
+    There is no checkpoint to pin: the API model id is the pin (``revision`` stays ``None``;
+    every Claude id from the 4.6 generation on is a fixed snapshot). These models think before
+    every answer and cannot be told not to, and the thinking counts against ``max_tokens``, so
+    each carries its own budget, and its effort level is pinned explicitly (``default_effort``
+    is the API's own default, written down). ``fixed_sampling``: the model accepts no sampling
+    settings but the default (temperature 1.0, no top-p or top-k), so a run on it must say
+    ``--temperature 1`` and is not greedy. Prices are US dollars per million tokens."""
+
+    tag: str
+    model: str
+    provider: str
+    note: str
+    default_effort: str
+    max_tokens: int
+    input_price: float
+    output_price: float
+    cache_read_share: float
+    fixed_sampling: bool = True
+    revision: str | None = None
+    #: Thinking is always on; there is no switch to turn it off.
+    thinking_switch: bool = False
+
+    def request_extra(self, effort: str | None = None) -> dict[str, Any]:
+        """What every request on this model carries: adaptive thinking, said out loud, and the
+        effort level. Both enter the arm's configuration hash and the cache key."""
+        level = self.default_effort if effort is None else effort
+        if level not in EFFORT_LEVELS:
+            raise LLMError(f"effort must be one of {', '.join(EFFORT_LEVELS)}; got {level!r}")
+        return {"thinking": {"type": "adaptive"}, "output_config": {"effort": level}}
+
+
+#: The hosted models of the P5 card's "hosted" backend, by tag. Budgets: thinking plus the
+#: answer; a run pays only for what the model writes.
+HOSTED_MODELS: dict[str, HostedModel] = {
+    "claude-opus-5-5": HostedModel(
+        tag="claude-opus-5-5",
+        model="claude-opus-5-5",
+        provider="anthropic",
+        note="the hosted arm: Anthropic's Claude Opus 5.5 (adaptive thinking, always on)",
+        default_effort="medium",
+        max_tokens=16000,
+        input_price=4.0,
+        output_price=20.0,
+        cache_read_share=0.05,
+    ),
+    "claude-fable-5-1": HostedModel(
+        tag="claude-fable-5-1",
+        model="claude-fable-5-1",
+        provider="anthropic",
+        note="the hosted alternative: Anthropic's Claude Fable 5.1 (adaptive thinking, always on)",
+        default_effort="high",
+        max_tokens=32000,
+        input_price=10.0,
+        output_price=50.0,
+        cache_read_share=0.025,
+    ),
+}
+
+
+def hosted_model(model: str) -> HostedModel | None:
+    """The registered hosted model with this API id, or ``None``."""
+    return next((m for m in HOSTED_MODELS.values() if m.model == model), None)
+
+
+def hosted_allowed(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the switch for label spaces that are not public is on."""
+    env = os.environ if environ is None else environ
+    return env.get(ALLOW_HOSTED_VAR, "").strip().lower() == "yes"
+
+
+def anthropic_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """The answer schema as Anthropic's structured outputs accept it: the keywords in
+    :data:`UNSUPPORTED_SCHEMA_KEYWORDS` removed, everything else (the cause enum, the required
+    fields, ``additionalProperties: false``) kept."""
+
+    def strip(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {k: strip(v) for k, v in node.items() if k not in UNSUPPORTED_SCHEMA_KEYWORDS}
+        if isinstance(node, list):
+            return [strip(v) for v in node]
+        return node
+
+    return strip(dict(schema))
+
+
+#: Anthropic's stop reasons in the vocabulary the arm reads: ``length`` is a cut-off answer.
+STOP_REASONS = {"end_turn": "stop", "max_tokens": "length", "stop_sequence": "stop"}
+
+#: ``(method, url, headers, body or None, timeout) -> (status, body)`` or
+#: ``(status, body, response headers)``; the headers carry ``retry-after``.
+MethodTransport = Callable[[str, str, Mapping[str, str], bytes | None, float], tuple[Any, ...]]
+
+
+def _urllib_method_transport(
+    method: str, url: str, headers: Mapping[str, str], body: bytes | None, timeout: float
+):
+    request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read(), dict(response.headers.items())
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(), dict(exc.headers.items()) if exc.headers else {}
+    except http.client.HTTPException as exc:
+        raise OSError(f"{type(exc).__name__}: {exc}") from exc
+
+
+def _retry_after(headers: Mapping[str, str]) -> float | None:
+    for name, value in headers.items():
+        if name.lower() == "retry-after":
+            try:
+                return max(0.0, float(value))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+class AnthropicBackend:
+    """Anthropic's Messages API, behind the interface :class:`ChatBackend` offers the arms:
+    ``models()``, and ``chat()`` returning a :class:`Reply`. Standard library only.
+
+    **Which records may go.** ``chat()`` sends a record only for a public label space
+    (:data:`va.folds.PUBLIC_LABEL_SPACES`, ``hosted-llm-phmrc``), or for any label space once
+    ``allow_hosted`` is set (:data:`ALLOW_HOSTED_VAR`, for after RHSP's ruling). A backend made
+    without a label space sends nothing. ``models()`` sends no record and needs only the key.
+
+    **Decoding.** The pinned decoding is honoured or refused, never changed in silence: a model
+    with fixed sampling refuses any temperature but 1.0, and any top-p or top-k. There is no
+    seed. The arm's request extras (adaptive thinking and the effort level) are merged key by
+    key: ``output_config`` holds both the answer format and the effort, and no extra may replace
+    the format or a core field.
+
+    **Cost.** The system message, the same for every record, is marked for the prompt cache.
+    :meth:`usage` tallies the tokens and an estimated price. With ``batch=True`` every request
+    goes through the Message Batches API (half price; most batches end within an hour):
+    requests made at the same time from the arm's threads are collected into one batch.
+
+    **Retries.** Connection errors, 429 and 5xx answers are retried :data:`HOSTED_ATTEMPTS`
+    times, waiting as long as the server's ``retry-after`` asks (at most
+    :data:`HOSTED_MAX_WAIT_SECONDS` a time); any other 4xx fails at once, without the key.
+    """
+
+    provider = "anthropic"
+
+    def __init__(
+        self,
+        api_key: str | None,
+        *,
+        base_url: str = ANTHROPIC_BASE_URL,
+        allow_hosted: bool = False,
+        label_space: str | None = None,
+        batch: bool = False,
+        timeout: float = 600.0,
+        transport: MethodTransport = _urllib_method_transport,
+        sleep: Callable[[float], None] = time.sleep,
+        fixed_sampling: Callable[[str], bool] | None = None,
+        attempts: int = HOSTED_ATTEMPTS,
+        poll_seconds: float = 30.0,
+        batch_wait_seconds: float = 5.0,
+        notify: Callable[[str], None] | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self.allow_hosted = allow_hosted
+        self.label_space = label_space
+        self.batch = batch
+        self.timeout = timeout
+        self._transport = transport
+        self._sleep = sleep
+        self._fixed_sampling = fixed_sampling or _fixed_sampling
+        self.attempts = attempts
+        self._notify = notify
+        self._lock = threading.Lock()
+        self._usage: dict[str, dict[str, int]] = {}
+        self._batcher = (
+            _Batcher(self, poll_seconds=poll_seconds, wait_seconds=batch_wait_seconds)
+            if batch
+            else None
+        )
+
+    # -- the gate ---------------------------------------------------------------
+
+    def _require_key(self) -> None:
+        if not self._api_key:
+            raise LLMError(f"no key for the hosted backend; set {ANTHROPIC_KEY_VAR}")
+
+    def _require_allowed(self) -> None:
+        from va.folds import PUBLIC_LABEL_SPACES
+
+        if not (self.allow_hosted or self.label_space in PUBLIC_LABEL_SPACES):
+            raise LLMError(
+                f"hosted models may read records of a public label space only "
+                f"({', '.join(sorted(PUBLIC_LABEL_SPACES))}; docs/decisions.md, "
+                f"hosted-llm-phmrc); {self.label_space or 'no label space'} is not one. Other "
+                f"data waits on RHSP's ruling (rhsp-processing-environment); set "
+                f"{ALLOW_HOSTED_VAR}=yes only once it allows it."
+            )
+        self._require_key()
+
+    # -- transport --------------------------------------------------------------
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "content-type": "application/json",
+            "anthropic-version": ANTHROPIC_VERSION,
+            "x-api-key": self._api_key or "",
+            "user-agent": USER_AGENT,
+        }
+
+    def _send_url(self, method: str, url: str, payload: Mapping[str, Any] | None) -> bytes:
+        body = None if payload is None else json.dumps(payload).encode("utf-8")
+        last = "no attempt made"
+        for attempt in range(self.attempts):
+            wait = min(BACKOFF_SECONDS * (2**attempt), HOSTED_MAX_WAIT_SECONDS)
+            try:
+                result = self._transport(method, url, self._headers(), body, self.timeout)
+            except OSError as exc:
+                last = f"{type(exc).__name__}: {exc}"
+                self._sleep(wait)
+                continue
+            status, raw = result[0], result[1]
+            headers = result[2] if len(result) > 2 else {}
+            if 200 <= status < 300:
+                return raw
+            text = raw.decode("utf-8", errors="replace")[:500]
+            # 429 (rate limit) and 529 (overloaded) pass; other 4xx are the caller's mistake.
+            if 400 <= status < 500 and status != 429:
+                raise LLMError(f"the hosted backend refused the request ({status}): {text}")
+            last = f"HTTP {status}: {text}"
+            asked = _retry_after(headers)
+            if asked is not None:
+                wait = min(max(asked, wait), HOSTED_MAX_WAIT_SECONDS)
+            self._sleep(wait)
+        raise LLMError(
+            f"the hosted backend did not answer after {self.attempts} attempts; last: {last}"
+        )
+
+    def _send(self, method: str, path: str, payload: Mapping[str, Any] | None) -> dict[str, Any]:
+        raw = self._send_url(method, f"{self.base_url}{path}", payload)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except ValueError as exc:
+            raise LLMError(f"the hosted backend answered with something not JSON: {exc}") from exc
+
+    # -- the interface ----------------------------------------------------------
+
+    def models(self) -> list[str]:
+        """The model ids the API offers this key (``GET /models``). Sends no record."""
+        self._require_key()
+        payload = self._send("GET", "/models?limit=1000", None)
+        return [item.get("id", "") for item in payload.get("data", [])]
+
+    def chat(
+        self,
+        model: str,
+        system: str,
+        user: str,
+        *,
+        decoding: Decoding,
+        max_tokens: int | None = None,
+        schema: Mapping[str, Any] | None = None,
+        extra: Mapping[str, Any] | None = None,
+    ) -> Reply:
+        self._require_allowed()
+        params, fingerprint = self._params(
+            model,
+            system,
+            user,
+            decoding=decoding,
+            max_tokens=max_tokens,
+            schema=schema,
+            extra=extra,
+        )
+        started = time.perf_counter()
+        if self._batcher is not None:
+            answer = self._batcher.ask(params)
+        else:
+            answer = self._send("POST", "/messages", params)
+        seconds = time.perf_counter() - started
+        return self._reply(answer, model, fingerprint, seconds)
+
+    def _params(
+        self,
+        model: str,
+        system: str,
+        user: str,
+        *,
+        decoding: Decoding,
+        max_tokens: int | None,
+        schema: Mapping[str, Any] | None,
+        extra: Mapping[str, Any] | None,
+    ) -> tuple[dict[str, Any], str]:
+        # The system message is the same for every record: cache it. A batch can take longer
+        # than five minutes, so it asks for the one-hour cache.
+        cache_control: dict[str, Any] = {"type": "ephemeral"}
+        if self.batch:
+            cache_control["ttl"] = "1h"
+        payload: dict[str, Any] = {
+            "model": model,
+            "system": [{"type": "text", "text": system, "cache_control": cache_control}],
+            "messages": [{"role": "user", "content": user}],
+            "max_tokens": decoding.max_tokens if max_tokens is None else max_tokens,
+        }
+        if self._fixed_sampling(model):
+            sampled = decoding.top_p is not None or decoding.top_k is not None
+            if decoding.temperature != 1.0 or sampled:
+                raise LLMError(
+                    f"{model} accepts no sampling settings but the default: run it with "
+                    "--temperature 1 and no --top-p or --top-k (it cannot be greedy, and the "
+                    "Messages API has no seed)"
+                )
+        else:
+            payload["temperature"] = decoding.temperature
+            if decoding.top_p is not None:
+                payload["top_p"] = decoding.top_p
+            if decoding.top_k is not None:
+                payload["top_k"] = decoding.top_k
+        fingerprint = f"anthropic-{ANTHROPIC_VERSION}"
+        output_config: dict[str, Any] = {}
+        if schema is not None:
+            sent = anthropic_schema(schema)
+            output_config["format"] = {"type": "json_schema", "schema": sent}
+            fingerprint += f"-schema-{schema_hash(sent)}"
+        for key, value in (extra or {}).items():
+            if key == "output_config":
+                if not isinstance(value, Mapping) or "format" in value:
+                    raise LLMError("a request extra may not replace the answer format")
+                output_config.update(value)
+            elif key in payload or key in ("temperature", "top_p", "top_k"):
+                raise LLMError(f"a request extra may not replace {key!r}")
+            else:
+                payload[key] = value
+        if output_config:
+            payload["output_config"] = output_config
+        return payload, fingerprint
+
+    def _reply(
+        self, answer: Mapping[str, Any], model: str, fingerprint: str, seconds: float
+    ) -> Reply:
+        blocks = answer.get("content")
+        if not isinstance(blocks, list):
+            raise LLMError("the hosted backend's answer has no content")
+        # Only the text blocks are the answer; thinking blocks are the model's private
+        # reasoning and are not parsed.
+        content = "".join(
+            block.get("text", "")
+            for block in blocks
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+        stop = answer.get("stop_reason")
+        usage = answer.get("usage") or {}
+        served = str(answer.get("model", model))
+        self._count(served, usage)
+        prompt_tokens = sum(
+            int(usage.get(k) or 0)
+            for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+        )
+        return Reply(
+            content=content,
+            finish_reason=STOP_REASONS.get(stop, stop),
+            model=served,
+            system_fingerprint=fingerprint,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=int(usage.get("output_tokens") or 0),
+            seconds=seconds,
+        )
+
+    # -- cost -------------------------------------------------------------------
+
+    def _count(self, model: str, usage: Mapping[str, Any]) -> None:
+        with self._lock:
+            tally = self._usage.setdefault(
+                model,
+                {"requests": 0, "input": 0, "cache_write": 0, "cache_read": 0, "output": 0},
+            )
+            tally["requests"] += 1
+            tally["input"] += int(usage.get("input_tokens") or 0)
+            tally["cache_write"] += int(usage.get("cache_creation_input_tokens") or 0)
+            tally["cache_read"] += int(usage.get("cache_read_input_tokens") or 0)
+            tally["output"] += int(usage.get("output_tokens") or 0)
+
+    def usage(self) -> dict[str, Any]:
+        """Tokens by model, and the estimated price in US dollars (``None`` for a model whose
+        prices are not registered). Answers read from the harness's own cache cost nothing and
+        are not counted."""
+        with self._lock:
+            tallies = {model: dict(t) for model, t in self._usage.items()}
+        total: float | None = 0.0
+        by_model = {}
+        for model, t in tallies.items():
+            price = _estimated_usd(model, t, batch=self.batch)
+            by_model[model] = {**t, "estimated_usd": price}
+            total = None if price is None or total is None else total + price
+        return {
+            "batch": self.batch,
+            "models": by_model,
+            "estimated_usd": None if total is None else round(total, 2),
+            "prices_as_of": "2026-10-08",
+        }
+
+    def notify(self, line: str) -> None:
+        if self._notify is not None:
+            self._notify(line)
+
+
+def _estimated_usd(model: str, tally: Mapping[str, int], *, batch: bool) -> float | None:
+    hosted = hosted_model(model)
+    if hosted is None:
+        return None
+    per = 1e-6
+    write = CACHE_WRITE_1H if batch else CACHE_WRITE_5M
+    usd = (
+        tally["input"] * hosted.input_price
+        + tally["cache_write"] * hosted.input_price * write
+        + tally["cache_read"] * hosted.input_price * hosted.cache_read_share
+        + tally["output"] * hosted.output_price
+    ) * per
+    if batch:
+        usd *= BATCH_DISCOUNT
+    return round(usd, 4)
+
+
+class _Batcher:
+    """Collects the requests the arm's threads make at the same time into one Message Batch,
+    sends it, waits for it to end and hands each thread its answer.
+
+    A thread calls :meth:`ask` and blocks. A worker thread sends what has gathered once no new
+    request has arrived for ``wait_seconds`` (or 100,000 requests are waiting, the API's
+    limit), polls every ``poll_seconds`` until the batch has ended, and reads the results. A
+    request that errored or expired inside the batch goes into the next batch once more; a
+    second failure fails that request with :class:`LLMError`, which stops the arm."""
+
+    MAX_REQUESTS = 100_000
+    #: Attempts for one request across batches.
+    TRIES = 2
+
+    def __init__(self, backend: AnthropicBackend, *, poll_seconds: float, wait_seconds: float):
+        self.backend = backend
+        self.poll_seconds = poll_seconds
+        self.wait_seconds = wait_seconds
+        self._cond = threading.Condition()
+        self._pending: list[_BatchItem] = []
+        self._last_added = 0.0
+        self._worker: threading.Thread | None = None
+        self._batches = 0
+
+    def ask(self, params: dict[str, Any]) -> dict[str, Any]:
+        item = _BatchItem(custom_id=uuid.uuid4().hex, params=params)
+        with self._cond:
+            self._pending.append(item)
+            self._last_added = time.monotonic()
+            # The worker clears this under the same lock when it finds nothing left, so a request
+            # added at that moment always gets a worker.
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._loop, daemon=True)
+                self._worker.start()
+            self._cond.notify_all()
+        item.done.wait()
+        if item.error is not None:
+            raise item.error
+        assert item.message is not None
+        return item.message
+
+    def _take(self) -> list[_BatchItem]:
+        with self._cond:
+            while True:
+                if not self._pending:
+                    self._worker = None
+                    return []
+                quiet = time.monotonic() - self._last_added
+                if quiet >= self.wait_seconds or len(self._pending) >= self.MAX_REQUESTS:
+                    taken = self._pending[: self.MAX_REQUESTS]
+                    self._pending = self._pending[self.MAX_REQUESTS :]
+                    return taken
+                self._cond.wait(timeout=self.wait_seconds - quiet)
+
+    def _loop(self) -> None:
+        while True:
+            items = self._take()
+            if not items:
+                return
+            try:
+                retry = self._run(items)
+            except LLMError as exc:
+                for item in items:
+                    item.fail(exc)
+                continue
+            except Exception as exc:  # noqa: BLE001 - a worker must never leave a thread waiting
+                for item in items:
+                    item.fail(LLMError(f"the batch failed: {type(exc).__name__}: {exc}"))
+                continue
+            if retry:
+                with self._cond:
+                    self._pending.extend(retry)
+                    self._last_added = time.monotonic() - self.wait_seconds
+
+    def _run(self, items: list[_BatchItem]) -> list[_BatchItem]:
+        backend = self.backend
+        requests = [{"custom_id": i.custom_id, "params": i.params} for i in items]
+        status = backend._send("POST", "/messages/batches", {"requests": requests})
+        self._batches += 1
+        batch_id = status.get("id")
+        backend.notify(f"hosted batch {batch_id}: {len(items)} requests sent; waiting")
+        while status.get("processing_status") != "ended":
+            backend._sleep(self.poll_seconds)
+            status = backend._send("GET", f"/messages/batches/{batch_id}", None)
+        url = status.get("results_url")
+        if not url:
+            raise LLMError(f"batch {batch_id} ended without a results_url")
+        raw = backend._send_url("GET", url, None).decode("utf-8")
+        results: dict[str, Mapping[str, Any]] = {}
+        for line in raw.splitlines():
+            if line.strip():
+                row = json.loads(line)
+                results[row.get("custom_id", "")] = row.get("result") or {}
+        counts = status.get("request_counts") or {}
+        backend.notify(
+            f"hosted batch {batch_id} ended: "
+            + ", ".join(f"{k} {v}" for k, v in counts.items() if v)
+        )
+        retry = []
+        for item in items:
+            result = results.get(item.custom_id, {})
+            kind = result.get("type")
+            if kind == "succeeded" and isinstance(result.get("message"), Mapping):
+                item.succeed(dict(result["message"]))
+                continue
+            item.tries += 1
+            detail = json.dumps(result.get("error") or {})[:300]
+            if item.tries < self.TRIES and kind in ("errored", "expired", "canceled", None):
+                retry.append(item)
+            else:
+                item.fail(LLMError(f"a batched request {kind or 'went missing'}: {detail}"))
+        return retry
+
+
+@dataclass
+class _BatchItem:
+    custom_id: str
+    params: dict[str, Any]
+    tries: int = 0
+    message: dict[str, Any] | None = None
+    error: LLMError | None = None
+    done: threading.Event = field(default_factory=threading.Event)
+
+    def succeed(self, message: dict[str, Any]) -> None:
+        self.message = message
+        self.done.set()
+
+    def fail(self, error: LLMError) -> None:
+        self.error = error
+        self.done.set()
+
+
+def _fixed_sampling(model: str) -> bool:
+    """Whether a model accepts only the default sampling settings: the registry says for the
+    models it knows; an unknown Claude id is assumed fixed, which refuses rather than sends."""
+    hosted = hosted_model(model)
+    return hosted.fixed_sampling if hosted is not None else True
+
+
+def anthropic_backend_from_env(
+    environ: Mapping[str, str] | None = None, **kwargs: Any
+) -> AnthropicBackend:
+    """The hosted backend the environment configures: the key from :data:`ANTHROPIC_KEY_VAR`;
+    label spaces that are not public only when :data:`ALLOW_HOSTED_VAR` is ``yes``. Pass the
+    run's ``label_space`` (and ``batch``) as keywords."""
+    env = os.environ if environ is None else environ
+    return AnthropicBackend(
+        env.get(ANTHROPIC_KEY_VAR) or None,
+        base_url=env.get(ANTHROPIC_BASE_URL_VAR) or ANTHROPIC_BASE_URL,
+        allow_hosted=hosted_allowed(env),
+        **kwargs,
+    )
 
 
 @dataclass(frozen=True)

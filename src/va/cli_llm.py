@@ -27,13 +27,17 @@ from va.labels import LabelSpace, get_label_space
 from va.llm import (
     DEFAULT_CACHE_DIR,
     DEFAULT_LLM,
+    EFFORT_LEVELS,
+    HOSTED_MODELS,
     MODELS,
     AnswerCache,
+    AnthropicBackend,
     CacheOnlyBackend,
     ChatBackend,
     Decoding,
     LLMError,
     Prompt,
+    anthropic_backend_from_env,
     backend_from_env,
     load_prompt,
 )
@@ -66,6 +70,20 @@ REPEAT_PASSES = 3
 
 #: The run record written beside a stored P5 run, and beside a stored fusion run.
 RUN_RECORD = "p5.json"
+
+#: Requests in flight: the served models, a hosted model (rate limits), and a hosted model in
+#: batch mode (one batch gathers what is in flight).
+DEFAULT_CONCURRENCY = 16
+
+#: The smoke test fails when more than this share of its answers failed: a budget too small
+#: for a thinking model shows here, before a full run pays for uniform vectors.
+SMOKE_FAILURE_SHARE = 0.05
+HOSTED_CONCURRENCY = 4
+BATCH_CONCURRENCY = 1000
+
+#: Every model ``--llm`` may name: the open-weight models served by vLLM, and the hosted ones,
+#: which stay off until hosted processing is allowed (va.llm.ALLOW_HOSTED_VAR).
+LLM_CHOICES = sorted([*MODELS, *HOSTED_MODELS])
 FUSION_RECORD = "prompted.json"
 REPEAT_RECORD = "repeatability.json"
 
@@ -135,9 +153,7 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
     check = llm_sub.add_parser(
         "check", help="does the backend answer, and does it serve the pinned model?"
     )
-    check.add_argument(
-        "--llm", default=DEFAULT_LLM, choices=sorted(MODELS), help="which pinned model"
-    )
+    check.add_argument("--llm", default=DEFAULT_LLM, choices=LLM_CHOICES, help="which pinned model")
     check.add_argument("--model", default=None, help="override the model id")
 
     smoke = llm_sub.add_parser(
@@ -216,8 +232,10 @@ def _common(
     parser.add_argument(
         "--llm",
         default=DEFAULT_LLM,
-        choices=sorted(MODELS),
-        help=f"which pinned model (default {DEFAULT_LLM}); sets the model id and revision",
+        choices=LLM_CHOICES,
+        help=f"which pinned model (default {DEFAULT_LLM}); sets the model id and revision. "
+        "The hosted ones (claude-*) read public label spaces only (hosted-llm-phmrc), need "
+        "ANTHROPIC_API_KEY and --temperature 1, and always think",
     )
     parser.add_argument("--model", default=None, help="override the model id (expert use)")
     parser.add_argument(
@@ -245,22 +263,49 @@ def _common(
     parser.add_argument("--top-p", type=float, default=None, help="nucleus truncation")
     parser.add_argument("--top-k", type=int, default=None, help="top-k truncation")
     parser.add_argument(
-        "--max-tokens", type=int, default=Decoding().max_tokens, help="first-attempt budget"
+        "--max-tokens",
+        type=int,
+        default=None,
+        help=f"first-attempt budget (default {Decoding().max_tokens}; a hosted model's own "
+        "budget, thinking included)",
     )
     parser.add_argument(
         "--retry-max-tokens",
         type=int,
-        default=Decoding().retry_max_tokens,
-        help="budget of the one retry",
+        default=None,
+        help=f"budget of the one retry (default {Decoding().retry_max_tokens}; for a hosted "
+        "model the same as --max-tokens, so it is asked once)",
     )
     parser.add_argument(
-        "--concurrency", type=int, default=16, help="requests in flight (default 16)"
+        "--concurrency",
+        type=int,
+        default=None,
+        help=f"requests in flight (default {DEFAULT_CONCURRENCY}; {HOSTED_CONCURRENCY} on a "
+        f"hosted model, {BATCH_CONCURRENCY} with --batch)",
+    )
+    parser.add_argument(
+        "--effort",
+        choices=EFFORT_LEVELS,
+        default=None,
+        help="a hosted model's effort level (default: the API's own, written into the "
+        "configuration: medium on Opus 5.5, high on Fable 5.1)",
+    )
+    parser.add_argument(
+        "--batch",
+        action="store_true",
+        help="hosted models only: send the requests through the Message Batches API (half "
+        "price; most batches end within an hour)",
     )
     parser.add_argument("--cache", help=f"answer cache folder (default {DEFAULT_CACHE_DIR})")
 
 
 def dispatch(args: argparse.Namespace, progress: Callable[[str], None]) -> int | None:
     """Run the command the arguments name, or ``None`` when they name another command."""
+    if args.command in ("run", "llm"):
+        error = _hosted_flags_error(args)
+        if error:
+            print(error, file=sys.stderr)
+            return 2
     if args.command == "run" and args.arm == "p5":
         return run_p5(args, progress)
     if args.command == "run" and args.arm in ("p6.2.1", "p6.2.2", "p3.2"):
@@ -279,16 +324,54 @@ def dispatch(args: argparse.Namespace, progress: Callable[[str], None]) -> int |
 
 def _resolve_model(args: argparse.Namespace) -> None:
     """Fill ``args.model`` and ``args.revision`` from ``--llm`` unless overridden."""
-    served = MODELS[getattr(args, "llm", DEFAULT_LLM)]
+    tag = getattr(args, "llm", DEFAULT_LLM)
+    served = MODELS.get(tag) or HOSTED_MODELS[tag]
     if getattr(args, "model", None) is None:
         args.model = served.model
     if getattr(args, "revision", None) is None:
         args.revision = served.revision
+    hosted = tag in HOSTED_MODELS
+    # Budgets: a hosted model thinks before every answer, so it gets its own budget, asked
+    # once; the served models keep the pre-registered ones.
+    if hasattr(args, "max_tokens") and args.max_tokens is None:
+        args.max_tokens = HOSTED_MODELS[tag].max_tokens if hosted else Decoding().max_tokens
+    if hasattr(args, "retry_max_tokens") and args.retry_max_tokens is None:
+        args.retry_max_tokens = args.max_tokens if hosted else Decoding().retry_max_tokens
+    if hasattr(args, "concurrency") and args.concurrency is None:
+        args.concurrency = (
+            (BATCH_CONCURRENCY if getattr(args, "batch", False) else HOSTED_CONCURRENCY)
+            if hosted
+            else DEFAULT_CONCURRENCY
+        )
 
 
-def _backend(args: argparse.Namespace | None = None) -> ChatBackend | CacheOnlyBackend:
+def _hosted_flags_error(args: argparse.Namespace) -> str | None:
+    """``--effort`` and ``--batch`` are for the hosted models; say so rather than ignore them."""
+    if getattr(args, "llm", None) in HOSTED_MODELS:
+        return None
+    for flag, given in (
+        ("--effort", getattr(args, "effort", None) is not None),
+        ("--batch", getattr(args, "batch", False)),
+    ):
+        if given:
+            return f"{flag} applies to the hosted models ({', '.join(sorted(HOSTED_MODELS))})"
+    return None
+
+
+def _backend(
+    args: argparse.Namespace | None = None,
+) -> ChatBackend | AnthropicBackend | CacheOnlyBackend:
+    """The backend for ``--llm``: the cache alone with ``--cache-only``; Anthropic's API for a
+    hosted model (off unless allowed: it refuses every call then); otherwise the vLLM server
+    the environment names."""
     if args is not None and getattr(args, "cache_only", False):
         return CacheOnlyBackend([args.model])
+    if args is not None and getattr(args, "llm", None) in HOSTED_MODELS:
+        return anthropic_backend_from_env(
+            label_space=getattr(args, "label_space", None),
+            batch=bool(getattr(args, "batch", False)),
+            notify=lambda line: print(line, file=sys.stderr, flush=True),
+        )
     return backend_from_env()
 
 
@@ -328,6 +411,35 @@ def _arm(
         repeat=repeat,
         progress=progress,
         thinking=None if args.thinking is None else args.thinking == "on",
+        effort=getattr(args, "effort", None),
+    )
+
+
+def _backend_record(backend: Any, served: Any, total: Any) -> dict[str, Any]:
+    """What the run record keeps of the backend: the models it served, the fingerprints, and
+    for a hosted backend the tokens and the estimated price."""
+    record: dict[str, Any] = {"served_models": served, "fingerprints": sorted(total.fingerprints)}
+    usage = getattr(backend, "usage", None)
+    if callable(usage):
+        record["usage"] = usage()
+    return record
+
+
+def _print_cost(backend: Any) -> None:
+    usage = getattr(backend, "usage", None)
+    if not callable(usage):
+        return
+    spent = usage()
+    price = spent["estimated_usd"]
+    tokens = sum(
+        m["input"] + m["cache_write"] + m["cache_read"] + m["output"]
+        for m in spent["models"].values()
+    )
+    print(
+        f"hosted usage: {tokens:,} tokens"
+        + (f", about ${price:,.2f}" if price is not None else "")
+        + (" (batch prices)" if spent["batch"] else "")
+        + f"; prices as of {spent['prices_as_of']}, answers from the cache cost nothing"
     )
 
 
@@ -346,7 +458,7 @@ def llm_check(args: argparse.Namespace) -> int:
     """Reach the backend and say what it serves."""
     _resolve_model(args)
     try:
-        backend = _backend()
+        backend = _backend(args)
         served = backend.models()
     except LLMError as exc:
         print(str(exc), file=sys.stderr)
@@ -426,6 +538,15 @@ def llm_smoke(args: argparse.Namespace) -> int:
         f"{seconds:.1f} s wall, {stats.backend_seconds:.1f} s in the backend; "
         f"fingerprint {', '.join(stats.fingerprints) or 'n/a'}"
     )
+    _print_cost(backend)
+    if stats.asked and stats.failed > SMOKE_FAILURE_SHARE * stats.asked:
+        print(
+            f"SMOKE TEST FAILED: {stats.failed} of {stats.asked} answers failed (cut off or "
+            f"unreadable), more than {SMOKE_FAILURE_SHARE:.0%}. Do not start the full run: "
+            "raise --max-tokens or lower --effort, and run the smoke test again.",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
@@ -460,7 +581,7 @@ def run_p5(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
         record = {
             "config": made[0].config(),
             "prompt_text": {"system": prompt.system, "user": prompt.user_template},
-            "backend": {"served_models": served, "fingerprints": sorted(total.fingerprints)},
+            "backend": _backend_record(backend, served, total),
             "fits": [arm.run_summary() for arm in made],
             "totals": total.as_dict(),
             "seconds": round(seconds, 1),
@@ -484,6 +605,7 @@ def run_p5(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
         f"{total.prompt_tokens + total.completion_tokens} tokens, {seconds / 60:.1f} min"
     )
     print(f"prompt {prompt.version} ({prompt.hash}); model {args.model} @ {args.revision}")
+    _print_cost(backend)
     if total.failed:
         print(f"FAILED ANSWERS: {total.failed} records got a uniform vector (p5-prompt-v1).")
     return 0
@@ -526,6 +648,7 @@ def _fusion_arm(
         concurrency=args.concurrency,
         progress=progress,
         thinking=None if args.thinking is None else args.thinking == "on",
+        effort=getattr(args, "effort", None),
     )
 
 
@@ -579,7 +702,7 @@ def run_p6_2(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
             "config": made[0].config(),
             "prompt_text": {"system": prompt.system, "user": prompt.user_template},
             "sample_prompts": first.sample_prompts(),
-            "backend": {"served_models": served, "fingerprints": sorted(total.fingerprints)},
+            "backend": _backend_record(backend, served, total),
             "constraints": {k: c.as_dict() for k, c in constraints.items()},
             "fits": [arm.run_summary() for arm in made],
             "totals": total.as_dict(),
@@ -623,6 +746,7 @@ def run_p6_2(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
     )
     print(f"prompt {prompt.version} ({prompt.hash}); model {args.model} @ {args.revision}")
     print(f"rules chosen — {chosen}")
+    _print_cost(backend)
     if total.failed:
         print(f"FAILED ANSWERS: {total.failed} answers got a uniform vector (p5-prompt-v1 rule).")
     return 0
