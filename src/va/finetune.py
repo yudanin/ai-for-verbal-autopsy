@@ -28,6 +28,7 @@ import gzip
 import hashlib
 import json
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -184,9 +185,12 @@ class FitCache:
     def put(self, key: str, result: Mapping[str, Any]) -> None:
         path = self.path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(gzip.compress(canonical(dict(result))))
-        tmp.replace(path)
+        # A temporary file of its own: two threads may save the same finished job at once (the
+        # run and the early final-fit queue); the rename is atomic, so the last one simply wins.
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=key[:8], suffix=".tmp")
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(gzip.compress(canonical(dict(result))))
+        os.replace(tmp, path)
 
 
 # -- jobs --------------------------------------------------------------------------------------

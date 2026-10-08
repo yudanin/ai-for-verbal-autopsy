@@ -10,11 +10,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
 
-from va.cv import RunError, check_fold_file, run_arm
+from va.cv import HOLDOUT_MODEL_FIT, RunError, check_fold_file, run_arm
 from va.finetune import (
     SEARCH_GRID,
     Candidate,
@@ -31,7 +32,7 @@ from va.folds import read_folds
 from va.ingest import load_dataset
 from va.labels import LabelSpace, get_label_space
 from va.paths import InsideRepositoryError
-from va.pipelines.base import PipelineError
+from va.pipelines.base import SELECTION_FOLDS, FitContext, PipelineError
 from va.pipelines.p4_2_lora import (
     LoraClassifier,
     LoraFusion,
@@ -265,6 +266,18 @@ def run_finetuned(args: argparse.Namespace, progress: Callable[[str], None]) -> 
                 assignment,
             )
             progress(f"queued the search jobs of every fit up front: {queued}")
+            queue_finals(
+                lambda: cls(
+                    space,
+                    runner=FitRunner(trainer, runner.cache, poll_seconds=args.poll),
+                    texts=texts,
+                    settings=settings,
+                    trainer=args.trainer,
+                ),
+                dataset,
+                assignment,
+                progress,
+            )
         arm_run = run_arm(make, dataset, assignment, progress=progress)
         seconds = time.perf_counter() - started
         directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
@@ -275,7 +288,7 @@ def run_finetuned(args: argparse.Namespace, progress: Callable[[str], None]) -> 
             if health is None
             else {k: health.get(k) for k in ("worker_sha256", "gpus", "slots")},
             "fits": [arm.run_summary() for arm in made],
-            "totals": runner.stats.as_dict(),
+            "totals": {**runner.stats.as_dict(), "gpu_hours_all_jobs": _job_hours(made)},
             "seconds": round(seconds, 1),
         }
         (directory / FINETUNE_RECORD).write_text(
@@ -304,35 +317,58 @@ def run_finetuned(args: argparse.Namespace, progress: Callable[[str], None]) -> 
     return 0
 
 
-def queue_searches(planner: LoraClassifier, dataset: Any, assignment: Any) -> str:
-    """Start every fit's search jobs before the first fit, so the pod's GPUs stay busy while a
-    fit's final job (or a P6.3 fit's only job after its search) runs. Each fit's selection folds
-    are the runner's: the inner folds of an outer fold, or the outer folds for the holdout model.
-    The specs are the fits' own (:meth:`LoraClassifier.search_specs`), so each fit later finds its
-    jobs queued or done under the same keys."""
+def _job_hours(arms: list[LoraClassifier]) -> float:
+    """GPU-hours of every job behind the run, from each job's own report: the runner's own count
+    misses jobs another process (the early final-fit queue) fetched first."""
+    seconds = 0.0
+    for arm in arms:
+        summary = arm.run_summary()
+        jobs = [s.get("fit") or {} for s in summary.get("search") or []]
+        jobs += [(summary.get("final") or {}).get("fit") or {}]
+        jobs += list(summary.get("out_of_fold") or [])
+        seconds += sum(float(job.get("wall_seconds") or 0) for job in jobs)
+    return round(seconds / 3600, 2)
+
+
+def _fits(assignment: Any) -> list[tuple[str, tuple, tuple, tuple]]:
+    """Every fit the runner makes, in its order: ``(fit id, training ids, selection folds, ids it
+    predicts)``. The selection folds are the runner's: an outer fold's inner folds, or the outer
+    folds for the holdout model (HARNESS.md §2)."""
     config = assignment.config
-    specs, labels = [], []
     fits = [
         (
             f"outer-{k}",
+            tuple(assignment.outer_train(k)),
             tuple(
                 (assignment.inner_train(k, j), assignment.inner_test(k, j))
                 for j in range(config.n_inner)
             ),
+            tuple(assignment.outer_test(k)),
         )
         for k in range(config.n_outer)
     ]
     if assignment.holdout_ids:
         fits.append(
             (
-                "holdout-model",
+                HOLDOUT_MODEL_FIT,
+                tuple(row.record_id for row in assignment.rows if not row.holdout),
                 tuple(
                     (assignment.outer_train(k), assignment.outer_test(k))
                     for k in range(config.n_outer)
                 ),
+                tuple(assignment.holdout_ids),
             )
         )
-    for fold_id, folds in fits:
+    return fits
+
+
+def queue_searches(planner: LoraClassifier, dataset: Any, assignment: Any) -> str:
+    """Start every fit's search jobs before the first fit, so the pod's GPUs stay busy while a
+    fit's final job (or a P6.3 fit's only job after its search) runs. The specs are the fits' own
+    (:meth:`LoraClassifier.search_specs`), so each fit later finds its jobs queued or done under
+    the same keys."""
+    specs, labels = [], []
+    for fold_id, _, folds, _ in _fits(assignment):
         for candidate, spec in zip(
             planner.candidates, planner.search_specs(dataset.truth, folds), strict=True
         ):
@@ -341,6 +377,46 @@ def queue_searches(planner: LoraClassifier, dataset: Any, assignment: Any) -> st
     jobs = planner.runner.start(specs, labels)
     cached = sum(job.result is not None for job in jobs)
     return f"{len(jobs)} jobs, {cached} already in the cache"
+
+
+def queue_finals(
+    make_planner: Callable[[], LoraClassifier],
+    dataset: Any,
+    assignment: Any,
+    progress: Callable[[str], None],
+) -> threading.Thread:
+    """In the background, queue each fit's final job as soon as its search has finished.
+
+    The runner asks for a fit's final job only when it reaches that fit, after the previous fold's
+    final job has returned, which leaves GPUs idle. Here every fit makes its own choice from its
+    finished search, with the arm's own code (``_fit`` on the fit's training records and labels,
+    as the runner gives them), and its final job (``_fixed_spec`` with the records the runner will
+    ask it to predict) is submitted at once. The runner later finds each job running or done under
+    the same key; nothing is computed twice."""
+
+    def work() -> None:
+        try:
+            for fold_id, train_ids, folds, score_ids in _fits(assignment):
+                planner = make_planner()
+                data = dataset.subset(train_ids).blind()
+                labels = [dataset.truth[r] for r in data.record_ids]
+                context = FitContext(fold_id=fold_id, extras={SELECTION_FOLDS: folds})
+                planner._fit(data, labels, context)
+                readable = [r for r in dataset.subset(score_ids).record_ids if r in planner.texts]
+                if readable:
+                    planner.runner.start(
+                        [planner._fixed_spec(planner._train, readable)], [f"{fold_id} final fit"]
+                    )
+                    progress(
+                        f"{fold_id}: final fit queued as soon as its search ended "
+                        f"({planner.chosen.name} × {planner.epochs} epoch(s))"
+                    )
+        except Exception as exc:  # noqa: BLE001 — the run itself still makes every job
+            progress(f"queueing the final fits early stopped: {exc}; the run goes on as before")
+
+    thread = threading.Thread(target=work, name="queue-finals", daemon=True)
+    thread.start()
+    return thread
 
 
 # -- va finetune ----------------------------------------------------------------------------------
