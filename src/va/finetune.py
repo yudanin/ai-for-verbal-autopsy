@@ -119,7 +119,7 @@ class TrainSettings:
     max_seq_len: int
     batch_size: int = 16
     micro_batch_tokens: int = 16384
-    max_epochs: int = 5
+    max_epochs: int = 10  # finetune-epoch-limit-10 (2026-10-07); was 5
     patience: int = 1
     warmup_ratio: float = 0.03
     weight_decay: float = 0.0

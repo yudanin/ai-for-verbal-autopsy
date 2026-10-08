@@ -38,6 +38,21 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `finetune-epoch-limit-10` — the fine-tuned arms' search may train up to 10 epochs
+
+**2026-10-07.** Michael's decision, after the 20-epoch test. The search's epoch limit (`TrainSettings.max_epochs`),
+a default of 5 that §5 never fixed, binds for the long questionnaire texts: in the P3.3 run three
+of six chosen candidates stopped at the limit. The test trained outer fold 0's four P3.3
+candidates for 20 epochs on the real search split (2,892 training, 723 validation records), with
+stopping off: the best validation loss came at epochs 9, 5, 6 and 3 (rank 8 at 5e-5, rank 8 at
+1e-4, rank 16 at 5e-5, rank 16 at 1e-4), and every curve overfitted steadily after epoch 10
+(loss 5 to 8.5 by epoch 20). The best agreement, about 0.455, matched the 5-epoch search's 0.456,
+but the slow candidate (rank 8 at 5e-5, which the P3.3 holdout model chose) scored 0.393 at epoch
+5 against 0.433 at its best epoch. The limit is now 10; the stopping rule is unchanged (one epoch
+after the best validation loss). P3.3 is re-run under it, so that P6.3 − P3.3 compares arms trained
+under one rule; the 5-epoch P3.3 run stays stored beside it. P4.2 is unaffected: every fit stopped
+at epoch 2. The test cost about 5.8 hours on the 4-H100 pod.
+
 ### `p3-2-prompt-frozen` — P3.2's prompt is frozen before any full run
 
 **2026-10-06.** `prompts/p3_2_v1.txt`, hash `9be693cb4e0505c9` with the `phmrc_adult_gs34` causes,
