@@ -137,32 +137,22 @@ It never goes on `main`.
    Pages. On the free plan GitHub refused this repository with "Your current plan does not
    support GitHub Pages for this repository"; with GitHub Pro (taken on 2026-09-16) it works.
    The site is at https://yudanin.github.io/ai-for-verbal-autopsy/.
-2. Put the built files on the branch and push:
+2. Publish the built folder from the repository, as a single fresh commit that replaces the
+   branch (not a commit on top of the old ones):
 
    ```bash
-   git worktree add --orphan -b gh-pages ~/work/va-pages
-   cp ~/work/va-site/index.html ~/work/va-site/data.enc ~/work/va-site/.nojekyll ~/work/va-pages/
-   rm -rf ~/work/va-pages/records ~/work/va-pages/records.enc && cp -R ~/work/va-site/records ~/work/va-pages/ 2>/dev/null
-   git -C ~/work/va-pages add -A index.html data.enc .nojekyll records records.enc
-   git -C ~/work/va-pages commit -m "Run viewer: <date>"
-   git -C ~/work/va-pages push -u origin gh-pages
+   scripts/publish_viewer.sh ~/work/va-site --dry-run   # builds the commit, pushes nothing
+   scripts/publish_viewer.sh ~/work/va-site
    ```
 
-   For a later update, build again with `--overwrite` and publish the result as a single fresh
-   commit that replaces the branch, not as a commit on top of the old ones:
-
-   ```bash
-   cd ~/work/va-pages && git checkout --orphan gh-pages-fresh && git rm -rq --cached .
-   rm -rf index.html data.enc .nojekyll records
-   cp ~/work/va-site/index.html ~/work/va-site/data.enc ~/work/va-site/.nojekyll . && cp -R ~/work/va-site/records .
-   git add -A index.html data.enc .nojekyll records && git commit -m "Run viewer: <date>"
-   git branch -D gh-pages && git branch -m gh-pages && git push --force -u origin gh-pages
-   ```
+   The script stages the site folder into a temporary index and commits it with git's
+   plumbing, so no second working folder for `gh-pages` is needed (until 2026-10-09 one was
+   kept at `~/work/va-pages`). The dry run says whether the files differ from what is live.
 
    Every build encrypts the per-record tables afresh (about 20 MB a run), so a commit per
-   build would add that much to the repository's history each time; the history is shared with
-   every worktree and lives in the Drive checkout. Old builds have no value: the store rebuilds
-   any of them. `git gc --prune=now` in the main checkout drops the replaced objects.
+   build would add that much to the repository's history each time, and the history lives in
+   the Drive checkout. Old builds have no value: the store rebuilds any of them.
+   `git gc --prune=now` drops the replaced objects.
 3. Give the site address and the code to the team, outside the repository.
 
 ## Without Pages
