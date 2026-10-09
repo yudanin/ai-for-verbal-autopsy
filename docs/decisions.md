@@ -39,6 +39,31 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `p5-claude-opus` — P5 on Claude Opus 5.5 at high effort, prompt v2, batched; secondary
+
+**2026-10-09.** Michael's decisions for the first hosted run (`hosted-llm-phmrc`):
+
+1. **Model and effort:** Claude Opus 5.5 (`claude-opus-5-5`) at high effort (`--effort high`).
+   No pilot against Fable 5.1 or medium effort: with one setting chosen there is nothing to
+   select, so the confirmation set stays untouched until this run's single read
+   (`holdout-confirmation-set`).
+2. **Prompt:** `p5_v2` (frozen, `prompt-v2-frozen`).
+3. **Batching:** `--batch` (Message Batches API, half price).
+4. **Smoke test first,** at no more than $2. The full run is approved separately, on the price
+   per record the smoke test measures.
+5. **Budget:** 16,000 tokens per answer, thinking included, asked once; raised before the run,
+   never during it, if the smoke test shows answers cut off.
+6. **Repeatability:** a `va llm repeat` check on a sample after the full run, because the model
+   samples at temperature 1 with no seed.
+7. **Before any spending:** the smoke test draws only from the outer folds, never the
+   confirmation set; a batched run records each batch's id, so a restart collects its answers
+   instead of paying for them twice.
+8. **Role:** a secondary variant of P5 beside the three open models, outside the H1 family.
+9. **Scope:** P5 only for now; P6.2.1, P6.2.2 and P3.2 on Claude are decided after P5's result
+   and cost.
+
+Nothing has run: no Anthropic key is configured yet.
+
 ### `hosted-llm-phmrc` — Claude may run on the public PHMRC data now; RHSP still waits
 
 **2026-10-08.** Michael's decision, while reviewing PR #11 (the hosted backend). The hosted
