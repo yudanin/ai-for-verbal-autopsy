@@ -63,7 +63,23 @@ they are touched; nothing is restated from memory.
 9. **Scope:** P5 only for now; P6.2.1, P6.2.2 and P3.2 on Claude are decided after P5's result
    and cost.
 
-Nothing has run: no Anthropic key is configured yet.
+**Result, 2026-10-09.** Smoke test on 5 development records: 5 answers, none failed, $0.12. Full
+run (config `6b7ebea953454aa2`), batched: 16:21 to 16:52, 5,645 requests in 7 batches, none
+failed or cut off; about 345 output tokens an answer (thinking included; at most 866 in the first
+batch, against a budget of 16,000). The prompt cache held: 18.6M input tokens read from it, 1.1M
+written, 0.9M uncached. Estimated cost $27.57 at batch prices. Scores, no cutoff:
+
+| | Agreement | Resampled CSMF accuracy | ECE |
+|---|---|---|---|
+| Pooled outer folds | 0.471 | 0.683 | 0.088 |
+| Confirmation set (read once) | 0.462 | 0.667 | 0.099 |
+
+Beside it on the outer folds: the best open-model P5 (Gemma 4, prompt v1) 0.419; the best
+P6.2.1 (Gemma 4, v1, narrative and questionnaire) 0.462; P4.2 (Gemma 4 fine-tuned on the
+narrative) 0.404; P3 (XGBoost on the questionnaire) 0.487, with resampled CSMF accuracy 0.650 and
+ECE 0.093. No test is run on these differences (P5 is outside H1). The model samples at
+temperature 1 with no seed; the repeatability check (item 6) measures how much of this is
+chance.
 
 ### `hosted-llm-phmrc` — Claude may run on the public PHMRC data now; RHSP still waits
 
