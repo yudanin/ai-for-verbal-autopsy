@@ -28,6 +28,7 @@ from va.llm import (
     anthropic_schema,
     effort_of,
     parse_answer,
+    request_digest,
     thinking_mode,
 )
 from va.pipelines.base import FitContext, PipelineError
@@ -561,3 +562,113 @@ def test_the_viewer_report_names_the_effort(tmp_path):
     (tmp_path / "p5.json").write_text(json.dumps({"config": config}), encoding="utf-8")
     summary = _llm_record(tmp_path)
     assert summary["thinking"] == "on" and summary["effort"] == "medium"
+
+
+class ResumeServer:
+    """A Message Batches API that already holds batch ``old`` (sent by an earlier run) and
+    answers new batches too; records what was sent."""
+
+    def __init__(self, old_ids):
+        self.old_ids = list(old_ids)
+        self.posted = []
+        self._lock = threading.Lock()
+
+    def __call__(self, method, url, headers, body, timeout):
+        with self._lock:
+            if method == "POST":
+                requests = json.loads(body)["requests"]
+                self.posted.append(requests)
+                return 200, json.dumps({"id": f"new{len(self.posted)}"}).encode()
+            if "/messages/batches/" in url:
+                batch_id = url.rsplit("/", 1)[1]
+                return 200, json.dumps(
+                    {
+                        "id": batch_id,
+                        "processing_status": "ended",
+                        "results_url": f"https://files.example/{batch_id}.jsonl",
+                    }
+                ).encode()
+            batch_id = url.rsplit("/", 1)[1].split(".")[0]
+            if batch_id == "old":
+                ids = self.old_ids
+            else:
+                ids = [r["custom_id"] for r in self.posted[int(batch_id[3:]) - 1]]
+            lines = [
+                json.dumps(
+                    {
+                        "custom_id": i,
+                        "result": {"type": "succeeded", "message": _message(f"{batch_id}:{i}")},
+                    }
+                )
+                for i in ids
+            ]
+            return 200, "\n".join(lines).encode()
+
+
+def _batched(server, journal):
+    return AnthropicBackend(
+        KEY,
+        allow_hosted=True,
+        batch=True,
+        transport=server,
+        sleep=lambda s: None,
+        poll_seconds=0,
+        batch_wait_seconds=0.05,
+        journal=journal,
+    )
+
+
+def test_a_restarted_batched_run_collects_what_it_already_sent(tmp_path):
+    journal = tmp_path / "anthropic-batches.jsonl"
+    probe = _batched(ResumeServer([]), None)
+    params, _ = probe._params(
+        OPUS, "s", "u", decoding=DEFAULT_SAMPLING, max_tokens=None, schema=None, extra=None
+    )
+    old_id = f"{request_digest(params)}-0"
+    journal.write_text(json.dumps({"submitted": "old", "custom_ids": [old_id]}) + "\n")
+
+    server = ResumeServer([old_id])
+    reply = _batched(server, journal).chat(OPUS, "s", "u", decoding=DEFAULT_SAMPLING)
+    # Collected from the earlier batch: nothing was sent again.
+    assert reply.content == f"old:{old_id}" and server.posted == []
+    assert json.loads(journal.read_text().splitlines()[-1]) == {"collected": "old"}
+
+    # Once collected, the batch is not reused: asking the same again (the repeatability
+    # check) sends a new request.
+    again = ResumeServer([old_id])
+    reply = _batched(again, journal).chat(OPUS, "s", "u", decoding=DEFAULT_SAMPLING)
+    assert len(again.posted) == 1 and reply.content.startswith("new1:")
+
+
+def test_a_resumed_request_missing_from_the_old_batch_is_sent_anew(tmp_path):
+    journal = tmp_path / "anthropic-batches.jsonl"
+    probe = _batched(ResumeServer([]), None)
+    params, _ = probe._params(
+        OPUS, "s", "u", decoding=DEFAULT_SAMPLING, max_tokens=None, schema=None, extra=None
+    )
+    old_id = f"{request_digest(params)}-0"
+    journal.write_text(json.dumps({"submitted": "old", "custom_ids": [old_id]}) + "\n")
+    server = ResumeServer([])  # the old batch holds no result for it
+    reply = _batched(server, journal).chat(OPUS, "s", "u", decoding=DEFAULT_SAMPLING)
+    assert len(server.posted) == 1 and reply.content.startswith("new1:")
+
+
+def test_the_same_request_twice_in_one_batch_gets_two_ids(tmp_path):
+    server = ResumeServer([])
+    backend = _batched(server, tmp_path / "journal.jsonl")
+    replies = []
+    threads = [
+        threading.Thread(
+            target=lambda: replies.append(
+                backend.chat(OPUS, "s", "same", decoding=DEFAULT_SAMPLING)
+            )
+        )
+        for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    [batch] = server.posted
+    ids = [r["custom_id"] for r in batch]
+    assert len(set(ids)) == 2 and all(len(i) <= 64 for i in ids) and len(replies) == 2

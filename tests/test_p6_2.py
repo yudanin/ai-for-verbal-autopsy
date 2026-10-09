@@ -309,7 +309,7 @@ def test_va_run_p6_2_1_stores_the_run_its_record_and_its_selection_log(
     smoke = [
         "llm",
         "smoke",
-        *common[:4],
+        *common[:6],
         "--codebook",
         str(codebook),
         "--cache",
@@ -322,8 +322,7 @@ def test_va_run_p6_2_1_stores_the_run_its_record_and_its_selection_log(
             [
                 "llm",
                 "smoke",
-                *common[:4],
-                *common[6:],
+                *common,
                 "--arm",
                 "p6.2.1",
                 "--rule",

@@ -198,9 +198,9 @@ The harness never writes the key anywhere, and error messages never show it.
 ```bash
 source ~/.config/va/llm.env
 va llm check --llm claude-opus-5-5
-va llm smoke --arm p3.2 --llm claude-opus-5-5 --temperature 1 --data ... --codebook ... \
-  --label-space phmrc_adult_gs34
-va run p3.2 --llm claude-opus-5-5 --temperature 1 --batch ...
+va llm smoke --arm p5 --llm claude-opus-5-5 --effort high --temperature 1 \
+  --prompt prompts/p5_v2.txt --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS"
+va run p5 --llm claude-opus-5-5 --effort high --temperature 1 --prompt prompts/p5_v2.txt --batch ...
 ```
 
 How the hosted models differ from the served ones, all recorded in the run's configuration:
@@ -224,6 +224,16 @@ How the hosted models differ from the served ones, all recorded in the run's con
 * **A refusal is not an answer.** `stop_reason` `refusal` gives the record the uniform vector,
   counted as failed.
 
+The smoke test reads development records only, never the confirmation set: it takes the
+first `--n` records outside the holdout of the fold file it is given (`holdout-confirmation-set`).
+
+**A batched run can be restarted.** Each batch sent and each batch collected is written to
+`anthropic-batches.jsonl` beside the answer cache. A request is named by its content, so a run
+stopped while a batch was still out, then started again, collects that batch's answers instead of
+sending them again. A batch already collected is never reused, so the repeatability check still
+gets fresh answers. Stopping a run mid-batch still lets that batch finish at Anthropic and be
+billed once.
+
 **Cost.** Every record repeats the same system prompt, so it is marked for the prompt cache
 (cached reads cost 5% of the input price on Opus 5.5, 2.5% on Fable 5.1). `--batch` sends the
 requests through the Message Batches API at half price; the requests in flight (1,000 by default
@@ -238,7 +248,7 @@ million tokens; Fable 5.1: $10 and $50). Answers read from the harness's own cac
 The same pod and environment as P5. The codebook is required: the question texts come from it.
 
 ```bash
-cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --arm p6.2.1 --rule V1 --data "$DATA" --label-space phmrc_adult_gs34 --codebook "$PACK/harness_export/out/phmrc_harness_codebook.csv" --n 5
+cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --arm p6.2.1 --rule V1 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --codebook "$PACK/harness_export/out/phmrc_harness_codebook.csv" --n 5
 cd "$WT" && ./.venv/bin/python -m va.cli run p6.2.1 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --codebook "$PACK/harness_export/out/phmrc_harness_codebook.csv" --results "$RESULTS"
 ```
 
@@ -252,7 +262,7 @@ Needs the raw export (`harness_export/export_phmrc_raw_for_p6_2_2.py` in the dat
 `out/phmrc_raw_questionnaire.csv`, `out/phmrc_raw_codebook.csv` and `out/raw_manifest.yaml`).
 
 ```bash
-cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --arm p6.2.2 --rule R1 --data "$DATA" --label-space phmrc_adult_gs34 --raw-answers "$PACK/harness_export/out/phmrc_raw_questionnaire.csv" --raw-codebook "$PACK/harness_export/out/phmrc_raw_codebook.csv" --n 5
+cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --arm p6.2.2 --rule R1 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --raw-answers "$PACK/harness_export/out/phmrc_raw_questionnaire.csv" --raw-codebook "$PACK/harness_export/out/phmrc_raw_codebook.csv" --n 5
 cd "$WT" && ./.venv/bin/python -m va.cli run p6.2.2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --raw-answers "$PACK/harness_export/out/phmrc_raw_questionnaire.csv" --raw-codebook "$PACK/harness_export/out/phmrc_raw_codebook.csv" --results "$RESULTS" --concurrency 48
 ```
 
@@ -272,7 +282,7 @@ says whether the server answers and serves the pinned model. Then a smoke test o
 which prints record ids, top causes and token counts to the terminal only:
 
 ```bash
-cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --data "$DATA" --label-space phmrc_adult_gs34 --n 5
+cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --n 5
 ```
 
 The run, the repeatability check, and development-fold scoring:
@@ -421,7 +431,7 @@ narrative and runs on the training pod (cards: [cards/P3.2.md](cards/P3.2.md),
 five-record smoke test (`p3-2-prompt-frozen`).
 
 ```bash
-cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --arm p3.2 --data "$DATA" --label-space phmrc_adult_gs34 --codebook "$CODEBOOK" --n 5
+cd "$WT" && ./.venv/bin/python -m va.cli llm smoke --arm p3.2 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --codebook "$CODEBOOK" --n 5
 ```
 
 ```bash

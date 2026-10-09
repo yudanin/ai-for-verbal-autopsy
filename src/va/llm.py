@@ -35,7 +35,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -791,7 +790,8 @@ class AnthropicBackend:
     **Cost.** The system message, the same for every record, is marked for the prompt cache.
     :meth:`usage` tallies the tokens and an estimated price. With ``batch=True`` every request
     goes through the Message Batches API (half price; most batches end within an hour):
-    requests made at the same time from the arm's threads are collected into one batch.
+    requests made at the same time from the arm's threads are collected into one batch, and with
+    a ``journal`` a restarted run collects the batches an earlier run left out (:class:`_Batcher`).
 
     **Retries.** Connection errors, 429 and 5xx answers are retried :data:`HOSTED_ATTEMPTS`
     times, waiting as long as the server's ``retry-after`` asks (at most
@@ -816,6 +816,7 @@ class AnthropicBackend:
         poll_seconds: float = 30.0,
         batch_wait_seconds: float = 5.0,
         notify: Callable[[str], None] | None = None,
+        journal: str | Path | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self._api_key = api_key
@@ -831,7 +832,9 @@ class AnthropicBackend:
         self._lock = threading.Lock()
         self._usage: dict[str, dict[str, int]] = {}
         self._batcher = (
-            _Batcher(self, poll_seconds=poll_seconds, wait_seconds=batch_wait_seconds)
+            _Batcher(
+                self, poll_seconds=poll_seconds, wait_seconds=batch_wait_seconds, journal=journal
+            )
             if batch
             else None
         )
@@ -1086,59 +1089,136 @@ class _Batcher:
     request has arrived for ``wait_seconds`` (or 100,000 requests are waiting, the API's
     limit), polls every ``poll_seconds`` until the batch has ended, and reads the results. A
     request that errored or expired inside the batch goes into the next batch once more; a
-    second failure fails that request with :class:`LLMError`, which stops the arm."""
+    second failure fails that request with :class:`LLMError`, which stops the arm.
+
+    **Resuming.** With a ``journal`` file, every batch sent is written down (its id and its
+    requests' ids) and so is every batch collected. A request's id is the hash of its content
+    (and how many times this process has sent the same content), so a run restarted while a
+    batch was still out finds that batch and collects its answers instead of paying for them
+    again. A batch already collected is never reused: its answers are in the answer cache, and
+    a request asked again on purpose (the repeatability check) must get a new answer."""
 
     MAX_REQUESTS = 100_000
     #: Attempts for one request across batches.
     TRIES = 2
 
-    def __init__(self, backend: AnthropicBackend, *, poll_seconds: float, wait_seconds: float):
+    def __init__(
+        self,
+        backend: AnthropicBackend,
+        *,
+        poll_seconds: float,
+        wait_seconds: float,
+        journal: str | Path | None = None,
+    ):
         self.backend = backend
         self.poll_seconds = poll_seconds
         self.wait_seconds = wait_seconds
+        self.journal = Path(journal) if journal else None
         self._cond = threading.Condition()
         self._pending: list[_BatchItem] = []
+        self._resumes: dict[str, list[_BatchItem]] = {}
         self._last_added = 0.0
         self._worker: threading.Thread | None = None
         self._batches = 0
+        self._seen: dict[str, int] = {}
+        #: Request id -> batch id, for batches an earlier run sent and never collected.
+        self._open: dict[str, str] = {}
+        #: Batch id -> its results, for the batches this process has collected.
+        self._collected: dict[str, dict[str, Mapping[str, Any]]] = {}
+        self._load_journal()
+
+    # -- the journal ------------------------------------------------------------
+
+    def _load_journal(self) -> None:
+        if self.journal is None or not self.journal.exists():
+            return
+        submitted: dict[str, list[str]] = {}
+        collected: set[str] = set()
+        for line in self.journal.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if "submitted" in row:
+                submitted[row["submitted"]] = list(row.get("custom_ids") or [])
+            elif "collected" in row:
+                collected.add(row["collected"])
+        for batch_id, custom_ids in submitted.items():
+            if batch_id not in collected:
+                for custom_id in custom_ids:
+                    self._open[custom_id] = batch_id
+
+    def _write(self, row: Mapping[str, Any]) -> None:
+        if self.journal is None:
+            return
+        self.journal.parent.mkdir(parents=True, exist_ok=True)
+        with self.journal.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def _custom_id(self, params: Mapping[str, Any]) -> str:
+        """The request's id: its content's hash and how often this process sent that content
+        (the API needs ids unique within a batch, of at most 64 characters)."""
+        digest = request_digest(params)
+        n = self._seen.get(digest, 0)
+        self._seen[digest] = n + 1
+        return f"{digest}-{n}"
+
+    # -- asking -----------------------------------------------------------------
 
     def ask(self, params: dict[str, Any]) -> dict[str, Any]:
-        item = _BatchItem(custom_id=uuid.uuid4().hex, params=params)
         with self._cond:
-            self._pending.append(item)
-            self._last_added = time.monotonic()
-            # The worker clears this under the same lock when it finds nothing left, so a request
-            # added at that moment always gets a worker.
-            if self._worker is None:
-                self._worker = threading.Thread(target=self._loop, daemon=True)
-                self._worker.start()
-            self._cond.notify_all()
+            item = _BatchItem(custom_id=self._custom_id(params), params=params)
+            batch_id = self._open.get(item.custom_id)
+            done = self._collected.get(batch_id) if batch_id is not None else None
+            if done is not None and _succeeded(done.get(item.custom_id)):
+                item.succeed(dict(done[item.custom_id]["message"]))
+            elif batch_id is not None and done is None:
+                self._resumes.setdefault(batch_id, []).append(item)
+            else:
+                self._pending.append(item)
+            if not item.done.is_set():
+                self._last_added = time.monotonic()
+                # The worker clears this under the same lock when it finds nothing left, so a
+                # request added at that moment always gets a worker.
+                if self._worker is None:
+                    self._worker = threading.Thread(target=self._loop, daemon=True)
+                    self._worker.start()
+                self._cond.notify_all()
         item.done.wait()
         if item.error is not None:
             raise item.error
         assert item.message is not None
         return item.message
 
-    def _take(self) -> list[_BatchItem]:
+    def _take(self) -> tuple[str, str | None, list[_BatchItem]] | None:
         with self._cond:
             while True:
-                if not self._pending:
+                if not self._pending and not self._resumes:
                     self._worker = None
-                    return []
+                    return None
                 quiet = time.monotonic() - self._last_added
                 if quiet >= self.wait_seconds or len(self._pending) >= self.MAX_REQUESTS:
+                    if self._resumes:
+                        batch_id, items = self._resumes.popitem()
+                        return "resume", batch_id, items
                     taken = self._pending[: self.MAX_REQUESTS]
                     self._pending = self._pending[self.MAX_REQUESTS :]
-                    return taken
+                    return "new", None, taken
                 self._cond.wait(timeout=self.wait_seconds - quiet)
 
     def _loop(self) -> None:
         while True:
-            items = self._take()
-            if not items:
+            taken = self._take()
+            if taken is None:
                 return
+            kind, batch_id, items = taken
             try:
-                retry = self._run(items)
+                if kind == "resume":
+                    assert batch_id is not None
+                    retry = self._resume(batch_id, items)
+                else:
+                    retry = self._run(items)
             except LLMError as exc:
                 for item in items:
                     item.fail(exc)
@@ -1152,13 +1232,50 @@ class _Batcher:
                     self._pending.extend(retry)
                     self._last_added = time.monotonic() - self.wait_seconds
 
+    # -- one batch --------------------------------------------------------------
+
     def _run(self, items: list[_BatchItem]) -> list[_BatchItem]:
         backend = self.backend
         requests = [{"custom_id": i.custom_id, "params": i.params} for i in items]
         status = backend._send("POST", "/messages/batches", {"requests": requests})
         self._batches += 1
-        batch_id = status.get("id")
+        batch_id = str(status.get("id"))
+        self._write({"submitted": batch_id, "custom_ids": [i.custom_id for i in items]})
         backend.notify(f"hosted batch {batch_id}: {len(items)} requests sent; waiting")
+        results = self._collect(batch_id, status)
+        return self._hand_out(results, items)
+
+    def _resume(self, batch_id: str, items: list[_BatchItem]) -> list[_BatchItem]:
+        """Collect a batch an earlier run sent; what it lacks is sent anew."""
+        backend = self.backend
+        backend.notify(
+            f"hosted batch {batch_id}: {len(items)} requests were sent by an earlier run; "
+            "collecting them instead of sending them again"
+        )
+        try:
+            results = self._collect(batch_id, None)
+        except LLMError as exc:
+            # The batch is gone (expired results, another key): send its requests again.
+            backend.notify(f"hosted batch {batch_id} cannot be collected ({exc}); sending anew")
+            results = {}
+            with self._cond:
+                self._collected[batch_id] = results
+            self._write({"collected": batch_id})
+        retry = []
+        for item in items:
+            result = results.get(item.custom_id)
+            if _succeeded(result):
+                item.succeed(dict(result["message"]))
+            else:
+                retry.append(item)
+        return retry
+
+    def _collect(
+        self, batch_id: str, status: Mapping[str, Any] | None
+    ) -> dict[str, Mapping[str, Any]]:
+        backend = self.backend
+        if status is None:
+            status = backend._send("GET", f"/messages/batches/{batch_id}", None)
         while status.get("processing_status") != "ended":
             backend._sleep(self.poll_seconds)
             status = backend._send("GET", f"/messages/batches/{batch_id}", None)
@@ -1176,11 +1293,19 @@ class _Batcher:
             f"hosted batch {batch_id} ended: "
             + ", ".join(f"{k} {v}" for k, v in counts.items() if v)
         )
+        with self._cond:
+            self._collected[batch_id] = results
+        self._write({"collected": batch_id})
+        return results
+
+    def _hand_out(
+        self, results: Mapping[str, Mapping[str, Any]], items: list[_BatchItem]
+    ) -> list[_BatchItem]:
         retry = []
         for item in items:
             result = results.get(item.custom_id, {})
             kind = result.get("type")
-            if kind == "succeeded" and isinstance(result.get("message"), Mapping):
+            if _succeeded(result):
                 item.succeed(dict(result["message"]))
                 continue
             item.tries += 1
@@ -1190,6 +1315,18 @@ class _Batcher:
             else:
                 item.fail(LLMError(f"a batched request {kind or 'went missing'}: {detail}"))
         return retry
+
+
+def request_digest(params: Mapping[str, Any]) -> str:
+    """The hash that names a batched request by its content (48 hex characters)."""
+    payload = json.dumps(params, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:48]
+
+
+def _succeeded(result: Mapping[str, Any] | None) -> bool:
+    return bool(
+        result and result.get("type") == "succeeded" and isinstance(result.get("message"), Mapping)
+    )
 
 
 @dataclass

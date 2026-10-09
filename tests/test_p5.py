@@ -11,7 +11,7 @@ import pytest
 from twin_fixture import CAUSES, rows, write_data_file
 from va.contract import Stage, validate
 from va.cv import pool_outer, run_arm
-from va.folds import FoldConfig, build_folds
+from va.folds import FoldConfig, build_folds, read_folds
 from va.ingest import load_dataset
 from va.labels import get_label_space
 from va.llm import AnswerCache, Decoding, Reply, load_prompt
@@ -377,6 +377,8 @@ def test_va_run_p5_stores_the_run_and_its_record(tmp_path, monkeypatch, capsys):
                 str(data),
                 "--label-space",
                 SPACE.id,
+                "--folds",
+                str(folds),
                 "--prompt",
                 str(prompt),
                 "--cache",
@@ -389,6 +391,9 @@ def test_va_run_p5_stores_the_run_and_its_record(tmp_path, monkeypatch, capsys):
     )
     printed = capsys.readouterr().out
     assert printed.count("physician:") == 3 and "the family said" not in printed
+    # Development records only: no confirmation-set (holdout) record is read.
+    shown = {line.split(":", 1)[0] for line in printed.splitlines() if "physician:" in line}
+    assert not shown & set(read_folds(folds).holdout_ids)
 
 
 def test_va_run_p5_refuses_a_backend_that_serves_another_model(tmp_path, monkeypatch, capsys):

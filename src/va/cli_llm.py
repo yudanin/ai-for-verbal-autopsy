@@ -78,6 +78,9 @@ DEFAULT_CONCURRENCY = 16
 #: The smoke test fails when more than this share of its answers failed: a budget too small
 #: for a thinking model shows here, before a full run pays for uniform vectors.
 SMOKE_FAILURE_SHARE = 0.05
+
+#: The batch journal's file name, in the answer cache's folder (va.llm._Batcher).
+BATCH_JOURNAL = "anthropic-batches.jsonl"
 HOSTED_CONCURRENCY = 4
 BATCH_CONCURRENCY = 1000
 
@@ -159,8 +162,15 @@ def add_parsers(run_sub: argparse._SubParsersAction, sub: argparse._SubParsersAc
     smoke = llm_sub.add_parser(
         "smoke", help="ask the model about a few records and show the answers"
     )
-    _common(smoke, folds=False)
-    smoke.add_argument("--n", type=int, default=5, help="how many labelled records (default 5)")
+    # The fold file is required so the smoke test never reads a confirmation-set (holdout)
+    # record (docs/decisions.md, holdout-confirmation-set).
+    _common(smoke, folds=True)
+    smoke.add_argument(
+        "--n",
+        type=int,
+        default=5,
+        help="how many labelled records outside the confirmation set (default 5)",
+    )
     smoke.add_argument(
         "--arm",
         default="p5",
@@ -371,6 +381,8 @@ def _backend(
             label_space=getattr(args, "label_space", None),
             batch=bool(getattr(args, "batch", False)),
             notify=lambda line: print(line, file=sys.stderr, flush=True),
+            # Beside the answer cache: a restarted batched run collects what it already sent.
+            journal=Path(getattr(args, "cache", None) or DEFAULT_CACHE_DIR) / BATCH_JOURNAL,
         )
     return backend_from_env()
 
@@ -490,6 +502,8 @@ def llm_smoke(args: argparse.Namespace) -> int:
         prompt = _prompt(args, space)
         cache = AnswerCache(args.cache)
         dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
         if fusion:
             if args.arm in ("p6.2.1", "p3.2") and not args.codebook:
                 raise RunError(f"{args.arm} needs --codebook for the question texts")
@@ -501,7 +515,9 @@ def llm_smoke(args: argparse.Namespace) -> int:
         else:
             arm = _arm(args, space, backend, prompt, cache)
         arm.check_backend()
-        ids = sorted(dataset.labelled_ids)[: max(1, args.n)]
+        # Development records only: the confirmation set is read once, after a run is chosen.
+        held_out = set(assignment.holdout_ids)
+        ids = sorted(r for r in dataset.labelled_ids if r not in held_out)[: max(1, args.n)]
         subset = dataset.subset(ids).blind()
         started = time.perf_counter()
         if not fusion:

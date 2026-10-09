@@ -218,6 +218,8 @@ def test_va_run_p6_2_2_stores_a_separate_run_from_the_raw_export(tmp_path, monke
                 str(data),
                 "--label-space",
                 SPACE.id,
+                "--folds",
+                str(folds),
                 "--raw-answers",
                 str(table),
                 "--raw-codebook",

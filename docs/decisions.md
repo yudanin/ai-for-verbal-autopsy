@@ -53,8 +53,9 @@ they are touched; nothing is restated from memory.
    per record the smoke test measures.
 5. **Budget:** 16,000 tokens per answer, thinking included, asked once; raised before the run,
    never during it, if the smoke test shows answers cut off.
-6. **Repeatability:** a `va llm repeat` check on a sample after the full run, because the model
-   samples at temperature 1 with no seed.
+6. **Repeatability:** a `va llm repeat` check after the full run, on 100 records with 3 passes,
+   batched (about $12 at the middle estimate), because the model samples at temperature 1 with
+   no seed.
 7. **Before any spending:** the smoke test draws only from the outer folds, never the
    confirmation set; a batched run records each batch's id, so a restart collects its answers
    instead of paying for them twice.
