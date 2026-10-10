@@ -89,6 +89,23 @@ and 31%. If about 12% of answers change between runs, one run's agreement on 4,5
 by well under a point, so the 5-point lead over the open models is not chance; the 1.6-point gap
 to P3 is a different question and is not tested.
 
+**P6.2.1, P6.2.2 and P3.2 on Claude, 2026-10-09/10.** Michael's go-ahead after a smoke test of
+each (5 records, $0.49 together). Same model, effort and batching; prompts `p6_2_v2` for P6.2.1
+and P6.2.2, `p3_2_v1` for P3.2. No answer failed in any arm, and every fit met the A6 CSMF
+constraint (no fallback). The account ran out of credit during P6.2.2 (00:52; the failed batch
+was not billed); Michael added credit and the job resumed at 08:33 from the cached answers.
+
+| Arm | Rule kept | Agreement, outer | Agreement, confirmation set | Resampled CSMF, outer | ECE, outer | Cost |
+|---|---|---|---|---|---|---|
+| P6.2.1 | V3 in all 6 fits | 0.546 | 0.538 | 0.729 | 0.059 | $102.54 |
+| P6.2.2 | R3 in all 6 fits | 0.551 | 0.544 | 0.730 | 0.055 | about $115 (of which $41.28 measured after the restart) |
+| P3.2 | V3 in all 6 fits | 0.414 | 0.414 | 0.657 | 0.114 | $100.51 |
+
+The confirmation set was read once per arm, after its run. Claude on the narrative alone (P5)
+0.471, on the questionnaire alone (P3.2) 0.414, on both (P6.2.1, P6.2.2) 0.546 to 0.551, against
+P3 (XGBoost) 0.487. **Open:** whether the Claude P6.2 variants are secondary, as P5 on Claude is,
+or members of the H1 family; Michael decides before H1 is run.
+
 ### `hosted-llm-phmrc` — Claude may run on the public PHMRC data now; RHSP still waits
 
 **2026-10-08.** Michael's decision, while reviewing PR #11 (the hosted backend). The hosted
