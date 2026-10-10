@@ -81,6 +81,14 @@ ECE 0.093. No test is run on these differences (P5 is outside H1). The model sam
 temperature 1 with no seed; the repeatability check (item 6) measures how much of this is
 chance.
 
+**Repeatability, 2026-10-09.** 100 development records (outer fold 0's training records), the
+run's answers and 3 new passes, batched (22:30 to 22:49, about $1.50 at the measured price):
+the top cause was the same in 86% to 90% of records between any two passes (88% on average), and
+7.2% to 7.8% of the probability moved. Open-model P5 on Ministral 3 14B, at temperature 0: 68.5%
+and 31%. If about 12% of answers change between runs, one run's agreement on 4,519 records moves
+by well under a point, so the 5-point lead over the open models is not chance; the 1.6-point gap
+to P3 is a different question and is not tested.
+
 ### `hosted-llm-phmrc` — Claude may run on the public PHMRC data now; RHSP still waits
 
 **2026-10-08.** Michael's decision, while reviewing PR #11 (the hosted backend). The hosted
