@@ -70,7 +70,22 @@ neural network. The inputs were chosen after looking at the outer folds, a selec
 report. Options 2 to 4 contain a P6.2 arm, so they are not independent of P6.2. P3.3 is not an
 input: it has no out-of-fold set, and it adds almost nothing to P3 (right on 14% of P3's misses;
 their average 0.486 against P3's 0.487), so its 25 extra fits (about $140) are not worth it.
-Not built yet; no GPU or API cost. Recorded in `Pipelines/Pipelines_1.7.xlsx`.
+Recorded in `Pipelines/Pipelines_1.7.xlsx`.
+
+**Result, 2026-10-10** (built `f3dd737`; CPU only, about 25–43 minutes each; pooled outer
+folds, no cutoff; confirmation set stored, not read):
+
+| Option | Agreement | Resampled CSMF accuracy | ECE | Simple average of the inputs |
+|---|---|---|---|---|
+| P6.1.1 | 0.560 | 0.696 | 0.057 | 0.556 |
+| P6.1.2 | 0.584 | 0.720 | 0.012 | 0.575 |
+| P6.1.3 | 0.588 | 0.717 | 0.026 | 0.580 |
+| P6.1.4 (H1, open models) | 0.552 | 0.699 | 0.032 | 0.534 |
+
+The combiner chosen was penalised multinomial regression in most fits (XGBoost or soft voting
+in a few); every fit met the CSMF constraint. P6.1.4 is 6.5 points above P3 (0.487) on the
+outer folds, ahead of every single pipeline including P6.2.2 on Claude (0.551). No test has been
+run; H1 and the Claude test come next.
 
 ### `p5-claude-opus` — P5 on Claude Opus 5.5 at high effort, prompt v2, batched; secondary
 
