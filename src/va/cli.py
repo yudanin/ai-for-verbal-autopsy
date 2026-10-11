@@ -439,7 +439,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="P6.1: learned fusion of stored arms' out-of-fold predictions (P6.1.1 to P6.1.4)",
     )
     p6_1.add_argument(
-        "--name", required=True, help="the option's pipeline id: P6.1.1, P6.1.2, P6.1.3, P6.1.4"
+        "--name",
+        required=True,
+        help="the option's pipeline id: P6.1.1, P6.1.2, P6.1.3, P6.1.4; with --combiners, add the "
+        "family as a suffix (P6.1.4-xgboost)",
+    )
+    p6_1.add_argument(
+        "--combiners",
+        nargs="+",
+        default=None,
+        help="restrict the combiners to these families (soft_vote, logistic, random_forest, "
+        "xgboost, mlp); default: all five, chosen by the A6 rule",
     )
     p6_1.add_argument(
         "--inputs",
@@ -1161,7 +1171,12 @@ def _run_p6_1(args: argparse.Namespace) -> int:
     from va.classifiers import N_CANDIDATES, draw_candidates
     from va.cv import run_arm
     from va.pipelines.base import PipelineError
-    from va.pipelines.p6_1_fusion import FusionInput, LearnedFusion
+    from va.pipelines.p6_1_fusion import (
+        COMBINER_FAMILIES,
+        SOFT_VOTE_FAMILY,
+        FusionInput,
+        LearnedFusion,
+    )
     from va.select_a6 import comparator_constraints
     from va.store import StoreError, arm_run, save_arm_run
 
@@ -1183,7 +1198,22 @@ def _run_p6_1(args: argparse.Namespace) -> int:
                 FusionInput(model_id, directory.parent.name, load_arm_run(directory, space))
             )
         constraints = comparator_constraints(args.results, dataset, assignment)
+        # Always the full list, filtered: the list is drawn family by family from one generator,
+        # so drawing one family alone would give it different settings.
         candidates = draw_candidates(n=args.per_family or N_CANDIDATES)
+        soft_vote = True
+        if args.combiners:
+            known = set(COMBINER_FAMILIES)
+            unknown = sorted(set(args.combiners) - known)
+            if unknown:
+                raise ValueError(
+                    f"unknown combiner families {unknown}; choose from {sorted(known)}"
+                )
+            candidates = tuple(c for c in candidates if c.family in args.combiners)
+            soft_vote = SOFT_VOTE_FAMILY in args.combiners
+            suffix = "-" + "-".join(sorted(args.combiners))
+            if not args.name.endswith(suffix):
+                raise ValueError(f"a run restricted to {args.combiners} is named <option>{suffix}")
 
         def make() -> LearnedFusion:
             arm = LearnedFusion(
@@ -1193,6 +1223,7 @@ def _run_p6_1(args: argparse.Namespace) -> int:
                 constraints=constraints,
                 candidates=candidates,
                 n_jobs=args.jobs,
+                soft_vote=soft_vote,
             )
             made.append(arm)
             return arm

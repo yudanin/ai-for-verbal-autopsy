@@ -39,6 +39,26 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `p6-1-viewer-rows` — the viewer shows each P6.1 option by its best combiner on agreement and on CSMF accuracy
+
+**2026-10-11.** Michael's decision, after a per-combiner breakdown of the four options on the
+pooled outer folds (each family's best setting from each fold's own selection, refitted; the
+rows chosen per fold reproduced the stored runs exactly):
+
+| Option | Best on agreement | Best on resampled CSMF accuracy |
+|---|---|---|
+| P6.1.1 | XGBoost (0.563) | small neural network (0.726) |
+| P6.1.2 | penalised multinomial regression (0.584) | small neural network (0.732) |
+| P6.1.3 | penalised multinomial regression (0.588) | small neural network (0.728) |
+| P6.1.4 | XGBoost (0.552) | small neural network (0.720) |
+
+Each of these is stored as its own run, restricted to one combiner family
+(`va run p6.1 --combiners <family>`, named `P6.1.x-<family>`); within the family the setting is
+still chosen inside each fold. The viewer shows these eight rows and leaves the four A6-rule
+runs out of its table (`HIDDEN_FROM_TABLE`). The family was picked after seeing the outer folds,
+so these rows are **descriptive**. **H1 tests P6.1.4 as run under the A6 rule**, which stays in
+the store; the Claude test likewise uses P6.1.1 to P6.1.3 as run under the A6 rule.
+
 ### `h1-claude-secondary-test` — H1 stays on the open models; Claude gets the same test, labelled as added later
 
 **2026-10-10.** Michael's decision, after the Claude runs beat XGBoost (P6.2.2 on Claude 0.551

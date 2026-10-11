@@ -206,3 +206,34 @@ def test_va_run_p6_1_stores_the_option_and_its_selection_log(tmp_path, capsys):
     assert main([*bad, "--per-family", "1"]) == 1
     assert "P9 is not stored" in capsys.readouterr().err
     assert not list(results.glob("P6.1.2/*"))
+
+
+def test_a_run_restricted_to_one_family_keeps_that_familys_settings(tmp_path, capsys):
+    from va.cli import main
+
+    data, folds, codebook = _cli_data(tmp_path)
+    dataset = load_dataset(data, SPACE)
+    assignment = read_folds(folds)
+    results = tmp_path / "results"
+    save_arm_run(
+        run_arm(
+            lambda: StructuredSupervised(SPACE, candidates=draw_candidates(n=1)),
+            dataset,
+            assignment,
+        ),
+        results,
+    )
+    save_arm_run(run_arm(lambda: StageMarker(SPACE, model_id="PB"), dataset, assignment), results)
+    common = ["--inputs", "P3", "PB", "--data", str(data), "--label-space", SPACE.id]
+    common += ["--folds", str(folds), "--results", str(results), "--per-family", "2"]
+    args = ["run", "p6.1", "--name", "P6.1.4-mlp", "--combiners", "mlp", *common]
+    assert main(args) == 0
+    [log_path] = results.glob("P6.1.4-mlp/*/*/selection.json")
+    config = json.loads(log_path.read_text(encoding="utf-8"))["config"]
+    # Only that family, with the settings it has in the full list (drawn family by family).
+    full = [c.as_dict() for c in draw_candidates(n=2) if c.family == "mlp"]
+    assert config["families"] == ["mlp"] and config["candidates"] == full
+    # The name must say which family the run is restricted to.
+    bad = ["run", "p6.1", "--name", "P6.1.4", "--combiners", "mlp", *common]
+    assert main(bad) == 1
+    assert "is named <option>-mlp" in capsys.readouterr().err

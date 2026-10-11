@@ -78,8 +78,9 @@ COMBINER_FAMILIES = (SOFT_VOTE_FAMILY, *FAMILIES)
 CONVENTIONAL_INPUTS = ("P1", "P2")
 FUSION_PREFIXES = ("P6.1", "P7")
 
-#: What P6.1 is called: P6.1 or one of its numbered options.
-NAME_PATTERN = re.compile(r"^P6\.1(\.\d+)?$")
+#: What P6.1 is called: P6.1 or one of its numbered options, with a suffix naming the combiner
+#: family when a run is restricted to one (``P6.1.4-xgboost``).
+NAME_PATTERN = re.compile(r"^P6\.1(\.\d+)?(-[a-z_]+)?$")
 
 #: What the combiner reads, for the configuration and the card.
 FEATURES = "each input's probability vector over the causes, concatenated in input order"
@@ -128,6 +129,7 @@ class LearnedFusion(Pipeline):
         candidates: Sequence[Candidate] | None = None,
         search_seed: int = SEARCH_SEED,
         n_jobs: int = 1,
+        soft_vote: bool = True,
     ) -> None:
         if not NAME_PATTERN.match(name):
             raise PipelineError(f"P6.1's options are named P6.1 or P6.1.<n>; got {name!r}")
@@ -141,6 +143,11 @@ class LearnedFusion(Pipeline):
             draw_candidates(seed=search_seed) if candidates is None else tuple(candidates)
         )
         self.n_jobs = n_jobs
+        #: Whether soft voting is one of the combiners; a run restricted to one trained family
+        #: leaves it out.
+        self.soft_vote = soft_vote
+        if not soft_vote and not self.candidates:
+            raise PipelineError(f"{name} has no combiner to choose from")
         self.n_causes = len(label_space)
         super().__init__(label_space, config_hash=_hash(self.config_for(label_space)))
         self.chosen: Candidate | None = None
@@ -163,9 +170,10 @@ class LearnedFusion(Pipeline):
             "inputs": [{"model_id": i.model_id, "config_hash": i.config_hash} for i in self.inputs],
             "fold_scheme": self.inputs[0].run.fold_scheme_hash,
             "features": FEATURES,
-            "families": list(COMBINER_FAMILIES),
+            "families": [f for f in COMBINER_FAMILIES if f in self._families()],
             "search_seed": self.search_seed,
-            "candidates": [SOFT_VOTE.as_dict()] + [c.as_dict() for c in self.candidates],
+            "candidates": ([SOFT_VOTE.as_dict()] if self.soft_vote else [])
+            + [c.as_dict() for c in self.candidates],
             "selection": SELECTION_RULE,
             "csmf_margin": self.csmf_margin,
         }
@@ -186,7 +194,9 @@ class LearnedFusion(Pipeline):
 
         # Every combiner's predictions for every record, each from the selection fold that
         # scored it. Soft voting fits nothing, so its predictions need no fold.
-        probs: dict[str, np.ndarray] = {SOFT_VOTE.name: self._soft_vote(features)}
+        probs: dict[str, np.ndarray] = (
+            {SOFT_VOTE.name: self._soft_vote(features)} if self.soft_vote else {}
+        )
         failures: dict[str, str] = {}
         warnings: dict[str, int] = {}
         if self.candidates:
@@ -209,7 +219,12 @@ class LearnedFusion(Pipeline):
         selection_seconds = time.perf_counter() - started
 
         reference = [truth[r] for r in ids]
-        order = [SOFT_VOTE, *(c for c in self.candidates if c.name in probs)]
+        order = [
+            *([SOFT_VOTE] if self.soft_vote else []),
+            *(c for c in self.candidates if c.name in probs),
+        ]
+        if not order:
+            raise PipelineError(f"{self.id}: every combiner failed; first failures: {failures}")
         scores = {c.name: self._score(probs[c.name], reference) for c in order}
         constraint = self.constraints.get(context.fold_id or "")
         self.chosen, fallback = choose(order, scores, constraint, self.csmf_margin)
@@ -280,6 +295,11 @@ class LearnedFusion(Pipeline):
             for i, item in enumerate(self.inputs)
         }
         return FeatureView(values=features, groups=groups, predict=self._combine)
+
+    def _families(self) -> set[str]:
+        return {c.family for c in self.candidates} | (
+            {SOFT_VOTE_FAMILY} if self.soft_vote else set()
+        )
 
     def selection_summary(self) -> dict[str, Any]:
         if self.selection is None:
