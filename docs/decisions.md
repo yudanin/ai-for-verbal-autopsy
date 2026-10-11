@@ -39,6 +39,39 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `h1-claude-secondary-test` — H1 stays on the open models; Claude gets the same test, labelled as added later
+
+**2026-10-10.** Michael's decision, after the Claude runs beat XGBoost (P6.2.2 on Claude 0.551
+against P3's 0.487 on the outer folds). **H1 as pre-registered** is decided on the open-weight
+models only. **The Claude variants** (P6.2.1 and P6.2.2 on Claude, and P6.1.1 to P6.1.3) are
+tested with the same procedure, margin and Holm correction, reported beside H1 and stated as a
+test added after the open-model results were known — not as part of the pre-registered family.
+Why: Claude was added after those results and chosen on the outer folds, cannot be rerun
+exactly (temperature 1, no seed, a closed model) and may not be allowed on RHSP data; a
+separate, labelled test keeps the confirmatory claim clean and still tests the strongest
+result.
+
+### `p6-1-options` — P6.1 is four prediction-level options, each choosing its combiner inside the folds
+
+**2026-10-10.** Michael's decision, from an outer-fold check of every pair and triple of stored
+arms (simple average of their probabilities; confirmation set not read):
+
+| Option | Inputs | Simple average | Ceiling | Role |
+|---|---|---|---|---|
+| P6.1.1 | P3 + P5 on Claude | 0.556 | 0.646 | Claude test (`h1-claude-secondary-test`) |
+| P6.1.2 | P3 + P6.2.2 on Claude | 0.575 | 0.644 | Claude test |
+| P6.1.3 | P3 + P4.1 + P6.2.2 on Claude | 0.580 | 0.698 | Claude test |
+| P6.1.4 | P3 + P4.2 + P6.2.1 on Gemma 4 (v1) | 0.534 | 0.681 | P6.1 of the pre-registered H1 |
+
+Each option takes its inputs' out-of-fold probability vectors and chooses its combiner inside
+each outer fold, on that fold's out-of-fold predictions, by the A6 rule, among soft voting (the
+average, nothing trained), penalized multinomial regression, random forest, XGBoost and a small
+neural network. The inputs were chosen after looking at the outer folds, a selection effect to
+report. Options 2 to 4 contain a P6.2 arm, so they are not independent of P6.2. P3.3 is not an
+input: it has no out-of-fold set, and it adds almost nothing to P3 (right on 14% of P3's misses;
+their average 0.486 against P3's 0.487), so its 25 extra fits (about $140) are not worth it.
+Not built yet; no GPU or API cost. Recorded in `Pipelines/Pipelines_1.7.xlsx`.
+
 ### `p5-claude-opus` — P5 on Claude Opus 5.5 at high effort, prompt v2, batched; secondary
 
 **2026-10-09.** Michael's decisions for the first hosted run (`hosted-llm-phmrc`):
