@@ -434,6 +434,37 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--overwrite", action="store_true", help="replace a stored run of the same configuration"
     )
 
+    p6_1 = run_sub.add_parser(
+        "p6.1",
+        help="P6.1: learned fusion of stored arms' out-of-fold predictions (P6.1.1 to P6.1.4)",
+    )
+    p6_1.add_argument(
+        "--name", required=True, help="the option's pipeline id: P6.1.1, P6.1.2, P6.1.3, P6.1.4"
+    )
+    p6_1.add_argument(
+        "--inputs",
+        nargs="+",
+        required=True,
+        help="stored arms to combine, as <model id> or <model id>@<config hash> (for an arm "
+        "stored under several configurations), in the order their columns are joined",
+    )
+    p6_1.add_argument("--data", required=True, help="the data file")
+    p6_1.add_argument("--label-space", required=True, help="label space id")
+    p6_1.add_argument("--folds", required=True, help="the fold file")
+    p6_1.add_argument("--results", required=True, help="the result store's root folder")
+    p6_1.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    p6_1.add_argument("--jobs", type=int, default=1, help="fits run in parallel (default 1)")
+    p6_1.add_argument(
+        "--per-family",
+        type=int,
+        default=None,
+        help="searched settings per classifier family (default: P3's, 20); a smaller list is a "
+        "different configuration",
+    )
+    p6_1.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run of the same configuration"
+    )
+
     cli_llm.add_parsers(run_sub, sub)
     cli_finetune.add_parsers(run_sub, sub)
 
@@ -537,6 +568,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "run" and args.arm == "p3":
         return _run_p3(args)
+
+    if args.command == "run" and args.arm == "p6.1":
+        return _run_p6_1(args)
 
     if args.command == "run" and args.arm == "p4.1":
         return _run_p4_1(
@@ -1117,6 +1151,84 @@ def _embed_narratives(
 def _progress(line: str) -> None:
     """One milestone line, timestamped, to stderr and flushed, so a log file shows it at once."""
     print(f"[{time.strftime('%H:%M:%S')}] {line}", file=sys.stderr, flush=True)
+
+
+def _run_p6_1(args: argparse.Namespace) -> int:
+    """Run one P6.1 option through every fold, store it, and log its combiner choices."""
+    space = _load_label_space(args.label_space)
+    if space is None:
+        return 2
+    from va.classifiers import N_CANDIDATES, draw_candidates
+    from va.cv import run_arm
+    from va.pipelines.base import PipelineError
+    from va.pipelines.p6_1_fusion import FusionInput, LearnedFusion
+    from va.select_a6 import comparator_constraints
+    from va.store import StoreError, arm_run, save_arm_run
+
+    made: list[LearnedFusion] = []
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        stored = find_arm_runs(args.results, assignment.hash)
+        inputs = []
+        for spec in args.inputs:
+            model_id, _, config_hash = spec.partition("@")
+            directory = arm_run(stored, model_id, config_hash or None)
+            if directory is None:
+                raise StoreError(
+                    f"{spec} is not stored under fold scheme {assignment.hash} in {args.results}"
+                )
+            inputs.append(
+                FusionInput(model_id, directory.parent.name, load_arm_run(directory, space))
+            )
+        constraints = comparator_constraints(args.results, dataset, assignment)
+        candidates = draw_candidates(n=args.per_family or N_CANDIDATES)
+
+        def make() -> LearnedFusion:
+            arm = LearnedFusion(
+                space,
+                name=args.name,
+                inputs=inputs,
+                constraints=constraints,
+                candidates=candidates,
+                n_jobs=args.jobs,
+            )
+            made.append(arm)
+            return arm
+
+        start = time.perf_counter()
+        arm_run_ = run_arm(make, dataset, assignment, progress=_progress)
+        directory = save_arm_run(arm_run_, args.results, overwrite=args.overwrite)
+        log = {"config": made[0].config(), "fits": [arm.selection_summary() for arm in made]}
+        (directory / "selection.json").write_text(
+            json.dumps(log, indent=2) + "\n", encoding="utf-8"
+        )
+        # Aggregates only: how much each input carried, never a record.
+        (directory / "importance.json").write_text(
+            json.dumps({"folds": list(arm_run_.explanations)}, indent=2) + "\n", encoding="utf-8"
+        )
+    except (ValueError, RunError, RuntimeError, OSError, PipelineError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if not constraints:
+        print(
+            "no comparator run (P1, P2, P3) is stored; the combiners were chosen with no CSMF "
+            "constraint"
+        )
+    for fit in log["fits"]:
+        print(
+            f"{fit['fold_id']}: chose {fit['chosen']['name']}, agreement "
+            f"{fit['chosen_agreement']:.3f} and resampled CSMF accuracy "
+            f"{fit['chosen_csmf_resampled']:.3f} on its selection folds"
+            + (" (no combiner met the CSMF constraint)" if fit["constraint_fallback"] else "")
+        )
+    for fold in arm_run_.explanations:
+        carried = ", ".join(f"{g['group']} {g['mean']:+.3f}" for g in fold.get("groups", []))
+        if carried:
+            print(f"{fold['fold_id']}: agreement lost when an input is shuffled: {carried}")
+    print(f"stored {arm_run_.model_id} in {time.perf_counter() - start:.0f}s under {directory}")
+    return 0
 
 
 def _run_p3(args: argparse.Namespace) -> int:

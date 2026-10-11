@@ -243,6 +243,10 @@ class Selection:
     #: The chosen candidate's probabilities for every record, in ``record_ids`` order, each from
     #: the fold that scored it.
     oof: np.ndarray
+    #: The same for every candidate that fitted on every fold, by name, when the caller asked for
+    #: them (``keep_probs``): an arm that chooses by more than agreement (P6.1, under the A6 rule)
+    #: needs each candidate's probabilities, not only the winner's.
+    probs: dict[str, np.ndarray] | None = None
 
 
 def select(
@@ -257,6 +261,7 @@ def select(
     n_jobs: int = 1,
     progress: Callable[[str], None] | None = None,
     name: str = "selection",
+    keep_probs: bool = False,
 ) -> Selection:
     """Fit every candidate on every selection fold and choose the best by pooled agreement.
 
@@ -339,6 +344,7 @@ def select(
         warning_counts={name: n for name, n in warning_counts.items() if n},
         record_ids=record_ids,
         oof=probs[chosen.name],
+        probs={n: p for n, p in probs.items() if n not in failures} if keep_probs else None,
     )
 
 

@@ -243,6 +243,33 @@ the server's `retry-after` asks. Each run record (`backend.usage`) and the end o
 tokens and the estimated price, at the prices of 2026-10-08 (Opus 5.5: $4 input, $20 output per
 million tokens; Fable 5.1: $10 and $50). Answers read from the harness's own cache cost nothing.
 
+### P6.1 — learned fusion of stored arms (P6.1.1 to P6.1.4)
+
+P6.1 runs on this Mac, CPU only, and needs no pod or API key: its inputs are stored arms, read
+through their out-of-fold, outer-fold and confirmation-set predictions
+(`va/pipelines/p6_1_fusion.py`, `docs/decisions.md` `p6-1-options`). Each option names its
+inputs in the order their columns are joined; an arm stored under several configurations is
+named with `@<config hash>`:
+
+```bash
+cd "$WT"
+COMMON=(--data "$DATA" --codebook "$CODEBOOK" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --jobs 8)
+./.venv/bin/python -m va.cli run p6.1 --name P6.1.4 --inputs P3 P4.2 "P6.2.1-gemma4-26b-a4b@5d65c01db72367cf" "${COMMON[@]}"
+./.venv/bin/python -m va.cli run p6.1 --name P6.1.1 --inputs P3 P5-claude-opus-5-5 "${COMMON[@]}"
+./.venv/bin/python -m va.cli run p6.1 --name P6.1.2 --inputs P3 P6.2.2-claude-opus-5-5 "${COMMON[@]}"
+./.venv/bin/python -m va.cli run p6.1 --name P6.1.3 --inputs P3 P4.1 P6.2.2-claude-opus-5-5 "${COMMON[@]}"
+```
+
+`~/work/p6-1-runs.sh` runs the four in turn. Each takes about 20–30 minutes at `--jobs 8`: 81
+combiners (soft voting, then P3's 20 settings for each of four families) × 5 selection folds ×
+6 fits. The comparator constraint comes from the stored P1–P3 runs. Each run prints the
+combiner each fit chose and how much agreement each input carries, and writes
+`selection.json` and `importance.json` beside the stored run. An input that makes no
+out-of-fold set (P3.3, P6.3) or a conventional algorithm (P1, P2) is refused.
+
+The confirmation-set predictions are stored with the run and not read until the H1 and Claude
+tests are written up: compare the options on the `outer` lines of `va score` only.
+
 ### P6.2.1 — data-level fusion on the coded questionnaire
 
 The same pod and environment as P5. The codebook is required: the question texts come from it.
