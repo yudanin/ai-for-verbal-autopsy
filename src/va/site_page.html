@@ -118,6 +118,13 @@ a { color: var(--accent); }
   vertical-align: middle; user-select: none;
 }
 .info:hover, .info:focus { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); outline: none; }
+.plot .target { fill: var(--s-both); fill-opacity: .12; cursor: help; }
+.plot .target:hover, .plot .target:focus { fill-opacity: .2; outline: none; }
+.axes-toggle { display: flex; justify-content: flex-end; align-items: center; gap: 6px; margin: 2px 0 4px; font-size: .8rem; }
+.axes-toggle button { font: inherit; padding: 3px 10px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+.axes-toggle button:first-of-type { border-radius: 6px 0 0 6px; }
+.axes-toggle button:last-of-type { border-radius: 0 6px 6px 0; border-left: none; }
+.axes-toggle button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 #tip {
   position: fixed; z-index: 50; max-width: 320px; background: var(--card); color: var(--fg);
   border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; font: 400 .82rem/1.45 inherit;
@@ -375,7 +382,8 @@ function tipBox() {
 function showTip(mark, text) {
   // The box lives on <body>, not inside the table, so a scrolling table cannot clip it.
   const box = tipBox();
-  box.textContent = text;
+  if (text && typeof text === "object") box.replaceChildren(el("strong", {}, text.title), "\n" + text.body);
+  else box.textContent = text;
   box.hidden = false;
   const at = mark.getBoundingClientRect();
   const size = box.getBoundingClientRect();
@@ -480,7 +488,7 @@ const CSMF_FORMULA_TIP = "Which CSMF accuracy and CCCSMF the table shows. Both u
   + "\n\nResampled (ours, the default): the records are reweighted to 500 random cause mixes, drawn from a flat Dirichlet, and the accuracy is averaged over them (Murray et al. 2011). Every cause weighs the same, rare or common, and a model that only reproduces the training cause mix scores poorly. H5 is decided on this figure."
   + "\n\nNatural (Chu 2025): the test records' own cause mix, scored once, as in Chu's thesis (one stratified 20% hold-out) and LA-VA (each held-out site). Use it to compare with published figures. On stratified folds it saturates: any classifier trained on the same mix scores near 1.000 without reading a record (P3 and P4.1 here), so a high value is not evidence of skill."
   + "\n\nAccuracy does not change with the switch: Chu's accuracy is the Agreement column, the share of records whose top cause is the physician's.";
-const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", sort: "agreement", descending: true, selected: null };
+const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", axes: "zoom", sort: "agreement", descending: true, selected: null };
 
 // A table row is one pipeline under one prompt version: a prompted pipeline gets a row for each
 // prompt it ran with, so v1 and v2 sit side by side. The row key is "<model id>|<prompt version>".
@@ -679,6 +687,93 @@ function shortName(row) {
   if (row.thinking === "on") parts.push("thinking");
   return parts.join(" ");
 }
+// A point's tooltip: what the pipeline is, in a sentence, before its figures. Built from the run's
+// own record (its model, prompt, thinking mode, chosen rules or combiner, inputs).
+const LONG_MODELS = {
+  "ministral3-14b": ["Ministral 3 14B", "open-weight"], "medgemma-27b": ["MedGemma 27B", "open-weight"],
+  "gemma4-26b-a4b": ["Gemma 4 26B-A4B", "open-weight"], "claude-opus-5-5": ["Claude Opus 5.5", "hosted"],
+};
+const FUSION_INPUTS = {
+  "P3": "XGBoost on the coded questionnaire (P3)",
+  "P4.1": "frozen e5-large-v2 embeddings of the narrative with a classifier (P4.1)",
+  "P4.2": "Gemma 4 fine-tuned on the narrative (P4.2)",
+  "P5-claude-opus-5-5": "Claude Opus 5.5 reading the narrative (P5)",
+  "P6.2.2-claude-opus-5-5": "Claude Opus 5.5 reading the raw questionnaire and the narrative (P6.2.2)",
+  "P6.2.1-gemma4-26b-a4b": "Gemma 4 prompted with the coded questionnaire and the narrative (P6.2.1, prompt v1)",
+};
+const COMBINERS = {
+  soft_vote: "soft voting (the average of the inputs; nothing fitted)",
+  logistic: "penalised multinomial regression, its setting chosen inside each fold",
+  random_forest: "a random forest, its setting chosen inside each fold",
+  xgboost: "XGBoost, its setting chosen inside each fold",
+  mlp: "a small neural network, its setting chosen inside each fold",
+};
+const RULES = {
+  V1: "V1 (yes answers only)", V3: "V3 (every answer)",
+  R1: "R1 (the answers that carry information)", R3: "R3 (every answer as given)",
+};
+const P3_COMPARATOR = "Structured comparator: H1 asks whether fusion beats it by at least 3 points of agreement, and H5 asks that fusion not fall more than 5 points below it on CSMF accuracy.";
+const TARGET_TIP = "+3 points on Agreement (H1), no less than -5 points on CSMF accuracy (H5) (point estimates; the tests use the 97.5% interval)";
+
+function listed(items) {
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+function chosenSummary(run) {
+  // How often each rule or combiner was chosen across the run's fits: "V3 in all 6 fits".
+  const names = (run.fits || []).map((f) => f && f.chosen && (f.chosen.name || "")).filter((n) => n);
+  if (!names.length) return "";
+  const counts = new Map();
+  for (const n of names) counts.set(n, (counts.get(n) || 0) + 1);
+  const parts = [...counts].map(([n, c]) => `${RULES[n] || n} in ${c === names.length ? "all " + c : c} fits`);
+  return listed(parts);
+}
+function pointTip(row, metrics) {
+  const run = row.run;
+  const about = PIPELINES[row.pipeline] || {};
+  const title = about.title ? `${row.pipeline}: ${about.title.replace(": ", " — ")}` : row.pipeline;
+  const id = run.model_id;
+  const tag = id.includes("-") ? id.slice(id.indexOf("-") + 1) : "";
+  // "Claude Opus 5.5 (hosted, thinking on, effort high)".
+  const [modelName, kind] = LONG_MODELS[tag] || [(run.llm && run.llm.model) || "", ""];
+  const notes = [kind, row.thinking && row.thinking !== "n/a" ? `thinking ${row.thinking}` : ""].filter((n) => n);
+  const model = notes.length ? `${modelName} (${notes.join(", ")})` : modelName;
+  const prompt = row.prompt ? ` (${row.prompt})` : "";
+  const rules = chosenSummary(run);
+  const family = keptFamily((run.fits || []).find((fit) => fit.fold_id === "holdout-model"));
+  let body;
+  if (/^P6\.1/.test(row.pipeline)) {
+    const inputs = ((run.config || {}).inputs || []).map((i) => FUSION_INPUTS[i.model_id] || i.model_id);
+    const families = new Set((run.fits || []).map((f) => f.chosen && f.chosen.family));
+    const combiner = families.size === 1 ? COMBINERS[[...families][0]] : "chosen in each fold by the A6 rule";
+    body = `Combines ${inputs.length} pipelines' out-of-fold probabilities: ${listed(inputs)}. Combiner: ${combiner}.`;
+    if (tag === "mlp") body += " This option's best on CSMF accuracy.";
+    else if (tag) body += " This option's best on agreement.";
+    if (row.pipeline === "P6.1.4") body += " H1 tests this option with the combiner chosen per fold by the A6 rule.";
+  } else if (/^P6\.2\.[12]/.test(row.pipeline)) {
+    const questionnaire = row.pipeline === "P6.2.2" ? "the raw PHMRC answers" : "the coded questionnaire";
+    body = `${model} reads the demographics, ${questionnaire} written as text and the narrative in one prompt${prompt}, and names up to five causes with probabilities.` + (rules ? ` Rule chosen in each fold: ${rules}.` : "");
+  } else if (/^P5/.test(row.pipeline)) {
+    body = `${model} reads only the narrative${prompt} and names up to five causes with probabilities.`;
+  } else if (row.pipeline === "P3.2") {
+    body = `${model} reads the coded questionnaire as text, with no narrative${prompt}.` + (rules ? ` Rule chosen in each fold: ${rules}.` : "");
+  } else if (row.pipeline === "P3.3") {
+    body = "Gemma 4 26B-A4B fine-tuned with 16-bit LoRA and a classification layer on the coded questionnaire (every answer), with no narrative.";
+  } else if (row.pipeline === "P4.2") {
+    body = "Gemma 4 26B-A4B fine-tuned with 16-bit LoRA and a classification layer on the narrative.";
+  } else if (row.pipeline === "P4.1") {
+    body = `Narratives embedded by e5-large-v2 (frozen), then a classifier chosen inside each fold${family ? ` (here ${(FAMILY_NAMES[family] || family).toLowerCase()})` : ""}.`;
+  } else if (row.pipeline === "P3") {
+    body = `A classifier on the coded questionnaire, its family chosen inside each fold${family ? ` (here ${FAMILY_NAMES[family] || family})` : ""}. ${P3_COMPARATOR}`;
+  } else if (row.pipeline === "P1") {
+    body = "InterVA-5 via openVA in its PHMRC mode, trained per fold: a conventional algorithm.";
+  } else if (row.pipeline === "P2") {
+    body = "InSilicoVA via openVA in its PHMRC mode, trained per fold: a conventional algorithm.";
+  } else {
+    body = about.text || row.method || "";
+  }
+  return { title, body: `${body}\n${metrics}` };
+}
+
 // Expected CSMF accuracy of random allocation (Flaxman et al. 2015; va/metrics/csmf.py).
 const CHANCE_CSMF = 0.632;
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -713,8 +808,10 @@ function scatterChart(rows) {
   const narrow = width < 560;
   const height = narrow ? 300 : 360;
   const m = { left: 50, right: narrow ? 12 : 20, top: 14, bottom: 44 };
-  const [x0, x1, xs] = niceDomain(points.map((p) => p.scores.agreement));
-  const [y0, y1, ys] = niceDomain([...points.map((p) => p.scores.csmf_shown), CHANCE_CSMF]);
+  // Zoomed to the data by default; "0 – 1" shows both measures on their whole scale.
+  const full = VIEW.axes === "full";
+  const [x0, x1, xs] = full ? [0, 1, 0.1] : niceDomain(points.map((p) => p.scores.agreement));
+  const [y0, y1, ys] = full ? [0, 1, 0.1] : niceDomain([...points.map((p) => p.scores.csmf_shown), CHANCE_CSMF]);
   const X = (v) => m.left + ((v - x0) / (x1 - x0)) * (width - m.left - m.right);
   const Y = (v) => height - m.bottom - ((v - y0) / (y1 - y0)) * (height - m.top - m.bottom);
   const g = svg("g");
@@ -732,9 +829,25 @@ function scatterChart(rows) {
   // Chance: the expected CSMF accuracy of random allocation (Flaxman et al. 2015), the constant
   // CCCSMF subtracts. Dotted, so it never reads as P3's dashed lines.
   g.append(svg("line", { class: "chance", x1: m.left, x2: width - m.right, y1: Y(CHANCE_CSMF), y2: Y(CHANCE_CSMF) }),
-    svg("text", { class: "chance-label", x: m.left + 6, y: Y(CHANCE_CSMF) - 5 }, `Random allocation, ${CHANCE_CSMF}`));
+    // On the whole scale P3's dashed line sits just above the dotted one, so the label goes below.
+    svg("text", { class: "chance-label", x: m.left + 6, y: Y(CHANCE_CSMF) + (full ? 13 : -5) }, `Random allocation, ${CHANCE_CSMF}`));
   // The structured comparator's two values, as dashed lines: top right of both beats P3 on both.
   const p3 = points.find((p) => p.pipeline === "P3");
+  // The H1/H5 target: at least 3 points above P3's agreement and no more than 5 points below its
+  // CSMF accuracy. Only under the resampled formula, the one H5 is decided on.
+  if (p3 && VIEW.csmf === "resampled") {
+    const ax = p3.scores.agreement + 0.03, cy = p3.scores.csmf_shown - 0.05;
+    if (ax < x1 && cy < y1) {
+      const left = X(Math.max(ax, x0)), top = Y(y1);
+      const region = svg("rect", { class: "target", x: left, y: top, width: X(x1) - left,
+        height: Y(Math.max(cy, y0)) - top, tabindex: "0", role: "img", "aria-label": TARGET_TIP });
+      region.addEventListener("mouseenter", () => showTip(region, TARGET_TIP));
+      region.addEventListener("focus", () => showTip(region, TARGET_TIP));
+      region.addEventListener("mouseleave", hideTip);
+      region.addEventListener("blur", hideTip);
+      g.append(region);
+    }
+  }
   if (p3) {
     g.append(svg("line", { class: "ref", x1: X(p3.scores.agreement), x2: X(p3.scores.agreement), y1: m.top, y2: height - m.bottom }),
       svg("line", { class: "ref", x1: m.left, x2: width - m.right, y1: Y(p3.scores.csmf_shown), y2: Y(p3.scores.csmf_shown) }));
@@ -750,7 +863,7 @@ function scatterChart(rows) {
   const boxes = points.map((p) => (p.id === VIEW.selected
     ? { x: X(p.scores.agreement) - 14, y: Y(p.scores.csmf_shown) - 14, w: 28, h: 28 }
     : { x: X(p.scores.agreement) - 8, y: Y(p.scores.csmf_shown) - 8, w: 16, h: 16 }));
-  boxes.push({ x: m.left + 4, y: Y(CHANCE_CSMF) - 17, w: 150, h: 14 });
+  boxes.push({ x: m.left + 4, y: Y(CHANCE_CSMF) + (full ? 1 : -17), w: 150, h: 14 });
   const overlaps = (b) => boxes.some((o) => b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h);
   const labels = [];
   for (const p of points.filter((q) => labelled.has(q.id))) {
@@ -772,8 +885,8 @@ function scatterChart(rows) {
     const group = inputOf(p.pipeline);
     const cx = X(p.scores.agreement), cy = Y(p.scores.csmf_shown);
     const name = shortName(p);
-    const tip = `${name} · ${p.method} · agreement ${fmt(p.scores.agreement)} · ${csmfLabel} ${fmt(p.scores.csmf_shown)} · ${records}`;
-    const hit = svg("circle", { class: "hit", cx, cy, r: 12, tabindex: "0", role: "button", "aria-label": tip });
+    const tip = pointTip(p, `Agreement ${fmt(p.scores.agreement)} · ${csmfLabel} ${fmt(p.scores.csmf_shown)} · ${records}`);
+    const hit = svg("circle", { class: "hit", cx, cy, r: 12, tabindex: "0", role: "button", "aria-label": `${name}. ${tip.title}. ${tip.body}` });
     const node = svg("g", { "data-id": p.id, class: p.id === VIEW.selected ? "selected" : "" },
       svg("circle", { class: "ring", cx, cy, r: 11 }),
       shapeMark(INPUT_GROUPS[group].shape, cx, cy, 5, { class: "dot", fill: `var(--s-${group})` }),
@@ -802,8 +915,17 @@ function scatterChart(rows) {
       : "0.632 is the expected CSMF accuracy of random allocation against a randomly drawn cause mix (Flaxman et al. 2015), the constant CCCSMF subtracts. The resampled formula tests against randomly drawn cause mixes, so the line is its chance level.")));
   const chart = svg("svg", { class: "plot", viewBox: `0 0 ${width} ${height}`, role: "img",
     "aria-label": `Agreement against ${csmfLabel} for ${points.length} pipelines; the table below lists the same values.` }, g);
-  return el("div", { class: "scatter" }, legend, chart,
-    el("p", { class: "muted" }, `Each point is a row of the table below. Top right is better on both. The axes are zoomed to the data and do not start at 0. Click a point to see the run.`));
+  const axisButton = (value, label) => {
+    const button = el("button", { type: "button", "aria-pressed": String(VIEW.axes === value) }, label);
+    button.addEventListener("click", () => { if (VIEW.axes !== value) { VIEW.axes = value; drawOverview(); } });
+    return button;
+  };
+  const toggle = el("div", { class: "axes-toggle", role: "group", "aria-label": "Chart axes" },
+    el("span", { class: "muted" }, "Axes:"), axisButton("zoom", "Zoom to data"), axisButton("full", "0 – 1"));
+  return el("div", { class: "scatter" }, legend, chart, toggle,
+    el("p", { class: "muted" }, `Each point is a row of the table below. Top right is better on both. ${full
+      ? "Both axes run from 0 to 1."
+      : "The axes are zoomed to the data and do not start at 0."} Click a point to see the run.`));
 }
 
 // The prompt column: the version as a link that opens the prompt in a window over the page.

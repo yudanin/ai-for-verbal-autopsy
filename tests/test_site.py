@@ -380,7 +380,7 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     # Best agreement first, on answer-always over the pooled outer folds, and its row selected.
     assert (
         'const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", '
-        'sort: "agreement", descending: true, selected: null };' in page
+        'axes: "zoom", sort: "agreement", descending: true, selected: null };' in page
     )
     assert 'const DEFAULT_POLICY = "answer-always";' in page
     assert "VIEW.selected = sortedRows()[0].id;" in page
