@@ -392,6 +392,8 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     assert "const SCORING_TIP" in page and "function recordSetTip()" in page
     assert 'picker("Scoring", SCORING_TIP, "scoring"' in page
     assert 'picker("Records", recordSetTip(), "record-set"' in page
+    # Hidden for now, with the overview on the pooled outer folds; one switch brings it back.
+    assert "const SHOW_RECORDS_PICKER = false;" in page and 'records: "outer"' in page
     assert "${d.labelled - d.holdout} records" in page and "${d.holdout} records, one fifth" in page
     # One row per pipeline and prompt version, so v1 and v2 sit side by side.
     assert (
