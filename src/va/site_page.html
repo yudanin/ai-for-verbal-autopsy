@@ -441,9 +441,10 @@ function section(title, ...children) {
 // and a prompted arm by its language model.
 const METHOD_NAMES = { "P1": "InterVA", "P2": "InSilicoVA", "P0_null_uniform": "Uniform", "P0_null_random": "Random" };
 const RECORD_SETS = { outer: "Pooled outer folds", holdout: "Confirmation set" };
-// The Records picker is hidden: the overview always shows the pooled outer folds. Set this to true
-// to bring the picker back; everything it needs (RECORD_SETS, recordSetTip, VIEW.records) is kept.
-const SHOW_RECORDS_PICKER = false;
+// The confirmation set is scored but not shown: the overview has no Records picker and always shows
+// the pooled outer folds, and a run's results table has no confirmation-set rows. Set this to true to
+// bring both back; everything they need (RECORD_SETS, recordSetTip, VIEW.records) is kept.
+const SHOW_CONFIRMATION_SET = false;
 // Google's description of Gemma's thinking mode, linked from the table and its tooltip.
 const THINKING_URL = "https://ai.google.dev/gemma/docs/capabilities/thinking";
 // Anthropic's description of thinking, for the hosted Claude rows.
@@ -639,7 +640,7 @@ function drawOverview() {
         (value) => { VIEW.policy = value; drawOverview(); }),
       picker("CSMF formula", CSMF_FORMULA_TIP, "csmf-formula", Object.entries(CSMF_FORMULAS), VIEW.csmf,
         (value) => { VIEW.csmf = value; drawOverview(); }),
-      ...(SHOW_RECORDS_PICKER ? [picker("Records", recordSetTip(), "record-set", Object.entries(RECORD_SETS),
+      ...(SHOW_CONFIRMATION_SET ? [picker("Records", recordSetTip(), "record-set", Object.entries(RECORD_SETS),
         VIEW.records, (value) => { VIEW.records = value; drawOverview(); })] : [])),
     scatterChart(rows),
     el("p", { class: "muted" }, "Click a row to see the run. Click a column heading to sort. Each row is the newest run of that pipeline under that prompt."),
@@ -1080,7 +1081,8 @@ function results(run) {
     "CSMF accuracy", "CCCSMF", "CSMF accuracy (natural)", "CCCSMF (natural)", "CCC (causes)", "ECE"];
   const rows = [];
   for (const result of run.results) {
-    for (const [where, m] of [["pooled outer folds", result.outer], ["confirmation set", result.holdout]]) {
+    const sets = [["pooled outer folds", result.outer], ...(SHOW_CONFIRMATION_SET ? [["confirmation set", result.holdout]] : [])];
+    for (const [where, m] of sets) {
       if (!m) continue;
       rows.push([result.policy, where, m.n, fmt(m.agreement), fmt(m.coverage), fmt(m.answered_agreement),
         fmt(m.csmf_accuracy_resampled), fmt(m.cccsmf_resampled), fmt(m.csmf_accuracy), fmt(m.cccsmf),
