@@ -396,6 +396,7 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     # the overview on the pooled outer folds; one switch brings both back.
     assert "const SHOW_CONFIRMATION_SET = false;" in page and 'records: "outer"' in page
     assert '...(SHOW_CONFIRMATION_SET ? [["confirmation set", result.holdout]] : [])' in page
+    assert 'table.rows.filter((r) => r.fold !== "holdout")' in page
     assert "${d.labelled - d.holdout} records" in page and "${d.holdout} records, one fifth" in page
     # One row per pipeline and prompt version, so v1 and v2 sit side by side.
     assert (

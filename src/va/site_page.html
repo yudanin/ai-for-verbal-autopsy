@@ -442,8 +442,9 @@ function section(title, ...children) {
 const METHOD_NAMES = { "P1": "InterVA", "P2": "InSilicoVA", "P0_null_uniform": "Uniform", "P0_null_random": "Random" };
 const RECORD_SETS = { outer: "Pooled outer folds", holdout: "Confirmation set" };
 // The confirmation set is scored but not shown: the overview has no Records picker and always shows
-// the pooled outer folds, and a run's results table has no confirmation-set rows. Set this to true to
-// bring both back; everything they need (RECORD_SETS, recordSetTip, VIEW.records) is kept.
+// the pooled outer folds, a run's results table has no confirmation-set rows, and the records table
+// leaves out the confirmation-set records. Set this to true to bring all three back; everything they
+// need (RECORD_SETS, recordSetTip, VIEW.records, the records files' holdout rows) is kept.
 const SHOW_CONFIRMATION_SET = false;
 // Google's description of Gemma's thinking mode, linked from the table and its tooltip.
 const THINKING_URL = "https://ai.google.dev/gemma/docs/capabilities/thinking";
@@ -1326,7 +1327,7 @@ function recordsSection(run) {
     }
   });
   return section("Records",
-    el("p", { class: "muted" }, "Every labelled record this run scored, with the narrative, the model's answer and its reasoning. Record-level data: on this site only because the PHMRC data is public, and only behind the code."),
+    el("p", { class: "muted" }, `${SHOW_CONFIRMATION_SET ? "Every labelled record this run scored" : "Every record of the pooled outer folds"}, with the narrative, the model's answer and its reasoning. Record-level data: on this site only because the PHMRC data is public, and only behind the code.`),
     run.llm && run.llm.inputs && !/narrative/.test(run.llm.inputs)
       ? el("p", { class: "muted" }, "This pipeline never read the narrative: the model saw the demographics and the questionnaire only. The narrative is shown for reference.")
       : null,
@@ -1346,7 +1347,8 @@ async function loadRecords(configHash) {
 }
 
 function recordsTable(run, table) {
-  const rows = table.rows;
+  // Confirmation-set records (fold "holdout") are left out while SHOW_CONFIRMATION_SET is false.
+  const rows = SHOW_CONFIRMATION_SET ? table.rows : table.rows.filter((r) => r.fold !== "holdout");
   const causes = [...new Set(rows.map((r) => r.physician_cause))].sort();
   const statuses = [...new Set(rows.map((r) => r.status))].sort();
   const picker = (label, options, all) => {
