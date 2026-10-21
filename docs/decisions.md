@@ -39,6 +39,26 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `h1-p6-2-run` — H1's P6.2 is P6.2.1 on Gemma 4, prompt v1
+
+**2026-10-21.** Michael's decision. H1 compares P6.1 and P6.2 with P3. P6.1 was pinned
+(`p6-1-options`: P6.1.4), but "P6.2 on the open models" was 12 runs: P6.2.1 and P6.2.2, on
+Ministral 3 14B, MedGemma 27B and Gemma 4 26B-A4B, with prompts v1 and v2. H1's P6.2 is the best of
+the 12 on the pooled outer folds: **P6.2.1 on Gemma 4, prompt v1** (agreement 0.462, resampled CSMF
+accuracy 0.677), the same rule as every other choice (`holdout-confirmation-set`). It is also the
+P6.2 input of P6.1.4. Chosen after the outer-fold scores were known, so its score carries a small
+selection effect, to report. It is below P3 (0.487), so the expected verdict is that P6.2 does not
+beat P3. Recorded in `Pipelines/Pipelines_1.7.xlsx` (2026-10-21).
+
+### `confirmation-set-reported-only` — the confirmation set is scored and reported, and decides nothing
+
+**2026-10-15.** Michael's decision, after considering dropping the confirmation set altogether.
+Every run still scores it, and reports may show it, but no choice or decision uses it: not a
+configuration, not an H1 or H5 verdict. This replaces "read once, for the chosen configuration"
+in `holdout-confirmation-set`. The viewer hides it (`SHOW_CONFIRMATION_SET = false` in
+`src/va/site_page.html`: no Records picker, no confirmation-set rows in a run's results, no
+confirmation-set records in the records table); setting the switch to `true` shows it again.
+
 ### `p6-1-viewer-rows` — the viewer shows each P6.1 option by its best combiner on agreement and on CSMF accuracy
 
 **2026-10-11.** Michael's decision, after a per-combiner breakdown of the four options on the
