@@ -44,7 +44,7 @@ from collections.abc import Sequence
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 
-from va import __version__, cli_finetune, cli_llm
+from va import __version__, cli_finetune, cli_llm, cli_probe
 from va.contract import Stage, validate
 from va.cv import RunError, check_fold_file
 from va.folds import (
@@ -477,6 +477,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     cli_llm.add_parsers(run_sub, sub)
     cli_finetune.add_parsers(run_sub, sub)
+    cli_probe.add_parsers(sub)
 
     site = sub.add_parser("site", help="the run viewer: stored runs in a site locked with a code")
     site_sub = site.add_subparsers(dest="site_command", required=True)
@@ -549,6 +550,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if handled is not None:
         return handled
     handled = cli_finetune.dispatch(args, _progress)
+    if handled is not None:
+        return handled
+    handled = cli_probe.dispatch(args, _progress)
     if handled is not None:
         return handled
 

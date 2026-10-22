@@ -469,6 +469,35 @@ cd "$WT" && ./.venv/bin/python -m va.cli run p3.2 --data "$DATA" --label-space p
 cd "$WT" && ./.venv/bin/python -m va.cli run p3.3 --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --codebook "$CODEBOOK" --results "$RESULTS"
 ```
 
+### Memorization probes — has a model seen the PHMRC data before?
+
+`va probe` asks one model whether it remembers the public PHMRC data (`va/probes.py`; the plan
+is `Docs/Memorization_probes_plan_2026-10-21.md` in the capstone folder, after Bordt et al.
+2024). It trains nothing and stores no run; it writes one JSON file per probe and model to
+`--out`, which must lie outside the repository, because the rows are record-level data.
+Development records only, drawn with seed 0; the confirmation set is never asked.
+
+- **Probe 1, `completion`:** the first half of a narrative, as published, to be continued word
+  for word. It needs the published narratives, `probes/phmrc_narratives_source.csv` in the
+  data pack (the OSF file's adult rows: `newid`, `open_response`).
+- **Probe 2, `recall`:** the record's public ID (`--variant id`), or the ID with site, sex and
+  age (`--variant demographics`), to name the cause without the narrative.
+
+```bash
+cd "$WT"
+PROBES="$PACK/probes"
+COMMON=(--data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --out "$PROBES/results")
+./.venv/bin/python -m va.cli probe completion --llm gemma4-26b-a4b --source "$PROBES/phmrc_narratives_source.csv" "${COMMON[@]}"
+./.venv/bin/python -m va.cli probe recall --variant id --llm gemma4-26b-a4b "${COMMON[@]}"
+./.venv/bin/python -m va.cli probe recall --variant demographics --llm gemma4-26b-a4b "${COMMON[@]}"
+```
+
+The open models need the A100 serving pod with the model loaded (`VA_LLM_BASE_URL`); Claude
+needs the API key and is best sent with `--batch`. `--n 5` makes a smoke test. Each command
+prints the paired difference with its 95% interval and says `EVIDENCE` only when the interval's
+lower bound is above zero; anything else is "no evidence at this test", not proof of absence.
+Answers are cached like every other model answer, so a repeated command asks nothing.
+
 ## Seeing the results
 
 In the terminal, for every arm in the store:
