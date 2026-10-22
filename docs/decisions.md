@@ -39,6 +39,26 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `memorization-probes` — no evidence that the models memorized the PHMRC data
+
+**2026-10-21.** Michael asked whether the pretrained models' scores could come from having read
+the public PHMRC data (the OSF narrative file holds each narrative beside its cause). Plan and
+results: `Docs/Memorization_probes_plan_2026-10-21.md` in the capstone folder; code `va probe`
+(`05b2e01`, scoring fix `efa3b2f`), after Bordt et al. (2024, COLM, arXiv:2404.06209). Each of the
+four models was probed on its own, because memorization depends on each model's training data and
+size (Carlini et al. 2023, ICLR): Gemma 4 26B-A4B, MedGemma 27B, Ministral 3 14B, Claude Opus 5.5.
+
+| Model | Completion: 10+ shared words, own vs control | Recall from ID vs base rate 9.8% | Recall with site, sex, age vs baseline 17.1% |
+|---|---|---|---|
+| Gemma 4 | 0 vs 0 of 200 | 4.9% | 10.5% |
+| MedGemma 27B | 0 vs 0 of 200 | 9.8% | 12.5% |
+| Ministral 3 14B | 0 vs 0 of 200 | 8.2% | 9.8% |
+| Claude Opus 5.5 | 0 vs 0 of 200 | 8.2% | 15.3% |
+
+No model's 95% interval was above zero; most differences were negative. Reported per model in the
+limitations as "no evidence of memorization at these tests", not proof of absence; no pipeline
+result, choice or H1 verdict changes. Cost: about $8 of Claude and under an hour of the A100 pod.
+
 ### `h1-p6-2-run` — H1's P6.2 is P6.2.1 on Gemma 4, prompt v1
 
 **2026-10-21.** Michael's decision. H1 compares P6.1 and P6.2 with P3. P6.1 was pinned
