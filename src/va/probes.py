@@ -1,10 +1,10 @@
 """Memorization probes: has a pretrained model seen our data before we did?
 
-The plan is ``Docs/Memorization_probes_plan_2026-10-21.md`` in the capstone folder, after Bordt
-et al. (2024, *Elephants Never Forget*, COLM, arXiv:2404.06209). The PHMRC releases are public
-(the questionnaire data since about 2013; the narrative file on OSF since 2018, with each
-narrative beside its reference cause), so every model we prompt or fine-tune may have read
-them. Two probes, each answered per model:
+After Bordt et al. (2024, *Elephants Never Forget*, COLM, arXiv:2404.06209); the write-up is
+``Docs/memorizations_test.md`` in the capstone folder and the decision ``memorization-probes``.
+The PHMRC releases are public (the questionnaire data since October 2013; the narrative file on
+OSF since 2018, with each narrative beside its reference cause), so every model we prompt or
+fine-tune may have read them. Two probes, each answered per model:
 
 * **Probe 1, completion** (:func:`run_completion`). The model gets the first half of a
   narrative, as published, and is asked to continue it word for word. A continuation that shares

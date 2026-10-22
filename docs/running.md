@@ -471,9 +471,9 @@ cd "$WT" && ./.venv/bin/python -m va.cli run p3.3 --data "$DATA" --label-space p
 
 ### Memorization probes — has a model seen the PHMRC data before?
 
-`va probe` asks one model whether it remembers the public PHMRC data (`va/probes.py`; the plan
-is `Docs/Memorization_probes_plan_2026-10-21.md` in the capstone folder, after Bordt et al.
-2024). It trains nothing and stores no run; it writes one JSON file per probe and model to
+`va probe` asks one model whether it remembers the public PHMRC data (`va/probes.py`, after Bordt et al.
+2024; the write-up is `Docs/memorizations_test.md` in the capstone folder and the decision is
+`memorization-probes`). It trains nothing and stores no run; it writes one JSON file per probe and model to
 `--out`, which must lie outside the repository, because the rows are record-level data.
 Development records only, drawn with seed 0; the confirmation set is never asked.
 

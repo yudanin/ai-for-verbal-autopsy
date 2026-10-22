@@ -42,8 +42,8 @@ they are touched; nothing is restated from memory.
 ### `memorization-probes` — no evidence that the models memorized the PHMRC data
 
 **2026-10-21.** Michael asked whether the pretrained models' scores could come from having read
-the public PHMRC data (the OSF narrative file holds each narrative beside its cause). Plan and
-results: `Docs/Memorization_probes_plan_2026-10-21.md` in the capstone folder; code `va probe`
+the public PHMRC data (the OSF narrative file holds each narrative beside its cause). The
+write-up, with the results table: `Docs/memorizations_test.md` in the capstone folder; code `va probe`
 (`05b2e01`, scoring fix `efa3b2f`), after Bordt et al. (2024, COLM, arXiv:2404.06209). Each of the
 four models was probed on its own, because memorization depends on each model's training data and
 size (Carlini et al. 2023, ICLR): Gemma 4 26B-A4B, MedGemma 27B, Ministral 3 14B, Claude Opus 5.5.
