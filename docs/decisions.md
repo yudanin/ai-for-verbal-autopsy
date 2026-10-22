@@ -460,6 +460,29 @@ against P4.2 (what the questions add under fine-tuning), against P6.1 (one tuned
 stack), against P6.2 (what training adds over prompting). Its search is P4.2's, without the out-of-fold
 fits (`p6-3-no-oof`).
 
+**Result, 2026-10-21** (config `b1b34880eeda95e0`; card `docs/cards/P6.3.md`). Run on Michael's go
+on the 4-H100 pod `va-H100-migration`, after a smoke test (no text cut at 3,584 tokens, 64.3 GB
+peak, about 4,800 training tokens a second warmed up). 30 jobs, 28.5 H100-hours, 460 minutes, about
+$107 of pod time, against an estimate of about $205: 22 of the 24 search fits were best at epoch 2,
+so every fit trained 3 epochs or fewer but one. Michael set a $275 notice, not a stop; it was not
+reached. Every fit chose 2 epochs; the outer folds all chose rank 16 at 1e-4.
+
+| Pooled outer folds, no cutoff | Agreement | Resampled CSMF accuracy | ECE |
+|---|---|---|---|
+| **P6.3** | **0.525** | **0.711** | 0.085 |
+| P6.1.4 (H1's P6.1) | 0.552 | 0.699 | 0.032 |
+| P3 (comparator) | 0.487 | 0.650 | 0.093 |
+| P6.2.1 on Gemma 4, v1 (H1's P6.2) | 0.462 | 0.677 | 0.166 |
+| P3.3 | 0.449 | 0.677 | 0.070 |
+| P4.2 | 0.404 | 0.663 | 0.111 |
+
+The narrative adds 7.6 points under fine-tuning (against P3.3), the questionnaire 12.1 (against
+P4.2), and training beats prompting the same model on the same inputs by 6.3 (against P6.2.1).
+P6.3 is the only single open-model pipeline above P3 (+3.8 agreement, +6.1 CSMF accuracy); the
+stack P6.1.4 stays 2.7 points ahead on agreement. Descriptive: P6.3 is outside H1 and no test is
+run. Confirmation set (reported, decides nothing; `confirmation-set-reported-only`): agreement
+0.555, resampled CSMF accuracy 0.707.
+
 ### `training-pod` — fine-tuning runs on a separate pod with four H100s, started and stopped by Michael
 
 **2026-10-04.** Fine-tuning runs on its own pod, four H100 80 GB GPUs, one fit per GPU, in
