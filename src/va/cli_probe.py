@@ -43,9 +43,10 @@ from va.probes import (
     run_recall,
 )
 
-#: A served model's token budget per probe: a continuation is about as long as the narrative's
-#: second half; a recall answer is a short list of causes. Hosted models use their own budget.
-COMPLETION_MAX_TOKENS = 2048
+#: A served model's token budget per probe: a continuation is scored on its first 1.5 × the
+#: narrative's second half (va.probes.SCORED_SHARE), and the longest second halves run to a few
+#: hundred words; a recall answer is a short list of causes. Hosted models use their own budget.
+COMPLETION_MAX_TOKENS = 1024
 RECALL_MAX_TOKENS = 512
 #: The effort level the Claude runs used (p5-claude-opus).
 HOSTED_EFFORT = "high"

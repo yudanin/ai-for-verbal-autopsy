@@ -230,3 +230,28 @@ class _Served:
     model = "fake/model"
     revision = "r1"
     request_extra: dict = {}
+
+
+def test_a_looping_continuation_is_scored_on_its_start_only(data, tmp_path):
+    from va.probes import SCORED_SHARE
+
+    dataset, assignment, source, *_ = data
+
+    class Looping(FakeBackend):
+        def chat(self, model, system, user, **kwargs):
+            reply = super().chat(model, system, user, **kwargs)
+            return Reply(reply.content + " again" * 500, "length", model, "fake", 10, 10, 0.01)
+
+    result = run_completion(
+        backend=Looping(source, memorized=True),
+        model=MODEL,
+        cache=AnswerCache(tmp_path / "loop"),
+        source=source,
+        causes=dataset.truth,
+        assignment=assignment,
+        n=10,
+    )
+    row = result["records"][0]
+    tail = len(words(split_half(source[row["record_id"]])[1]))
+    assert row["continuation_words"] > 500 and row["scored_words"] == round(SCORED_SHARE * tail)
+    assert result["match"]["first"] == 1.0 and result["counts"]["cut_off"] == 10

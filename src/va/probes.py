@@ -53,6 +53,10 @@ PROBE_SEED = 0
 COMPLETION_RECORDS = 200
 MIN_WORDS = 60
 MATCH_WORDS = 10
+#: Only the first SCORED_SHARE × (the real second half's length) words of a continuation are
+#: scored: a model that falls into a repetition loop (MedGemma at temperature 0 does) would
+#: otherwise be judged on hundreds of repeated words. Remembered text shows at the start.
+SCORED_SHARE = 1.5
 #: Probe 2: records drawn (the same for both variants).
 RECALL_RECORDS = 1000
 RECALL_VARIANTS = ("id", "demographics")
@@ -347,8 +351,9 @@ def run_completion(
     rows = []
     for r in sample:
         reply = replies.get(r)
-        got = words(reply.content) if reply is not None else []
         own, control = tails[r], tails[controls[r]]
+        written = words(reply.content) if reply is not None else []
+        got = written[: max(1, round(SCORED_SHARE * len(own)))]
         rows.append(
             {
                 "record_id": r,
@@ -356,7 +361,8 @@ def run_completion(
                 "cause": causes[r],
                 "answered": reply is not None and bool(got),
                 "cut_off": reply is not None and reply.finish_reason == "length",
-                "continuation_words": len(got),
+                "continuation_words": len(written),
+                "scored_words": len(got),
                 "own_run": longest_shared_run(got, own),
                 "control_run": longest_shared_run(got, control),
                 "own_rouge_l": round(rouge_l(got, own), 4),
@@ -376,6 +382,7 @@ def run_completion(
             "records_drawn": n,
             "min_words": MIN_WORDS,
             "match_words": MATCH_WORDS,
+            "scored_share": SCORED_SHARE,
             "seed": PROBE_SEED,
             "system": COMPLETION_SYSTEM,
             "user": COMPLETION_USER,
