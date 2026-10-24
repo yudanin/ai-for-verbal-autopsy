@@ -39,6 +39,46 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `p7-reopened` — P7 runs on PHMRC as two pairs: P1 or P2 with P5 on Claude
+
+**2026-10-24.** Michael's decision, reopening `p7-on-hold` to check its expectation (P7 at or
+below P6.1) with a number. Two options, each a conventional algorithm paired with the best
+narrative model on the pooled outer folds, P5 on Claude Opus 5.5 (0.471):
+
+| Option | Inputs |
+|---|---|
+| P7.1 | P1 (InterVA) + P5 on Claude |
+| P7.2 | P2 (InSilicoVA) + P5 on Claude |
+
+Each takes its inputs' out-of-fold probability vectors and chooses its combiner inside each outer
+fold by the A6 rule, among P3's four families with 20 settings each (penalised multinomial
+regression, random forest, XGBoost, small neural network). No soft voting, as the pipeline lists
+only the trained combiners. On PHMRC, openVA's PHMRC mode trains P1 and P2 on each fold's training
+records, and their stored out-of-fold sets are used like any trained input's. The code is P6.1's
+(`ConventionalNarrativeFusion`, `va run p7`), with P1 or P2 required. P7 is secondary (A7) and
+Claude-based, so it is reported beside H1 like the Claude P6.1 options, not as part of it; the
+confirmation set is scored and decides nothing (`confirmation-set-reported-only`).
+
+**Result, 2026-10-24** (`4e06adf`; CPU only, about 48 minutes each; pooled outer folds, no
+cutoff):
+
+| Pipeline | Agreement | Resampled CSMF accuracy | ECE |
+|---|---|---|---|
+| P6.1.1: P3 + P5 on Claude | 0.560 | 0.696 | 0.057 |
+| **P7.2: P2 + P5 on Claude** (`2f89ad2ca8905139`) | **0.525** | **0.673** | 0.051 |
+| **P7.1: P1 + P5 on Claude** (`8347f8d78cdc6fb3`) | **0.516** | **0.662** | 0.055 |
+| P3 | 0.487 | 0.650 | 0.093 |
+| P5 on Claude | 0.471 | 0.683 | 0.088 |
+| P2 | 0.322 | 0.681 | 0.427 |
+| P1 | 0.276 | 0.559 | 0.334 |
+
+The combiners chosen were XGBoost and random forest in most folds (penalised regression once);
+every fit met the CSMF constraint. P1 and P2 do add to Claude: 4.5 and 5.4 points over P5 on
+Claude alone, and shuffling P1 or P2 costs 10–18 points of agreement on the test folds. But
+P3 adds more: both P7 options stay 3.5 to 4.4 points below P6.1.1, which pairs the same Claude
+run with P3. This confirms `p7-on-hold`'s expectation (P7 at or below P6.1) with a number.
+Confirmation set (reported, decides nothing): P7.1 0.525, P7.2 0.524.
+
 ### `memorization-probes` — no evidence that the models memorized the PHMRC data
 
 **2026-10-21.** Michael asked whether the pretrained models' scores could come from having read
