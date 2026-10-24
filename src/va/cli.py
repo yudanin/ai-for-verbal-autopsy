@@ -475,6 +475,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--overwrite", action="store_true", help="replace a stored run of the same configuration"
     )
 
+    p7 = run_sub.add_parser(
+        "p7",
+        help="P7: P1 or P2 with a narrative model, combined by one of P3's four families",
+    )
+    p7.add_argument("--name", required=True, help="the option's pipeline id: P7, P7.1, P7.2")
+    p7.add_argument(
+        "--inputs",
+        nargs="+",
+        required=True,
+        help="P1 or P2 and a narrative arm, as <model id> or <model id>@<config hash>, in the "
+        "order their columns are joined",
+    )
+    p7.add_argument("--data", required=True, help="the data file")
+    p7.add_argument("--label-space", required=True, help="label space id")
+    p7.add_argument("--folds", required=True, help="the fold file")
+    p7.add_argument("--results", required=True, help="the result store's root folder")
+    p7.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    p7.add_argument("--jobs", type=int, default=1, help="fits run in parallel (default 1)")
+    p7.add_argument(
+        "--per-family",
+        type=int,
+        default=None,
+        help="searched settings per classifier family (default: P3's, 20)",
+    )
+    p7.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run of the same configuration"
+    )
+
     cli_llm.add_parsers(run_sub, sub)
     cli_finetune.add_parsers(run_sub, sub)
     cli_probe.add_parsers(sub)
@@ -583,7 +611,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "run" and args.arm == "p3":
         return _run_p3(args)
 
-    if args.command == "run" and args.arm == "p6.1":
+    if args.command == "run" and args.arm in ("p6.1", "p7"):
         return _run_p6_1(args)
 
     if args.command == "run" and args.arm == "p4.1":
@@ -1168,7 +1196,7 @@ def _progress(line: str) -> None:
 
 
 def _run_p6_1(args: argparse.Namespace) -> int:
-    """Run one P6.1 option through every fold, store it, and log its combiner choices."""
+    """Run one P6.1 or P7 option through every fold, store it, and log its combiner choices."""
     space = _load_label_space(args.label_space)
     if space is None:
         return 2
@@ -1178,9 +1206,14 @@ def _run_p6_1(args: argparse.Namespace) -> int:
     from va.pipelines.p6_1_fusion import (
         COMBINER_FAMILIES,
         SOFT_VOTE_FAMILY,
+        ConventionalNarrativeFusion,
         FusionInput,
         LearnedFusion,
     )
+
+    # P7 is P6.1's machinery with P1 and P2 required and no soft voting (p7-reopened).
+    fusion_class = ConventionalNarrativeFusion if args.arm == "p7" else LearnedFusion
+    combiners = getattr(args, "combiners", None)
     from va.select_a6 import comparator_constraints
     from va.store import StoreError, arm_run, save_arm_run
 
@@ -1205,22 +1238,22 @@ def _run_p6_1(args: argparse.Namespace) -> int:
         # Always the full list, filtered: the list is drawn family by family from one generator,
         # so drawing one family alone would give it different settings.
         candidates = draw_candidates(n=args.per_family or N_CANDIDATES)
-        soft_vote = True
-        if args.combiners:
+        soft_vote = args.arm != "p7"
+        if combiners:
             known = set(COMBINER_FAMILIES)
-            unknown = sorted(set(args.combiners) - known)
+            unknown = sorted(set(combiners) - known)
             if unknown:
                 raise ValueError(
                     f"unknown combiner families {unknown}; choose from {sorted(known)}"
                 )
-            candidates = tuple(c for c in candidates if c.family in args.combiners)
-            soft_vote = SOFT_VOTE_FAMILY in args.combiners
-            suffix = "-" + "-".join(sorted(args.combiners))
+            candidates = tuple(c for c in candidates if c.family in combiners)
+            soft_vote = SOFT_VOTE_FAMILY in combiners
+            suffix = "-" + "-".join(sorted(combiners))
             if not args.name.endswith(suffix):
-                raise ValueError(f"a run restricted to {args.combiners} is named <option>{suffix}")
+                raise ValueError(f"a run restricted to {combiners} is named <option>{suffix}")
 
         def make() -> LearnedFusion:
-            arm = LearnedFusion(
+            arm = fusion_class(
                 space,
                 name=args.name,
                 inputs=inputs,

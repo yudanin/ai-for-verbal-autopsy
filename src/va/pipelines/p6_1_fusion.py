@@ -15,7 +15,8 @@ named P6.1.1 to P6.1.4; each is this arm with a different list of inputs.
 
 So no combiner ever sees a prediction made by a model that trained on the record it is fitted
 or scored on. An input without out-of-fold sets (P6.3, P3.3: docs/decisions.md ``p6-3-no-oof``)
-is refused, and so is a conventional algorithm (P1, P2): fusing those is P7 (``p7-on-hold``).
+is refused, and so is a conventional algorithm (P1, P2): fusing those is P7
+(:class:`ConventionalNarrativeFusion`, ``p7-reopened``).
 
 **Combiners**, in tie-break order: soft voting (the average of the inputs' probabilities;
 nothing is fitted), then the four families P3 searches (:mod:`va.classifiers`, the same
@@ -81,6 +82,8 @@ FUSION_PREFIXES = ("P6.1", "P7")
 #: What P6.1 is called: P6.1 or one of its numbered options, with a suffix naming the combiner
 #: family when a run is restricted to one (``P6.1.4-xgboost``).
 NAME_PATTERN = re.compile(r"^P6\.1(\.\d+)?(-[a-z_]+)?$")
+#: What P7 is called: P7 or one of its numbered options (``P7.1``), with the same family suffix.
+P7_NAME_PATTERN = re.compile(r"^P7(\.\d+)?(-[a-z_]+)?$")
 
 #: What the combiner reads, for the configuration and the card.
 FEATURES = "each input's probability vector over the causes, concatenated in input order"
@@ -117,6 +120,12 @@ class LearnedFusion(Pipeline):
         notes="Other arms' out-of-fold probability vectors, combined by soft voting or one of "
         "P3's four classifier families, chosen inside each fold by the A6 rule.",
     )
+    #: The names this arm's options may take, and how to say so when one does not match.
+    name_pattern = NAME_PATTERN
+    name_rule = "P6.1's options are named P6.1 or P6.1.<n>"
+    #: Whether P1 and P2 may be inputs (P7's, not P6.1's), and whether one of them must be.
+    allows_conventional = False
+    requires_conventional = False
 
     def __init__(
         self,
@@ -131,11 +140,16 @@ class LearnedFusion(Pipeline):
         n_jobs: int = 1,
         soft_vote: bool = True,
     ) -> None:
-        if not NAME_PATTERN.match(name):
-            raise PipelineError(f"P6.1's options are named P6.1 or P6.1.<n>; got {name!r}")
+        if not self.name_pattern.match(name):
+            raise PipelineError(f"{self.name_rule}; got {name!r}")
         self.id = name
         self.inputs = tuple(inputs)
-        _check_inputs(self.inputs, name)
+        _check_inputs(
+            self.inputs,
+            name,
+            allow_conventional=self.allows_conventional,
+            require_conventional=self.requires_conventional,
+        )
         self.constraints = dict(constraints or {})
         self.csmf_margin = csmf_margin
         self.search_seed = search_seed
@@ -433,14 +447,25 @@ def _first_max(items: Sequence[Candidate], key: Any) -> Candidate:
     return best
 
 
-def _check_inputs(inputs: Sequence[FusionInput], name: str) -> None:
+def _check_inputs(
+    inputs: Sequence[FusionInput],
+    name: str,
+    *,
+    allow_conventional: bool = False,
+    require_conventional: bool = False,
+) -> None:
     if len(inputs) < 2:
         raise PipelineError(f"{name} combines at least two inputs; got {len(inputs)}")
     names = [item.model_id for item in inputs]
     if len(set(names)) != len(names):
         raise PipelineError(f"{name} was given the same input twice: {names}")
     conventional = [n for n in names if n in CONVENTIONAL_INPUTS]
-    if conventional:
+    if require_conventional and not conventional:
+        raise PipelineError(
+            f"{name} combines a conventional algorithm ({' or '.join(CONVENTIONAL_INPUTS)}) with "
+            f"other arms; none is among {names}"
+        )
+    if conventional and not allow_conventional:
         raise PipelineError(
             f"{name} rejects conventional-algorithm inputs {conventional}: an ensemble including "
             "a conventional algorithm is P7 (A7), not P6.1 (A6)"
@@ -482,3 +507,35 @@ def _pooled(parts: Sequence[PredictionSet]) -> PredictionSet:
 def _hash(config: dict[str, Any]) -> str:
     payload = json.dumps(config, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+class ConventionalNarrativeFusion(LearnedFusion):
+    """P7 (A7): a conventional algorithm's probability vectors (P1 or P2) with a narrative
+    model's, combined by one of P3's four classifier families, chosen inside each fold by the A6
+    rule.
+
+    Reopened on PHMRC on 2026-10-24 (``p7-reopened``) after being put on hold (``p7-on-hold``),
+    as two options: P7.1 is P1 with P5 on Claude, P7.2 is P2 with P5 on Claude. On PHMRC,
+    openVA's PHMRC mode trains P1 and P2 on each fold's training records, so their out-of-fold
+    sets are used like any trained input's. No soft voting: the pipeline lists the four trained
+    combiners only.
+    """
+
+    id = "P7"
+    version = "0.1.0"
+    capabilities = Capabilities(
+        trains=True,
+        is_conventional=False,
+        consumes=frozenset({PREDICTIONS}),
+        requires_oof_inputs=True,
+        notes="A conventional algorithm's (P1 or P2) out-of-fold probability vectors with a "
+        "narrative model's, combined by one of P3's four classifier families, chosen inside each "
+        "fold by the A6 rule.",
+    )
+    name_pattern = P7_NAME_PATTERN
+    name_rule = "P7's options are named P7 or P7.<n>"
+    allows_conventional = True
+    requires_conventional = True
+
+    def __init__(self, label_space: LabelSpace, *, soft_vote: bool = False, **kwargs: Any) -> None:
+        super().__init__(label_space, soft_vote=soft_vote, **kwargs)

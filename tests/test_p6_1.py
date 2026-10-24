@@ -237,3 +237,55 @@ def test_a_run_restricted_to_one_family_keeps_that_familys_settings(tmp_path, ca
     bad = ["run", "p6.1", "--name", "P6.1.4", "--combiners", "mlp", *common]
     assert main(bad) == 1
     assert "is named <option>-mlp" in capsys.readouterr().err
+
+
+def test_p7_pairs_a_conventional_algorithm_with_another_arm(dataset, assignment):
+    from va.pipelines.p6_1_fusion import ConventionalNarrativeFusion
+
+    p1 = _input(lambda: StageMarker(SPACE, model_id="P1"), dataset, assignment)
+    other = _input(lambda: StageMarker(SPACE, model_id="PB"), dataset, assignment)
+    third = _input(lambda: StageMarker(SPACE, model_id="PC"), dataset, assignment)
+    made = []
+
+    def make():
+        arm = ConventionalNarrativeFusion(
+            SPACE, name="P7.1", inputs=[p1, other], candidates=draw_candidates(n=1)
+        )
+        made.append(arm)
+        return arm
+
+    run = run_arm(make, dataset, assignment)
+    assert run.model_id == "P7.1" and len(run.outer) == 3 and run.holdout is not None
+    # The four trained families only: no soft voting.
+    families = made[0].config()["families"]
+    assert SOFT_VOTE_FAMILY not in families and set(families) == set(FAMILIES)
+    with pytest.raises(PipelineError, match="conventional algorithm"):
+        ConventionalNarrativeFusion(SPACE, name="P7.2", inputs=[other, third], candidates=())
+    with pytest.raises(PipelineError, match="named P7"):
+        ConventionalNarrativeFusion(SPACE, name="P6.1.5", inputs=[p1, other], candidates=())
+    # P6.1 still refuses the conventional algorithms.
+    with pytest.raises(PipelineError, match="conventional-algorithm"):
+        LearnedFusion(SPACE, name="P6.1.5", inputs=[p1, other], candidates=())
+
+
+def test_va_run_p7_stores_the_option(tmp_path, capsys):
+    from va.cli import main
+
+    data, folds, codebook = _cli_data(tmp_path)
+    dataset = load_dataset(data, SPACE)
+    assignment = read_folds(folds)
+    results = tmp_path / "results"
+    p3 = run_arm(
+        lambda: StructuredSupervised(SPACE, candidates=draw_candidates(n=1)), dataset, assignment
+    )
+    save_arm_run(p3, results)
+    save_arm_run(run_arm(lambda: StageMarker(SPACE, model_id="P2"), dataset, assignment), results)
+    save_arm_run(run_arm(lambda: StageMarker(SPACE, model_id="PB"), dataset, assignment), results)
+    args = ["run", "p7", "--name", "P7.2", "--inputs", "P2", "PB", "--data", str(data)]
+    args += ["--label-space", SPACE.id, "--folds", str(folds), "--results", str(results)]
+    assert main([*args, "--per-family", "1"]) == 0
+    assert "stored P7.2" in capsys.readouterr().out
+    [log_path] = results.glob("P7.2/*/*/selection.json")
+    config = json.loads(log_path.read_text(encoding="utf-8"))["config"]
+    assert [i["model_id"] for i in config["inputs"]] == ["P2", "PB"]
+    assert SOFT_VOTE_FAMILY not in config["families"]
