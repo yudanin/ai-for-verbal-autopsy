@@ -611,3 +611,38 @@ def test_a_fusion_run_record_is_read_from_prompted_json_with_its_samples(tmp_pat
     assert record["sample_prompts"]["V1"].startswith("DEMOGRAPHICS")
     assert record["constraints"]["outer-0"]["comparator"] == "P3"
     assert record["fits"][0]["chosen"] == "V1"
+
+
+@needs_node
+def test_the_code_is_typed_once_when_it_opens_the_last_build(
+    summary, tmp_path, monkeypatch, capsys
+):
+    from va import cli
+
+    site = build_site(summary, tmp_path / "site", CODE)
+    monkeypatch.delenv("VA_SITE_CODE", raising=False)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+
+    def typed(*answers):
+        queue = list(answers)
+        asked = []
+
+        def ask(prompt):
+            asked.append(prompt)
+            return queue.pop(0)
+
+        monkeypatch.setattr(cli.getpass, "getpass", ask)
+        return asked
+
+    # The same code as the last build: asked once.
+    asked = typed(CODE)
+    assert cli._site_code(site / "data.enc") == CODE and len(asked) == 1
+    # A code that does not open the last build (a typo or a new code): asked twice.
+    asked = typed("a-new-code", "a-new-code")
+    assert cli._site_code(site / "data.enc") == "a-new-code" and len(asked) == 2
+    asked = typed("a-typo", "a-new-code")
+    assert cli._site_code(site / "data.enc") is None
+    # The first build, with nothing to check against: asked twice.
+    asked = typed(CODE, CODE)
+    assert cli._site_code(tmp_path / "nothing" / "data.enc") == CODE and len(asked) == 2
+    assert CODE not in capsys.readouterr().out

@@ -30,6 +30,8 @@
 .scatter .axis-title { fill: var(--muted); font-size: 12px; }
 .scatter .ref { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
 .scatter .dot { stroke: var(--card); stroke-width: 2; }
+.scatter .dot .box, .legend .box { fill: var(--card); stroke-width: 1.75; }
+.scatter g.dot { stroke: none; }
 .scatter .chance { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 1 4; stroke-linecap: round; }
 .scatter .chance-label { fill: var(--muted); font-size: 11px; }
 .scatter .ring { fill: none; stroke: var(--fg); stroke-width: 2; display: none; }
@@ -674,7 +676,7 @@ function choicesNote() {
 const INPUT_GROUPS = {
   questionnaire: { label: "Questionnaire (P1–P3)", shape: "circle" },
   narrative: { label: "Narrative (P4, P5)", shape: "square" },
-  both: { label: "Both (P6, P7)", shape: "diamond" },
+  both: { label: "Both (P6, P7)", shape: "boxed" },
   other: { label: "Other", shape: "circle" },
 };
 function inputOf(pipeline) {
@@ -795,11 +797,20 @@ function svg(tag, attributes = {}, ...children) {
   }
   return node;
 }
+// The three input groups' marks: questionnaire a filled circle; narrative a filled square, a
+// little larger so its area reads like the circle's; both a circle inside a square outline (the
+// two inputs together).
 function shapeMark(shape, cx, cy, size, attributes) {
-  if (shape === "square") return svg("rect", { x: cx - size, y: cy - size, width: 2 * size, height: 2 * size, rx: 1.5, ...attributes });
-  if (shape === "diamond") {
-    const d = size * 1.35;
-    return svg("path", { d: `M${cx},${cy - d}L${cx + d},${cy}L${cx},${cy + d}L${cx - d},${cy}Z`, ...attributes });
+  if (shape === "square") {
+    const s = size * 1.2;
+    return svg("rect", { x: cx - s, y: cy - s, width: 2 * s, height: 2 * s, rx: 1.5, ...attributes });
+  }
+  if (shape === "boxed") {
+    const s = size * 1.3;
+    const { fill, ...rest } = attributes;
+    return svg("g", rest,
+      svg("rect", { class: "box", x: cx - s, y: cy - s, width: 2 * s, height: 2 * s, rx: 1.5, stroke: fill }),
+      svg("circle", { class: "inner", cx, cy, r: size * 0.62, fill }));
   }
   return svg("circle", { cx, cy, r: size, ...attributes });
 }

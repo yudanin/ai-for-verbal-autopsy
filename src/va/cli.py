@@ -1439,7 +1439,7 @@ def _site_build(
     space = _load_label_space(label_space_name)
     if space is None:
         return 2
-    code = _site_code()
+    code = _site_code(Path(out) / "data.enc")
     if code is None:
         return 2
     from va.report import summarize_store
@@ -1483,8 +1483,12 @@ def _site_build(
     return 0
 
 
-def _site_code() -> str | None:
-    """The site code from VA_SITE_CODE, or typed twice at a prompt. It is never printed."""
+def _site_code(previous: Path | None = None) -> str | None:
+    """The site code from VA_SITE_CODE, or typed at a prompt. It is never printed.
+
+    Typed once when it opens ``previous``, the last build's encrypted summary: then it is the
+    code that site already uses, and a typo cannot pass. Typed twice otherwise (the first build,
+    or a new code), so a typo cannot lock a site that nobody can open."""
     code = os.environ.get("VA_SITE_CODE")
     if code:
         return code
@@ -1495,10 +1499,26 @@ def _site_code() -> str | None:
     if not code:
         print("the code is empty", file=sys.stderr)
         return None
+    if previous is not None and _opens(previous, code):
+        print("the code opens the last build; building with it")
+        return code
+    if previous is not None and previous.exists():
+        print("the code does not open the last build: a new code, or a typo")
     if getpass.getpass("the code again: ") != code:
         print("the two codes differ", file=sys.stderr)
         return None
     return code
+
+
+def _opens(envelope: Path, code: str) -> bool:
+    """Whether ``code`` decrypts the encrypted summary at ``envelope``."""
+    from va.site import SiteError, decrypt
+
+    try:
+        decrypt(envelope.read_bytes(), code)
+    except (OSError, SiteError, ValueError):
+        return False
+    return True
 
 
 def _run_p1(args: argparse.Namespace) -> int:
