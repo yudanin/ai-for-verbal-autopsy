@@ -39,7 +39,12 @@
 .scatter g[data-id].selected > .ring { display: inline; }
 .scatter .label { fill: var(--fg); font-size: 12px; }
 .scatter .hit { fill: transparent; cursor: pointer; }
-.scatter g.faded { opacity: .18; }
+.scatter g.faded, .scatter g.dimmed { opacity: .18; }
+tr.dimmed { opacity: .4; }
+.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; padding-left: 12px; border-left: 1px solid var(--line); }
+.filters-title { align-self: center; font-weight: 600; color: var(--muted); }
+.filters select { max-width: 20rem; }
+.scatter .label.dimmed { opacity: .25; }
 .scatter .arrow { stroke: var(--fg); stroke-width: 1.4; opacity: .6; }
 .scatter .arrowhead { fill: var(--fg); }
 .compare-caption { font-size: 14px; margin: 6px 0; }
@@ -507,7 +512,7 @@ const CSMF_FORMULA_TIP = "Which CSMF accuracy and CCCSMF the table shows. Both u
   + "\n\nResampled (ours, the default): the records are reweighted to 500 random cause mixes, drawn from a flat Dirichlet, and the accuracy is averaged over them (Murray et al. 2011). Every cause weighs the same, rare or common, and a model that only reproduces the training cause mix scores poorly. H5 is decided on this figure."
   + "\n\nNatural (Chu 2025): the test records' own cause mix, scored once, as in Chu's thesis (one stratified 20% hold-out) and LA-VA (each held-out site). Use it to compare with published figures. On stratified folds it saturates: any classifier trained on the same mix scores near 1.000 without reading a record (P3 and P4.1 here), so a high value is not evidence of skill."
   + "\n\nAccuracy does not change with the switch: Chu's accuracy is the Agreement column, the share of records whose top cause is the physician's.";
-const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", axes: "zoom", compare: "", sort: "agreement", descending: true, selected: null };
+const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", axes: "zoom", compare: "", arm: "", pipeline: "", sort: "agreement", descending: true, selected: null };
 
 // A table row is one pipeline under one prompt version: a prompted pipeline gets a row for each
 // prompt it ran with, so v1 and v2 sit side by side. The row key is "<model id>|<prompt version>".
@@ -636,6 +641,7 @@ function drawOverview() {
           ? el("td", {}, row[column.key])
           : el("td", { class: "num" }, fmt(row.scores[column.key], column.digits ?? 3)))));
     if (row.id === VIEW.selected) tr.setAttribute("aria-current", "true");
+    if (filterActive() && !matchesFilter(row)) tr.classList.add("dimmed");
     tr.addEventListener("click", () => selectPipeline(row.id));
     tr.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
@@ -656,6 +662,7 @@ function drawOverview() {
       picker("CSMF formula", CSMF_FORMULA_TIP, "csmf-formula", Object.entries(CSMF_FORMULAS), VIEW.csmf,
         (value) => { VIEW.csmf = value; drawOverview(); }),
       comparePicker(rows),
+      filterPickers(rows),
       ...(SHOW_CONFIRMATION_SET ? [picker("Records", recordSetTip(), "record-set", Object.entries(RECORD_SETS),
         VIEW.records, (value) => { VIEW.records = value; drawOverview(); })] : [])),
     scatterChart(rows),
@@ -890,6 +897,48 @@ function comparePicker(rows) {
 }
 const COMPARE_TIP = "Highlight a combined pipeline beside the pipelines it combines; the others fade, and arrows run from each input to the combined point.\n\nLearned fusion and its inputs: each P6.1 or P7 option with the stored pipelines it was fitted on (read from the run). A P6.1 option shows both of its rows, best on agreement and best on CSMF accuracy.\n\nSame model, different inputs: one model on the questionnaire only, the narrative only and both. The prompted models use prompt v2, with thinking off where the model has the switch.";
 
+// -- Filters: dim every point and table row outside an arm or a pipeline -----------------------
+// Arms as in Pipelines_1.8.xlsx (column B); names from the delivery outline's arms table, adjusted
+// to what each arm holds now. A pipeline is its id: every row of it (each model, prompt and
+// combiner) matches.
+const ARM_NAMES = {
+  A1: "InterVA (questionnaire)", A2: "InSilicoVA (questionnaire)",
+  A3: "Questionnaire only, learned or LLM", A4: "Narrative only, trained classifier",
+  A5: "Narrative only, prompted LLM", A6: "Fusion of questionnaire and narrative (primary)",
+  A7: "Conventional algorithm + narrative ensemble (secondary)",
+};
+function armOf(pipeline) {
+  const match = /^P(\d)/.exec(pipeline || "");
+  return match ? `A${match[1]}` : "";
+}
+const pipelineOrder = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+function matchesFilter(row) {
+  return (!VIEW.arm || armOf(row.pipeline) === VIEW.arm) && (!VIEW.pipeline || row.pipeline === VIEW.pipeline);
+}
+const filterActive = () => Boolean(VIEW.arm || VIEW.pipeline);
+function filterPickers(rows) {
+  const arms = [...new Set(rows.map((r) => armOf(r.pipeline)).filter((a) => a))].sort();
+  const pipelines = [...new Set(rows.filter((r) => !VIEW.arm || armOf(r.pipeline) === VIEW.arm)
+    .map((r) => r.pipeline))].sort(pipelineOrder);
+  const arm = el("select", { id: "filter-arm" }, el("option", { value: "" }, "All arms"),
+    arms.map((a) => el("option", { value: a }, `${a}: ${ARM_NAMES[a] || ""}`)));
+  arm.value = VIEW.arm;
+  arm.onchange = () => {
+    VIEW.arm = arm.value;
+    // An arm narrows the pipelines; a pipeline outside the new arm is cleared.
+    if (VIEW.pipeline && VIEW.arm && armOf(VIEW.pipeline) !== VIEW.arm) VIEW.pipeline = "";
+    drawOverview();
+  };
+  const pipeline = el("select", { id: "filter-pipeline" }, el("option", { value: "" }, "All pipelines"),
+    pipelines.map((id) => el("option", { value: id }, `${id}: ${((PIPELINES[id] || {}).title || id)}`)));
+  pipeline.value = pipelines.includes(VIEW.pipeline) ? VIEW.pipeline : "";
+  pipeline.onchange = () => { VIEW.pipeline = pipeline.value; drawOverview(); };
+  return el("div", { class: "filters", role: "group", "aria-label": "Filter" },
+    el("span", { class: "filters-title" }, "Filter", info(FILTER_TIP)),
+    el("label", {}, el("span", {}, "Arm"), arm), el("label", {}, el("span", {}, "Pipeline"), pipeline));
+}
+const FILTER_TIP = "Dim every point in the chart and every row in the table outside the chosen arm or pipeline; nothing is hidden. A pipeline is its id: every run of it matches, each model, prompt and combiner. Choosing an arm narrows the pipeline list to that arm. Works alongside Compare.";
+
 function scatterChart(rows) {
   const csmfLabel = VIEW.csmf === "natural" ? "CSMF accuracy (natural)" : "CSMF accuracy (resampled)";
   const points = rows.filter((r) => r.scores.agreement != null && r.scores.csmf_shown != null);
@@ -953,6 +1002,8 @@ function scatterChart(rows) {
   // A comparison: its points labelled, the rest faded, arrows from each input to the combined point.
   const compared = comparisons(rows).find((c) => c.key === VIEW.compare) || null;
   const lit = compared ? new Set([...compared.inputs, ...compared.outputs].map((r) => r.id)) : null;
+  // A chosen pipeline's points are all labelled (an arm can hold too many to label).
+  if (VIEW.pipeline) for (const p of points) if (p.pipeline === VIEW.pipeline) labelled.add(p.id);
   // While a comparison is shown, only its points (and P3, the reference) are labelled.
   if (lit) {
     labelled.clear();
@@ -987,7 +1038,8 @@ function scatterChart(rows) {
       if (bx < m.left || bx + w > width - m.right || by < 0 || by + h > height - m.bottom) continue;
       if (overlaps(box)) continue;
       boxes.push(box);
-      labels.push(svg("text", { class: "label", x: bx, y: by + h - 3 }, text));
+      const dim = (lit && !lit.has(p.id)) || (filterActive() && !matchesFilter(p));
+      labels.push(svg("text", { class: dim ? "label dimmed" : "label", x: bx, y: by + h - 3 }, text));
       break;
     }
   }
@@ -998,7 +1050,8 @@ function scatterChart(rows) {
     const name = shortName(p);
     const tip = pointTip(p, `Agreement ${fmt(p.scores.agreement)} · ${csmfLabel} ${fmt(p.scores.csmf_shown)} · ${records}`);
     const hit = svg("circle", { class: "hit", cx, cy, r: 12, tabindex: "0", role: "button", "aria-label": `${name}. ${tip.title}. ${tip.body}` });
-    const state = [p.id === VIEW.selected ? "selected" : "", lit && !lit.has(p.id) ? "faded" : ""].filter((s) => s).join(" ");
+    const state = [p.id === VIEW.selected ? "selected" : "", lit && !lit.has(p.id) ? "faded" : "",
+      filterActive() && !matchesFilter(p) ? "dimmed" : ""].filter((s) => s).join(" ");
     const node = svg("g", { "data-id": p.id, class: state },
       svg("circle", { class: "ring", cx, cy, r: 11 }),
       shapeMark(INPUT_GROUPS[group].shape, cx, cy, 5, { class: "dot", fill: `var(--s-${group})` }),

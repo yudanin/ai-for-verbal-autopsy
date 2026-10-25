@@ -380,7 +380,8 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     # Best agreement first, on answer-always over the pooled outer folds, and its row selected.
     assert (
         'const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", '
-        'axes: "zoom", compare: "", sort: "agreement", descending: true, selected: null };' in page
+        'axes: "zoom", compare: "", arm: "", pipeline: "", sort: "agreement", '
+        "descending: true, selected: null };" in page
     )
     assert 'const DEFAULT_POLICY = "answer-always";' in page
     assert "VIEW.selected = sortedRows()[0].id;" in page
@@ -657,7 +658,20 @@ def test_the_chart_compares_a_combined_pipeline_with_its_inputs():
     # The picker, the faded points, the arrows and the caption.
     assert "comparePicker(rows)," in page and 'lit && !lit.has(p.id) ? "faded" : ""' in page
     assert '"marker-end": "url(#arrowhead)"' in page and "comparisonCaption(compared)" in page
-    # The arrows come from the Compare picker only: a click on a point selects its row, nothing more.
+    # The arrows come from the Compare picker only: a click on a point selects its row.
     assert "c.outputs.some((r) => r.id === rowKey)" not in page
     # Marks: questionnaire a circle, narrative a square, both a circle in a square.
     assert 'both: { label: "Both (P6, P7)", shape: "boxed" }' in page
+
+
+def test_the_filters_dim_what_is_outside_an_arm_or_a_pipeline():
+    page = PAGE.read_text(encoding="utf-8")
+    # Arms as in the workbook, with names; a pipeline is its id, every row of it.
+    assert 'A6: "Fusion of questionnaire and narrative (primary)"' in page
+    assert 'return match ? `A${match[1]}` : "";' in page
+    assert "(!VIEW.pipeline || row.pipeline === VIEW.pipeline)" in page
+    # Dimmed, never hidden: in the chart and in the table.
+    assert 'filterActive() && !matchesFilter(p) ? "dimmed" : ""' in page
+    assert 'if (filterActive() && !matchesFilter(row)) tr.classList.add("dimmed");' in page
+    # An arm narrows the pipeline list and clears a pipeline outside it.
+    assert 'armOf(VIEW.pipeline) !== VIEW.arm) VIEW.pipeline = "";' in page
