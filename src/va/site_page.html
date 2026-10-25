@@ -38,6 +38,10 @@
 .scatter g.selected .ring { display: inline; }
 .scatter .label { fill: var(--fg); font-size: 12px; }
 .scatter .hit { fill: transparent; cursor: pointer; }
+.scatter g.faded { opacity: .18; }
+.scatter .arrow { stroke: var(--fg); stroke-width: 1.4; opacity: .6; }
+.scatter .arrowhead { fill: var(--fg); }
+.compare-caption { font-size: 14px; margin: 6px 0; }
 .scatter .hit:focus { outline: none; }
 .scatter g:focus-within .ring, .scatter g:hover .ring { display: inline; stroke: var(--muted); }
 .scatter g.selected:focus-within .ring, .scatter g.selected:hover .ring { stroke: var(--fg); }
@@ -497,7 +501,7 @@ const CSMF_FORMULA_TIP = "Which CSMF accuracy and CCCSMF the table shows. Both u
   + "\n\nResampled (ours, the default): the records are reweighted to 500 random cause mixes, drawn from a flat Dirichlet, and the accuracy is averaged over them (Murray et al. 2011). Every cause weighs the same, rare or common, and a model that only reproduces the training cause mix scores poorly. H5 is decided on this figure."
   + "\n\nNatural (Chu 2025): the test records' own cause mix, scored once, as in Chu's thesis (one stratified 20% hold-out) and LA-VA (each held-out site). Use it to compare with published figures. On stratified folds it saturates: any classifier trained on the same mix scores near 1.000 without reading a record (P3 and P4.1 here), so a high value is not evidence of skill."
   + "\n\nAccuracy does not change with the switch: Chu's accuracy is the Agreement column, the share of records whose top cause is the physician's.";
-const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", axes: "zoom", sort: "agreement", descending: true, selected: null };
+const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", axes: "zoom", compare: "", sort: "agreement", descending: true, selected: null };
 
 // A table row is one pipeline under one prompt version: a prompted pipeline gets a row for each
 // prompt it ran with, so v1 and v2 sit side by side. The row key is "<model id>|<prompt version>".
@@ -645,6 +649,7 @@ function drawOverview() {
         (value) => { VIEW.policy = value; drawOverview(); }),
       picker("CSMF formula", CSMF_FORMULA_TIP, "csmf-formula", Object.entries(CSMF_FORMULAS), VIEW.csmf,
         (value) => { VIEW.csmf = value; drawOverview(); }),
+      comparePicker(rows),
       ...(SHOW_CONFIRMATION_SET ? [picker("Records", recordSetTip(), "record-set", Object.entries(RECORD_SETS),
         VIEW.records, (value) => { VIEW.records = value; drawOverview(); })] : [])),
     scatterChart(rows),
@@ -685,7 +690,7 @@ function inputOf(pipeline) {
   if (/^P6|^P7/.test(pipeline)) return "both";
   return "other";
 }
-const SHORT_MODELS = { "ministral3-14b": "Ministral", "medgemma-27b": "MedGemma", "gemma4-26b-a4b": "Gemma 4" };
+const SHORT_MODELS = { "ministral3-14b": "Ministral", "medgemma-27b": "MedGemma", "gemma4-26b-a4b": "Gemma 4", "claude-opus-5-5": "Claude" };
 function shortName(row) {
   const id = row.run.model_id;
   const dash = id.indexOf("-");
@@ -820,6 +825,66 @@ function niceDomain(values) {
   const hi = Math.min(1, Math.ceil((Math.max(...values) + 0.01) / step) * step);
   return [lo, hi === lo ? lo + step : hi, step];
 }
+// -- Comparisons: a combined pipeline beside the pipelines it combines ---------------------------
+// Two kinds. Learned fusions (P6.1.x, P7.x) store their inputs, so those come from the data. The
+// same model run on the questionnaire, the narrative and both is not stored as such, so it is a
+// fixed list; prompted models use prompt v2 with thinking off where a model has the switch.
+const SAME_MODEL = [
+  { key: "same-gemma4-finetuned", label: "Gemma 4 fine-tuned: P3.3, P4.2 → P6.3",
+    questionnaire: { id: "P3.3" }, narrative: { id: "P4.2" }, both: { id: "P6.3" } },
+  ...[["claude-opus-5-5", "Claude Opus 5.5"], ["gemma4-26b-a4b", "Gemma 4"], ["medgemma-27b", "MedGemma 27B"],
+    ["ministral3-14b", "Ministral 3 14B"]].map(([tag, name]) => ({
+    key: `same-${tag}`, label: `${name} prompted (v2): P3.2, P5 → P6.2.1`,
+    questionnaire: { id: `P3.2-${tag}` }, narrative: { id: `P5-${tag}`, prompt: "p5_v2" },
+    both: { id: `P6.2.1-${tag}`, prompt: "p6_2_v2" } })),
+];
+// The row for a model id (and prompt version), preferring thinking off where there is a choice.
+function rowFor(rows, spec) {
+  const found = rows.filter((r) => r.run.model_id === spec.id && (!spec.prompt || r.prompt === spec.prompt));
+  found.sort((a, b) => Number(String(a.thinking).startsWith("on")) - Number(String(b.thinking).startsWith("on")));
+  return found[0] || null;
+}
+function comparisons(rows) {
+  const out = [];
+  const bases = [...new Set(rows.filter((r) => /^P6\.1|^P7/.test(r.pipeline)).map((r) => r.pipeline))].sort();
+  for (const base of bases) {
+    const outputs = rows.filter((r) => r.pipeline === base);
+    const inputs = ((outputs[0].run.config || {}).inputs || []).map((i) =>
+      rows.find((r) => r.run.model_id === i.model_id && r.run.config_hash === i.config_hash)
+      || rowFor(rows, { id: i.model_id }));
+    if (inputs.some((r) => !r)) continue;
+    out.push({ key: `fusion-${base}`, group: "fusion", label: `${base}: ${((PIPELINES[base] || {}).title || base).replace(": ", " — ")}`,
+      inputs, outputs });
+  }
+  for (const spec of SAME_MODEL) {
+    const q = rowFor(rows, spec.questionnaire), n = rowFor(rows, spec.narrative), b = rowFor(rows, spec.both);
+    if (q && n && b) out.push({ key: spec.key, group: "same", label: spec.label, inputs: [q, n], outputs: [b], parts: { q, n, b } });
+  }
+  return out;
+}
+const points1 = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(100 * v).toFixed(1)}`;
+function comparisonCaption(c) {
+  const a = (r) => r.scores.agreement;
+  if (c.group === "same") {
+    const { q, n, b } = c.parts;
+    return `Questionnaire only (${shortName(q)}) ${fmt(a(q))} · narrative only (${shortName(n)}) ${fmt(a(n))} · both (${shortName(b)}) ${fmt(a(b))} agreement. `
+      + `The narrative adds ${points1(a(b) - a(q))} points to the questionnaire, the questionnaire ${points1(a(b) - a(n))} to the narrative.`;
+  }
+  const best = [...c.inputs].sort((x, y) => a(y) - a(x))[0];
+  return `${c.outputs.map((r) => `${shortName(r)} ${fmt(a(r))}`).join(", ")} agreement; its best input, ${shortName(best)}, ${fmt(a(best))}: `
+    + `${c.outputs.map((r) => points1(a(r) - a(best))).join(" and ")} points. Inputs: ${c.inputs.map((r) => `${shortName(r)} ${fmt(a(r))}`).join(", ")}.`;
+}
+function comparePicker(rows) {
+  const all = comparisons(rows);
+  const select = el("select", { id: "compare" }, el("option", { value: "" }, "None"),
+    ...[["fusion", "Learned fusion and its inputs"], ["same", "Same model, different inputs"]].map(([group, label]) =>
+      el("optgroup", { label }, all.filter((c) => c.group === group).map((c) => el("option", { value: c.key }, c.label)))));
+  select.value = all.some((c) => c.key === VIEW.compare) ? VIEW.compare : "";
+  select.onchange = () => { VIEW.compare = select.value; drawOverview(); };
+  return el("label", {}, el("span", {}, "Compare", info(COMPARE_TIP)), select);
+}
+const COMPARE_TIP = "Highlight a combined pipeline beside the pipelines it combines; the others fade, and arrows run from each input to the combined point.\n\nLearned fusion and its inputs: each P6.1 or P7 option with the stored pipelines it was fitted on (read from the run). A P6.1 option shows both of its rows, best on agreement and best on CSMF accuracy.\n\nSame model, different inputs: one model on the questionnaire only, the narrative only and both. The prompted models use prompt v2, with thinking off where the model has the switch.\n\nClicking a combined point or its row also selects its comparison.";
+
 function scatterChart(rows) {
   const csmfLabel = VIEW.csmf === "natural" ? "CSMF accuracy (natural)" : "CSMF accuracy (resampled)";
   const points = rows.filter((r) => r.scores.agreement != null && r.scores.csmf_shown != null);
@@ -880,6 +945,27 @@ function scatterChart(rows) {
     ...byAgreement.slice(-2)].map((p) => p.id));
   if (p3) labelled.add(p3.id);
   labelled.add(VIEW.selected);
+  // A comparison: its points labelled, the rest faded, arrows from each input to the combined point.
+  const compared = comparisons(rows).find((c) => c.key === VIEW.compare) || null;
+  const lit = compared ? new Set([...compared.inputs, ...compared.outputs].map((r) => r.id)) : null;
+  // While a comparison is shown, only its points (and P3, the reference) are labelled.
+  if (lit) {
+    labelled.clear();
+    for (const id of lit) labelled.add(id);
+    if (p3) labelled.add(p3.id);
+  }
+  if (compared) {
+    const at = new Map(points.map((p) => [p.id, [X(p.scores.agreement), Y(p.scores.csmf_shown)]]));
+    for (const from of compared.inputs) for (const to of compared.outputs) {
+      const a = at.get(from.id), b = at.get(to.id);
+      if (!a || !b) continue;
+      const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      if (len < 24) continue;
+      const ux = dx / len, uy = dy / len;
+      g.append(svg("line", { class: "arrow", x1: a[0] + ux * 9, y1: a[1] + uy * 9, x2: b[0] - ux * 12, y2: b[1] - uy * 12,
+        "marker-end": "url(#arrowhead)" }));
+    }
+  }
   const boxes = points.map((p) => (p.id === VIEW.selected
     ? { x: X(p.scores.agreement) - 14, y: Y(p.scores.csmf_shown) - 14, w: 28, h: 28 }
     : { x: X(p.scores.agreement) - 8, y: Y(p.scores.csmf_shown) - 8, w: 16, h: 16 }));
@@ -907,7 +993,8 @@ function scatterChart(rows) {
     const name = shortName(p);
     const tip = pointTip(p, `Agreement ${fmt(p.scores.agreement)} · ${csmfLabel} ${fmt(p.scores.csmf_shown)} · ${records}`);
     const hit = svg("circle", { class: "hit", cx, cy, r: 12, tabindex: "0", role: "button", "aria-label": `${name}. ${tip.title}. ${tip.body}` });
-    const node = svg("g", { "data-id": p.id, class: p.id === VIEW.selected ? "selected" : "" },
+    const state = [p.id === VIEW.selected ? "selected" : "", lit && !lit.has(p.id) ? "faded" : ""].filter((s) => s).join(" ");
+    const node = svg("g", { "data-id": p.id, class: state },
       svg("circle", { class: "ring", cx, cy, r: 11 }),
       shapeMark(INPUT_GROUPS[group].shape, cx, cy, 5, { class: "dot", fill: `var(--s-${group})` }),
       hit);
@@ -933,8 +1020,10 @@ function scatterChart(rows) {
     el("span", {}, "Dotted line: random allocation", info(VIEW.csmf === "natural"
       ? "0.632 is the expected CSMF accuracy of random allocation against a randomly drawn cause mix (Flaxman et al. 2015), the constant CCCSMF subtracts. The natural formula tests against PHMRC's one actual cause mix, where a random guess would score a somewhat different value; the line shows the convention the literature reports against."
       : "0.632 is the expected CSMF accuracy of random allocation against a randomly drawn cause mix (Flaxman et al. 2015), the constant CCCSMF subtracts. The resampled formula tests against randomly drawn cause mixes, so the line is its chance level.")));
+  const defs = svg("defs", {}, svg("marker", { id: "arrowhead", viewBox: "0 0 10 10", refX: 9, refY: 5,
+    markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, svg("path", { class: "arrowhead", d: "M0,0L10,5L0,10Z" })));
   const chart = svg("svg", { class: "plot", viewBox: `0 0 ${width} ${height}`, role: "img",
-    "aria-label": `Agreement against ${csmfLabel} for ${points.length} pipelines; the table below lists the same values.` }, g);
+    "aria-label": `Agreement against ${csmfLabel} for ${points.length} pipelines; the table below lists the same values.` }, defs, g);
   const axisButton = (value, label) => {
     const button = el("button", { type: "button", "aria-pressed": String(VIEW.axes === value) }, label);
     button.addEventListener("click", () => { if (VIEW.axes !== value) { VIEW.axes = value; drawOverview(); } });
@@ -943,6 +1032,7 @@ function scatterChart(rows) {
   const toggle = el("div", { class: "axes-toggle", role: "group", "aria-label": "Chart axes" },
     el("span", { class: "muted" }, "Axes:"), axisButton("zoom", "Zoom to data"), axisButton("full", "0 – 1"));
   return el("div", { class: "scatter" }, legend, chart, toggle,
+    compared ? el("p", { class: "compare-caption" }, el("strong", {}, `${compared.label}. `), comparisonCaption(compared)) : null,
     el("p", { class: "muted" }, `Each point is a row of the table below. Top right is better on both. ${full
       ? "Both axes run from 0 to 1."
       : "The axes are zoomed to the data and do not start at 0."} Click a point to see the run.`));
@@ -980,6 +1070,14 @@ $("prompt-modal").addEventListener("click", (event) => {
 
 function selectPipeline(rowKey) {
   VIEW.selected = rowKey;
+  // A combined pipeline's point or row also selects its comparison.
+  const compare = comparisons(overviewRows()).find((c) => c.outputs.some((r) => r.id === rowKey));
+  if (compare && compare.key !== VIEW.compare) {
+    VIEW.compare = compare.key;
+    drawOverview();
+    fillRuns();
+    return;
+  }
   for (const tr of $("overview").querySelectorAll("tr.pick")) {
     if (tr.dataset.id === rowKey) tr.setAttribute("aria-current", "true");
     else tr.removeAttribute("aria-current");
