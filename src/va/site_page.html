@@ -30,8 +30,9 @@
 .scatter .axis-title { fill: var(--muted); font-size: 12px; }
 .scatter .ref { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
 .scatter .dot { stroke: var(--card); stroke-width: 2; }
-.scatter .dot .box, .legend .box { fill: var(--card); stroke-width: 1.75; }
-.scatter g.dot { stroke: none; }
+.scatter .dot .box, .legend .box { fill: var(--s-narrative); }
+.scatter .dot .inner, .legend .inner { fill: var(--s-questionnaire); }
+.scatter g.dot .inner { stroke: none; }
 .scatter .chance { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 1 4; stroke-linecap: round; }
 .scatter .chance-label { fill: var(--muted); font-size: 11px; }
 .scatter .ring { fill: none; stroke: var(--fg); stroke-width: 2; display: none; }
@@ -802,20 +803,18 @@ function svg(tag, attributes = {}, ...children) {
   }
   return node;
 }
-// The three input groups' marks: questionnaire a filled circle; narrative a filled square, a
-// little larger so its area reads like the circle's; both a circle inside a square outline (the
-// two inputs together).
+// The three input groups' marks: questionnaire a blue dot; narrative an orange square; both the
+// two together, an orange square 20% larger with a blue dot inside.
 function shapeMark(shape, cx, cy, size, attributes) {
   if (shape === "square") {
-    const s = size * 1.2;
-    return svg("rect", { x: cx - s, y: cy - s, width: 2 * s, height: 2 * s, rx: 1.5, ...attributes });
+    return svg("rect", { x: cx - size, y: cy - size, width: 2 * size, height: 2 * size, rx: 1.5, ...attributes });
   }
   if (shape === "boxed") {
-    const s = size * 1.3;
+    const s = size * 1.2;
     const { fill, ...rest } = attributes;
     return svg("g", rest,
-      svg("rect", { class: "box", x: cx - s, y: cy - s, width: 2 * s, height: 2 * s, rx: 1.5, stroke: fill }),
-      svg("circle", { class: "inner", cx, cy, r: size * 0.62, fill }));
+      svg("rect", { class: "box", x: cx - s, y: cy - s, width: 2 * s, height: 2 * s, rx: 1.5 }),
+      svg("circle", { class: "inner", cx, cy, r: size * 0.65 }));
   }
   return svg("circle", { cx, cy, r: size, ...attributes });
 }
@@ -883,7 +882,7 @@ function comparePicker(rows) {
   select.onchange = () => { VIEW.compare = select.value; drawOverview(); };
   return el("label", {}, el("span", {}, "Compare", info(COMPARE_TIP)), select);
 }
-const COMPARE_TIP = "Highlight a combined pipeline beside the pipelines it combines; the others fade, and arrows run from each input to the combined point.\n\nLearned fusion and its inputs: each P6.1 or P7 option with the stored pipelines it was fitted on (read from the run). A P6.1 option shows both of its rows, best on agreement and best on CSMF accuracy.\n\nSame model, different inputs: one model on the questionnaire only, the narrative only and both. The prompted models use prompt v2, with thinking off where the model has the switch.\n\nClicking a combined point or its row also selects its comparison.";
+const COMPARE_TIP = "Highlight a combined pipeline beside the pipelines it combines; the others fade, and arrows run from each input to the combined point.\n\nLearned fusion and its inputs: each P6.1 or P7 option with the stored pipelines it was fitted on (read from the run). A P6.1 option shows both of its rows, best on agreement and best on CSMF accuracy.\n\nSame model, different inputs: one model on the questionnaire only, the narrative only and both. The prompted models use prompt v2, with thinking off where the model has the switch.";
 
 function scatterChart(rows) {
   const csmfLabel = VIEW.csmf === "natural" ? "CSMF accuracy (natural)" : "CSMF accuracy (resampled)";
@@ -1070,14 +1069,6 @@ $("prompt-modal").addEventListener("click", (event) => {
 
 function selectPipeline(rowKey) {
   VIEW.selected = rowKey;
-  // A combined pipeline's point or row also selects its comparison.
-  const compare = comparisons(overviewRows()).find((c) => c.outputs.some((r) => r.id === rowKey));
-  if (compare && compare.key !== VIEW.compare) {
-    VIEW.compare = compare.key;
-    drawOverview();
-    fillRuns();
-    return;
-  }
   for (const tr of $("overview").querySelectorAll("tr.pick")) {
     if (tr.dataset.id === rowKey) tr.setAttribute("aria-current", "true");
     else tr.removeAttribute("aria-current");

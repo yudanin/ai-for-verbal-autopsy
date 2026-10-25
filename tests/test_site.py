@@ -657,7 +657,7 @@ def test_the_chart_compares_a_combined_pipeline_with_its_inputs():
     # The picker, the faded points, the arrows and the caption.
     assert "comparePicker(rows)," in page and 'lit && !lit.has(p.id) ? "faded" : ""' in page
     assert '"marker-end": "url(#arrowhead)"' in page and "comparisonCaption(compared)" in page
-    # Clicking a combined point selects its comparison.
-    assert "c.outputs.some((r) => r.id === rowKey)" in page
+    # The arrows come from the Compare picker only: a click on a point selects its row, nothing more.
+    assert "c.outputs.some((r) => r.id === rowKey)" not in page
     # Marks: questionnaire a circle, narrative a square, both a circle in a square.
     assert 'both: { label: "Both (P6, P7)", shape: "boxed" }' in page
