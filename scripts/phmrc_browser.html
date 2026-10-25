@@ -19,7 +19,7 @@
     phmrc_raw_questionnaire.csv  recommended: the actual answers (durations, categories)
     phmrc_raw_codebook.csv       recommended: question text and units for the actual answers
     phmrc_harness_codebook.csv   optional: question text for the coded answers
-    phmrc_adult_gs34_v1.csv      optional (data/folds/): which fold or the holdout
+    folds_v1.csv      optional (data/folds/): which fold or the holdout
 -->
 <style>
 :root {
@@ -96,7 +96,7 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4p
     <div class="drop" id="drop">
       <p>Drop the files here, or <button type="button" id="pick" class="primary">choose files</button></p>
       <input type="file" id="files" multiple accept=".csv" hidden>
-      <p class="muted">From <code>Data/phmrc-ghdx/harness_export/out/</code>: <code>phmrc_harness.csv</code> (required), <code>phmrc_raw_questionnaire.csv</code> and <code>phmrc_raw_codebook.csv</code> (the actual answers), <code>phmrc_harness_codebook.csv</code>; and from the repository, <code>data/folds/phmrc_adult_gs34_v1.csv</code> (folds). You can select several at once.</p>
+      <p class="muted">From <code>Data/phmrc-ghdx/harness_export/out/</code>: <code>phmrc_harness.csv</code> (required), <code>phmrc_raw_questionnaire.csv</code> and <code>phmrc_raw_codebook.csv</code> (the actual answers), <code>phmrc_harness_codebook.csv</code>; and from the repository, <code>data/folds/folds_v1.csv</code> (folds). You can select several at once.</p>
       <p><button type="button" id="fromFolder">Load from this page's folder</button> <span class="muted">(when the page is served from the data folder)</span></p>
     </div>
     <ul class="files" id="fileList"></ul>
@@ -172,7 +172,7 @@ const KINDS = {
   raw: { name: "phmrc_raw_questionnaire.csv", test: (cols) => cols.includes("sid") && !cols.includes("narrative") && cols.some((c) => /^a2_/.test(c)) },
   rawCodebook: { name: "phmrc_raw_codebook.csv", test: (cols) => cols.includes("variable") && cols.includes("unit") },
   codebook: { name: "phmrc_harness_codebook.csv", test: (cols) => cols.includes("variable") && cols.includes("coding") },
-  folds: { name: "phmrc_adult_gs34_v1.csv", test: (cols) => cols.includes("record_id") && cols.includes("holdout") },
+  folds: { name: "folds_v1.csv", test: (cols) => cols.includes("record_id") && cols.includes("holdout") },
 };
 const LOADED = {};
 

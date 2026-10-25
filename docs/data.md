@@ -112,7 +112,7 @@ narrative, site, sex, age, year and IHME's gold-standard cause.
   openVA's PHMRC converter looks for PHMRC's own column names. The gold-standard columns and the
   679 `word_*` narrative stems are dropped as that file is read, so nothing the engine sees carries
   a cause. The two files agree on ids: this file's `sid` is that file's `newid`.
-- **The fold file** is `data/folds/phmrc_adult_gs34_v1.csv`, committed because
+- **The fold file** is `data/folds/folds_v1.csv`, committed because
   `phmrc_adult_gs34` is a public label space (DATA_POLICY.md).
 - **What it is not.** The instrument is the PHMRC questionnaire, not WHO 2012, so it exercises
   the structured and narrative arms on real signal but says nothing about the WHO 2012 layout.

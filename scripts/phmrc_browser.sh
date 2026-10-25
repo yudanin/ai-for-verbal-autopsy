@@ -10,7 +10,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DATA="${1:-$HOME/Library/CloudStorage/GoogleDrive-yudanin@gmail.com/My Drive/Data/Personal/Education/Purdue/Courses/Capstone/Data/phmrc-ghdx/harness_export/out}"
-FOLDS="${2:-$HERE/../data/folds/phmrc_adult_gs34_v1.csv}"
+FOLDS="${2:-$HERE/../data/folds/folds_v1.csv}"
 [ -f "$DATA/phmrc_harness.csv" ] || { echo "no phmrc_harness.csv in $DATA (pass the data folder as the first argument)" >&2; exit 1; }
 
 SERVE="$(mktemp -d "${TMPDIR:-/tmp}/phmrc-browser.XXXXXX")"
@@ -19,7 +19,7 @@ cp "$HERE/phmrc_browser.html" "$SERVE/index.html"
 for f in phmrc_harness.csv phmrc_raw_questionnaire.csv phmrc_raw_codebook.csv phmrc_harness_codebook.csv; do
   [ -f "$DATA/$f" ] && ln -s "$DATA/$f" "$SERVE/$f"
 done
-[ -f "$FOLDS" ] && ln -s "$FOLDS" "$SERVE/phmrc_adult_gs34_v1.csv"
+[ -f "$FOLDS" ] && ln -s "$FOLDS" "$SERVE/folds_v1.csv"
 
 PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 URL="http://127.0.0.1:$PORT/"

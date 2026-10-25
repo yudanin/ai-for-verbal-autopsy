@@ -35,7 +35,7 @@ export CODEBOOK="$PACK/harness_export/out/phmrc_harness_codebook.csv"
 export QUEST="$PACK/data/raw/IHME_PHMRC_VA_DATA_ADULT_Y2013M09D11_0.csv"
 export RESULTS="$PACK/runs/2026-09-27/results"
 export WT="$CAPSTONE/Code/ai-for-verbal-autopsy"   # the repository
-export FOLDS="$WT/data/folds/phmrc_adult_gs34_v1.csv"
+export FOLDS="$WT/data/folds/folds_v1.csv"
 export MAIN="$CAPSTONE/Code/ai-for-verbal-autopsy/.venv/bin/python"
 ```
 
