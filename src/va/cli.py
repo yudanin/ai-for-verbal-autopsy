@@ -232,6 +232,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     score.add_argument("--results", required=True, help="the result store's root folder")
     score.add_argument("--codebook", help="the data file's codebook, to check its columns")
     score.add_argument(
+        "--levels",
+        action="store_true",
+        help="also print each arm at the label space's cause-grouping levels (va.cause_groups): "
+        "the predictions summed into groups; H1 and H5 stay on the full cause list",
+    )
+    score.add_argument(
         "--stage",
         choices=["outer", "oof"],
         default="outer",
@@ -594,6 +600,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.family,
             args.comparator,
             stage=args.stage,
+            levels=args.levels,
         )
 
     if args.command == "embed" and args.embed_command == "download":
@@ -1083,6 +1090,7 @@ def _score(
     family_args: Sequence[str],
     comparators: Sequence[str],
     stage: str = "outer",
+    levels: bool = False,
 ) -> int:
     """Score every stored arm run under the fold file, and the decisions when asked."""
     space = _load_label_space(label_space_name)
@@ -1126,7 +1134,7 @@ def _score(
             return 0
         for model in sorted(runs):
             for scores in score_arm(runs[model], truth, space):
-                for line in scores.lines():
+                for line in scores.lines(levels=levels):
                     print(_labelled(line, runs[model].model_id, model))
         if family or comparators:
             decisions = decide(

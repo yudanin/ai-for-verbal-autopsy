@@ -54,6 +54,7 @@ convention the VA literature reports against.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping, Sequence
 
 import numpy as np
@@ -222,6 +223,24 @@ def csmf_accuracy_resampled(
     if np.any(worst <= 0):
         raise MetricError("degenerate true CSMF: every cause has the same fraction of 1")
     return float(np.mean(1.0 - np.abs(predicted - drawn).sum(axis=1) / worst))
+
+
+#: Draws behind :func:`chance_csmf_accuracy`: enough to fix the third decimal.
+CHANCE_DRAWS = 200_000
+
+
+@functools.cache
+def chance_csmf_accuracy(n_causes: int, *, draws: int = CHANCE_DRAWS, seed: int = 0) -> float:
+    """The expected CSMF accuracy of an uninformative (uniform) prediction over ``n_causes``,
+    against true CSMFs drawn from the flat Dirichlet: the definition behind 0.632 (see the
+    module docstring), for a cause list of any length. 0.6374 for 34 causes; higher for short
+    lists, so a grouped level's CCCSMF is corrected against its own chance and does not look
+    better merely for having fewer, larger groups (docs/decisions.md ``cause-groupings``)."""
+    if n_causes < 2:
+        raise MetricError("chance CSMF accuracy needs at least two causes")
+    truth = np.random.default_rng(seed).dirichlet(np.ones(n_causes), size=draws)
+    worst = 2.0 * (1.0 - truth.min(axis=1))
+    return float(np.mean(1.0 - np.abs(1.0 / n_causes - truth).sum(axis=1) / worst))
 
 
 def cccsmf(csmf_acc: float, *, chance: float = CHANCE_CSMF_ACCURACY) -> float:

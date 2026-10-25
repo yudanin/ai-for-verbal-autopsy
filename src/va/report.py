@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -183,7 +184,22 @@ def summarize_run(
             "inner_folds": assignment.config.n_inner,
         },
         "results": [
-            {"policy": s.policy, "outer": _report(s.outer), "holdout": _report(s.holdout)}
+            {
+                "policy": s.policy,
+                "outer": _report(s.outer),
+                "holdout": _report(s.holdout),
+                # The same at each cause-grouping level (va.cause_groups), finest first.
+                "levels": [
+                    {
+                        "key": level.key,
+                        "label": level.label,
+                        "groups": level.n_groups,
+                        "outer": _report(level.outer),
+                        "holdout": _report(level.holdout),
+                    }
+                    for level in s.levels
+                ],
+            }
             for s in score_arm(run, dataset.truth, label_space)
         ],
         "config": log.get("config"),
@@ -390,4 +406,8 @@ def _report(report: ArmReport | None) -> dict[str, Any] | None:
         "ccc": report.ccc,
         "ccc_n_causes": report.ccc_n_causes,
         "ece": report.calibration.ece,
+        "top5": report.top5,
+        "pccc1": report.pccc1,
+        "csmf_chance": report.csmf_chance,
+        **(asdict(report.classification) if report.classification is not None else {}),
     }

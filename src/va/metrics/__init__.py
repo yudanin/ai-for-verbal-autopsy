@@ -46,6 +46,12 @@ from va.metrics.calibration import (
     reliability_curve,
     top_label_confidence,
 )
+from va.metrics.classification import (
+    Classification,
+    classification_scores,
+    pccc,
+    top_k_agreement,
+)
 from va.metrics.csmf import (
     ASSIGNMENT,
     CHANCE_CSMF_ACCURACY,
@@ -157,6 +163,10 @@ __all__ = [
 ]
 
 
+#: The k of the top-k agreement reported beside top-1 (Chen et al. 2025 report Top-5).
+TOP_K = 5
+
+
 @dataclass(frozen=True)
 class ArmReport:
     """Everything the harness reports for one arm on one set of records.
@@ -189,6 +199,15 @@ class ArmReport:
     cccsmf_resampled: float
     calibration: Reliability
     per_cause: tuple[CauseRate, ...]
+    #: Measures other studies report, for comparison (:mod:`va.metrics.classification`):
+    #: top-5 agreement (``None`` when there are five causes or fewer), PCCC(1), and precision,
+    #: recall, F1 and Cohen's kappa on the assigned top causes.
+    top5: float | None = None
+    pccc1: float | None = None
+    classification: Classification | None = None
+    #: The chance level CCCSMF subtracts: 0.632 for the cause list, the simulated value for a
+    #: grouped level (:func:`va.metrics.csmf.chance_csmf_accuracy`).
+    csmf_chance: float = CHANCE_CSMF_ACCURACY
 
     def summary(self) -> str:
         conditional = self.agreement.conditional_agreement
@@ -201,6 +220,13 @@ class ArmReport:
             f"CSMFacc={self.csmf_accuracy_resampled:.3f} CCCSMF={self.cccsmf_resampled:+.3f} "
             f"(natural composition {self.csmf_accuracy:.3f}/{self.cccsmf:+.3f}) "
             f"ECE={self.calibration.ece:.3f}"
+            + (f" top5={self.top5:.3f}" if self.top5 is not None else "")
+            + (f" PCCC1={self.pccc1:+.3f}" if self.pccc1 is not None else "")
+            + (
+                f" kappa={self.classification.kappa:.3f} F1w={self.classification.f1_weighted:.3f}"
+                if self.classification is not None
+                else ""
+            )
         )
 
 
@@ -211,6 +237,8 @@ def evaluate(
     *,
     csmf_method: str = PROBABILITY,
     min_support: int = MIN_CAUSE_SUPPORT,
+    csmf_chance: float = CHANCE_CSMF_ACCURACY,
+    top_k: int = TOP_K,
 ) -> ArmReport:
     """Score one arm against the reference standard. One call per arm, per stage.
 
@@ -276,11 +304,21 @@ def evaluate(
         # The same rows CCC averaged over: same abstention flags, same support floor.
         ccc_n_causes=0 if ccc is None else sum(rate.reportable for rate in per_cause),
         csmf_accuracy=accuracy,
-        cccsmf=cccsmf(accuracy),
+        cccsmf=cccsmf(accuracy, chance=csmf_chance),
         csmf_accuracy_resampled=resampled,
-        cccsmf_resampled=cccsmf(resampled),
+        cccsmf_resampled=cccsmf(resampled, chance=csmf_chance),
         # Calibration deliberately ignores abstention: it measures the raw probability the
         # policy acts on, so thresholding its input would be circular.
         calibration=reliability_curve(confidence, matched),
         per_cause=per_cause,
+        # Top-k only where k leaves something to rank: a grouped level of five groups or fewer
+        # would score 1 by construction.
+        top5=(
+            top_k_agreement(predictions.probs, truth_index, top_k)
+            if len(label_space) > top_k
+            else None
+        ),
+        pccc1=pccc(agreement.agreement, len(label_space)),
+        classification=classification_scores(predicted, reference, predictions.abstain),
+        csmf_chance=csmf_chance,
     )
