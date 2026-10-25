@@ -36,7 +36,7 @@
 .scatter .chance { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 1 4; stroke-linecap: round; }
 .scatter .chance-label { fill: var(--muted); font-size: 11px; }
 .scatter .ring { fill: none; stroke: var(--fg); stroke-width: 2; display: none; }
-.scatter g.selected .ring { display: inline; }
+.scatter g[data-id].selected > .ring { display: inline; }
 .scatter .label { fill: var(--fg); font-size: 12px; }
 .scatter .hit { fill: transparent; cursor: pointer; }
 .scatter g.faded { opacity: .18; }
@@ -44,8 +44,10 @@
 .scatter .arrowhead { fill: var(--fg); }
 .compare-caption { font-size: 14px; margin: 6px 0; }
 .scatter .hit:focus { outline: none; }
-.scatter g:focus-within .ring, .scatter g:hover .ring { display: inline; stroke: var(--muted); }
-.scatter g.selected:focus-within .ring, .scatter g.selected:hover .ring { stroke: var(--fg); }
+/* Only the point under the pointer or with keyboard focus: the rule names the point's own group,
+   not every group around it (all points sit inside the chart's group). */
+.scatter g[data-id]:hover > .ring, .scatter g[data-id]:has(> .hit:focus-visible) > .ring { display: inline; stroke: var(--muted); }
+.scatter g[data-id].selected:hover > .ring, .scatter g[data-id].selected:has(> .hit:focus-visible) > .ring { stroke: var(--fg); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0; font-size: 13px; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 body {
@@ -1078,7 +1080,7 @@ function selectPipeline(rowKey) {
     else tr.removeAttribute("aria-current");
   }
   for (const g of $("overview").querySelectorAll(".scatter g[data-id]")) {
-    g.setAttribute("class", g.dataset.id === rowKey ? "selected" : "");
+    g.classList.toggle("selected", g.dataset.id === rowKey);
   }
   fillRuns();
 }
