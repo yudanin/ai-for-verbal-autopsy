@@ -79,6 +79,28 @@ P3 adds more: both P7 options stay 3.5 to 4.4 points below P6.1.1, which pairs t
 run with P3. This confirms `p7-on-hold`'s expectation (P7 at or below P6.1) with a number.
 Confirmation set (reported, decides nothing): P7.1 0.525, P7.2 0.524.
 
+**The open-model pair, 2026-10-25.** Michael added two open-model options and their like-for-like
+reference, so P7 is not answered by Claude alone: **P7.3** = P1 + P5 on Gemma 4 and **P7.4** = P2 +
+P5 on Gemma 4, with P5 on Gemma 4 the best open narrative model on the pooled outer folds (prompt
+v1, thinking off, `6565c45eb709bcd7`, 0.419); and **P6.1.5** = P3 + the same Gemma 4 run, a P6.1
+option (with soft voting, as P6.1) outside H1. CPU only; the three ran side by side in about 67
+minutes (about 13 CPU-hours in all).
+
+| Pooled outer folds, no cutoff | Agreement | Resampled CSMF accuracy | ECE |
+|---|---|---|---|
+| P6.1.5: P3 + P5 on Gemma 4 (`1d03970de887c5ab`) | 0.539 | 0.695 | 0.040 |
+| **P7.3: P1 + P5 on Gemma 4** (`371b57124cb6997d`) | **0.492** | **0.652** | 0.034 |
+| **P7.4: P2 + P5 on Gemma 4** (`1fad78ebd81512fc`) | **0.489** | **0.656** | 0.048 |
+| P3 | 0.487 | 0.650 | 0.093 |
+| P5 on Gemma 4, v1 | 0.419 | 0.658 | 0.167 |
+
+The same pattern as with Claude, more strongly. P1 and P2 add more to the weaker narrative model
+(+7.3 and +7.0 points over P5 on Gemma 4 alone, against +4.5 and +5.4 for Claude), and the
+combiner leans on them about as much as on Gemma 4 (shuffling P1 or P2 costs 13–23 points). But
+P3 adds more still: P7.3 and P7.4 stay 4.7 and 5.0 points below P6.1.5, and only level with P3
+itself. Combiners: XGBoost in most P7 fits; penalised regression in every outer P6.1.5 fit.
+Confirmation set (reported, decides nothing): P6.1.5 0.541, P7.3 0.512, P7.4 0.514.
+
 ### `memorization-probes` — no evidence that the models memorized the PHMRC data
 
 **2026-10-21.** Michael asked whether the pretrained models' scores could come from having read

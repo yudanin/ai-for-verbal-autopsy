@@ -47,9 +47,12 @@ Limitations · Required sentences · Results.
 | [P6.1.2](P6.1.2.md): learned fusion, P3 + P6.2.2 on Claude | evaluated (outer folds) |
 | [P6.1.3](P6.1.3.md): learned fusion, P3 + P4.1 + P6.2.2 on Claude | evaluated (outer folds) |
 | [P6.1.4](P6.1.4.md): learned fusion, open models | evaluated (outer folds) |
+| [P6.1.5](P6.1.5.md): learned fusion, P3 + P5 on Gemma 4 | evaluated (outer folds) |
 | [P6.3](P6.3.md): fine-tuned data-level fusion | evaluated (outer folds) |
 | [P7.1](P7.1.md): conventional + narrative, P1 + P5 on Claude | evaluated (outer folds) |
 | [P7.2](P7.2.md): conventional + narrative, P2 + P5 on Claude | evaluated (outer folds) |
+| [P7.3](P7.3.md): conventional + narrative, P1 + P5 on Gemma 4 | evaluated (outer folds) |
+| [P7.4](P7.4.md): conventional + narrative, P2 + P5 on Gemma 4 | evaluated (outer folds) |
 
 Cards for the other pipelines are owed (milestone M6); their content is in
 [pipelines.md](../pipelines.md) and [decisions.md](../decisions.md) until then.
