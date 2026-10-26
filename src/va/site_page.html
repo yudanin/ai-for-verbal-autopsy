@@ -96,6 +96,10 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--lin
 th { font-size: .8rem; color: var(--muted); font-weight: 600; }
 .num { text-align: right; }
 .chosen { color: var(--good); font-weight: 600; }
+.verdict-good { color: var(--good); font-weight: 600; }
+.verdict-bad { color: var(--error); font-weight: 600; }
+.verdict-open { color: var(--warn-fg); font-weight: 600; }
+.tests-label { font-size: 15px; margin: 14px 0 6px; }
 tr.pick { cursor: pointer; }
 tr.pick:hover td, tr.pick[aria-current="true"] td { background: var(--sel); }
 tr.pick[aria-current="true"] td { font-weight: 600; }
@@ -673,6 +677,8 @@ function drawOverview() {
     parts.push(el("div", { class: "banner", role: "note" },
       "Stand-in data (format twin): a plumbing check. These numbers are not results and must never be reported."));
   }
+  const tests = hypothesisSection();
+  if (tests) parts.push(tests);
   parts.push(section("Pipelines",
     el("div", { class: "overview-controls" },
       picker("Scoring", SCORING_TIP, "scoring", policies.map((p) => [p, p]), VIEW.policy,
@@ -726,6 +732,55 @@ function inputOf(pipeline) {
   if (/^P6|^P7/.test(pipeline)) return "both";
   return "other";
 }
+// -- Hypothesis tests: the saved verdicts (va hypotheses --save; docs/decisions.md h1-h5-result,
+// h1-claude-result). Read as they were computed; nothing here re-tests.
+const OUTCOMES = { superior: ["Superior", "verdict-good"], ruled_out: ["Ruled out", "verdict-bad"],
+  inconclusive: ["Inconclusive", "verdict-open"] };
+const TEST_TIPS = {
+  "Agreement vs comparator": "Fusion's agreement minus the comparator's, in percentage points, with the interval from the paired bootstrap. H1 needs the gain to exceed 3 points.",
+  "CSMF accuracy vs comparator": "Fusion's CSMF accuracy (over 500 random cause mixes) minus the comparator's, in percentage points, with the interval from the paired bootstrap. H5 needs the lower bound above -5 points.",
+  "H1": "Superior: the gain is shown to exceed 3 points, after Holm's correction across the family. Ruled out: the upper bound is below 3 points. Inconclusive: otherwise; it is not a null.",
+  "H5": "Holds: the lower bound of the CSMF-accuracy difference is above -5 points, so fusion does not lose population-level accuracy.",
+};
+const signed = (v) => `${v < 0 ? "−" : "+"}${Math.abs(v * 100).toFixed(1)}`;
+const spread = (r) => `${signed(r.estimate)} (${signed(r.low)} to ${signed(r.high)})`;
+function testedName(modelId) {
+  const base = modelId.split("@")[0];
+  const dash = base.indexOf("-");
+  const pid = dash > 0 ? base.slice(0, dash) : base;
+  const tag = dash > 0 ? base.slice(dash + 1) : null;
+  const title = (PIPELINES[pid] || {}).title;
+  const model = tag ? (LONG_MODELS[tag] || [tag])[0] : null;
+  return [pid, title ? `: ${title}` : "", model ? ` (${model})` : ""].join("");
+}
+function verdict(text, cls) { return el("td", {}, el("span", { class: cls }, text)); }
+function hypothesisSection() {
+  const record = DATA.hypothesis_tests;
+  if (!record) return null;
+  const s = record.settings;
+  const picks = [...new Set(record.comparator_picks)];
+  const headers = ["Pipeline", "Agreement vs comparator", "H1", "CSMF accuracy vs comparator", "H5"];
+  const blocks = record.tests.flatMap((test) => [
+    el("h3", { class: "tests-label" }, test.label),
+    table(headers, test.members.map((m) => {
+      const [h1Text, h1Class] = OUTCOMES[m.h1.outcome] || [m.h1.outcome, "verdict-open"];
+      return [testedName(m.model_id), spread(m.h1), verdict(h1Text, h1Class), spread(m.h5),
+        verdict(m.h5.non_inferior ? "Holds" : "Fails", m.h5.non_inferior ? "verdict-good" : "verdict-bad")];
+    }), new Set([1, 3]), TEST_TIPS),
+  ]);
+  return section("Hypothesis tests",
+    record.stale ? el("div", { class: "banner", role: "note" },
+      "A run these tests read has since been replaced in the store: run va hypotheses again before reporting them.") : null,
+    el("p", { class: "muted" },
+      `Each pipeline against the comparator, the best questionnaire-only pipeline picked in each outer fold (${picks.join(", ")}), `
+      + `on the pooled outer folds. Differences in percentage points, with ${Number((s.level * 100).toFixed(1))}% intervals from `
+      + `${s.n_bootstrap.toLocaleString("en-US")} paired bootstrap replicates. H1: superior when the gain is shown to exceed `
+      + `${s.h1_margin * 100} points (Holm across each family); ruled out when the upper bound is below ${s.h1_margin * 100}. `
+      + `H5: holds when the lower bound is above −${s.h5_margin * 100}. Nothing was re-run for the tests; the holdout was not used. `
+      + `Computed ${record.created_at.slice(0, 10)}.`),
+    ...blocks);
+}
+
 const SHORT_MODELS = { "ministral3-14b": "Ministral", "medgemma-27b": "MedGemma", "gemma4-26b-a4b": "Gemma 4", "claude-opus-5-5": "Claude" };
 function shortName(row) {
   const id = row.run.model_id;

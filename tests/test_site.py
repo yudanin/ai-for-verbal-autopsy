@@ -688,3 +688,7 @@ def test_the_page_scores_at_a_cause_grouping_and_shows_each_runs_levels(summary)
     assert "H1 and H5, and the target area against P3, are decided on the 34 causes" in page
     for column in ('key: "top5"', 'key: "kappa"', 'key: "f1_weighted"'):
         assert column in page
+
+
+def test_a_summary_without_saved_tests_carries_none(summary):
+    assert summary["hypothesis_tests"] is None

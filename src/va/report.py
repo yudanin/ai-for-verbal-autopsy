@@ -26,6 +26,7 @@ import yaml
 
 from va.cv import check_fold_file
 from va.folds import FoldAssignment
+from va.hypotheses import load as load_hypotheses
 from va.ingest import Dataset
 from va.llm import effort_of, thinking_mode
 from va.metrics import ArmReport
@@ -131,7 +132,13 @@ def summarize_store(
         for _, directory in sorted(find_arm_runs(results, assignment.hash).items())
     ]
     generated = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
-    return {"format": SUMMARY_FORMAT, "generated_at": generated, "runs": runs}
+    tests = load_hypotheses(results, assignment.hash, find_arm_runs(results, assignment.hash))
+    return {
+        "format": SUMMARY_FORMAT,
+        "generated_at": generated,
+        "runs": runs,
+        "hypothesis_tests": tests,
+    }
 
 
 def summarize_run(

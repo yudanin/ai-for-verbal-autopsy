@@ -50,13 +50,13 @@ pipeline was re-run, and the holdout was not used.
 
 | Variant | Agreement vs P3 (97.5% interval) | H1 procedure | CSMF accuracy vs P3 (97.5% interval) | H5 |
 |---|---|---|---|---|
-| P6.1.1 | +7.4 (+5.8 to +8.9) | Superiority | +4.6 (+3.9 to +5.2) | Holds |
-| P6.1.2 | +9.7 (+8.1 to +11.2) | Superiority | +7.0 (+6.3 to +7.7) | Holds |
+| P6.1.1 | +7.3 (+5.8 to +8.9) | Superiority | +4.6 (+3.9 to +5.2) | Holds |
+| P6.1.2 | +9.7 (+8.1 to +11.2) | Superiority | +7.0 (+6.3 to +7.6) | Holds |
 | P6.1.3 | +10.2 (+8.6 to +11.7) | Superiority | +6.6 (+6.0 to +7.2) | Holds |
 | P6.2.1 | +5.9 (+4.2 to +7.6) | Superiority | +7.9 (+6.9 to +8.7) | Holds |
 | P6.2.2 | +6.4 (+4.8 to +8.1) | Superiority | +8.0 (+7.0 to +8.8) | Holds |
 
-Every Holm-adjusted p-value is 0.0005 (the 1/10,000 floor, times five). Report beside H1 as an
+Figures to one decimal from the saved results (`hypothesis_tests.json`); four were first written one tenth off by double rounding and corrected the same day. Every Holm-adjusted p-value is 0.0005 (the 1/10,000 floor, times five). Report beside H1 as an
 added test, with the training-data caveat (`memorization-probes`). Log:
 `~/work/logs/h1-claude-decision-20261026-1124.log`.
 
@@ -78,9 +78,9 @@ accuracy over 500 random cause mixes, margin −5 points). No pipeline was re-ru
 
 | | Difference vs P3 | 97.5% interval | Verdict |
 |---|---|---|---|
-| H1 P6.1 (P6.1.4) | +6.5 points agreement | +5.1 to +8.0 | **Superiority** (p = 0.0001, Holm-adjusted 0.0002) |
+| H1 P6.1 (P6.1.4) | +6.5 points agreement | +5.0 to +8.0 | **Superiority** (p = 0.0001, Holm-adjusted 0.0002) |
 | H1 P6.2 (P6.2.1) | −2.5 points agreement | −4.3 to −0.7 | **Ruled out** (upper bound below 3) |
-| H5 P6.1 | +4.8 points CSMF accuracy | +4.3 to +5.4 | Non-inferior |
+| H5 P6.1 | +4.8 points CSMF accuracy | +4.2 to +5.4 | Non-inferior |
 | H5 P6.2 | +2.7 points CSMF accuracy | +1.6 to +3.7 | Non-inferior |
 
 The holdout was not used. Log: `~/work/logs/h1-h5-decision-20261026-1114-opt1.log`. The Claude

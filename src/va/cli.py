@@ -262,6 +262,46 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="a stored A1-A3 model id; repeat in tie-break order",
     )
 
+    hyp = sub.add_parser(
+        "hypotheses",
+        help="run H1 and H5 (and the separate Claude test) on stored predictions; prints the "
+        "verdicts only, never a holdout figure",
+    )
+    hyp.add_argument("--data", required=True, help="the data file")
+    hyp.add_argument("--label-space", required=True, help="label space id")
+    hyp.add_argument("--folds", required=True, help="the fold file the runs were produced under")
+    hyp.add_argument("--results", required=True, help="the result store's root folder")
+    hyp.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    hyp.add_argument(
+        "--family",
+        action="append",
+        default=[],
+        metavar="NAME=MODEL",
+        required=True,
+        help="an H1 family member and its stored model id: P6.1=<id> and P6.2=<id>",
+    )
+    hyp.add_argument(
+        "--claude",
+        action="append",
+        default=[],
+        metavar="NAME=MODEL",
+        help="a hosted-model variant for the separate test (docs/decisions.md, "
+        "h1-claude-secondary-test): P6.1.1, P6.1.2, P6.1.3, P6.2.1 and P6.2.2",
+    )
+    hyp.add_argument(
+        "--comparator",
+        action="append",
+        default=[],
+        metavar="MODEL",
+        required=True,
+        help="a stored A1-A3 model id with out-of-fold sets; repeat in tie-break order",
+    )
+    hyp.add_argument(
+        "--save",
+        action="store_true",
+        help="write the verdicts to <results>/hypothesis_tests.json for the run viewer",
+    )
+
     embed = sub.add_parser("embed", help="the frozen narrative embedder P4.1 uses")
     embed_sub = embed.add_subparsers(dest="embed_command", required=True)
     embed_sub.add_parser(
@@ -603,6 +643,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             levels=args.levels,
         )
 
+    if args.command == "hypotheses":
+        return _hypotheses(args)
     if args.command == "embed" and args.embed_command == "download":
         return _embed_download()
 
@@ -1151,6 +1193,60 @@ def _score(
     except (ValueError, RunError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    return 0
+
+
+def _pairs(items: list[str], flag: str) -> dict[str, str] | None:
+    out: dict[str, str] = {}
+    for item in items:
+        name, sep, model = item.partition("=")
+        if not sep or not name or not model:
+            print(f"{flag} expects NAME=MODEL, got {item!r}", file=sys.stderr)
+            return None
+        out[name] = model
+    return out
+
+
+def _hypotheses(args: argparse.Namespace) -> int:
+    """Run the hypothesis tests on stored predictions and print the verdicts."""
+    from va import hypotheses
+
+    space = _load_label_space(args.label_space)
+    if space is None:
+        return 2
+    family = _pairs(args.family, "--family")
+    claude = _pairs(args.claude, "--claude")
+    if family is None or claude is None:
+        return 2
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        stored = find_arm_runs(args.results, assignment.hash)
+        wanted = [*family.values(), *claude.values(), *args.comparator]
+        missing = sorted(set(wanted) - set(stored))
+        if missing:
+            print(f"not in the store under this fold scheme: {missing}", file=sys.stderr)
+            return 1
+        runs = {model: load_arm_run(stored[model], space) for model in wanted}
+        configs = {model: stored[model].parent.name for model in wanted}
+        record = hypotheses.run_tests(
+            runs,
+            configs,
+            family,
+            list(args.comparator),
+            dataset.truth,
+            space,
+            claude=claude or None,
+        )
+    except (ValueError, RunError, OSError) as exc:
+        print(f"{type(exc).__name__}: {exc}" if str(exc) else repr(exc), file=sys.stderr)
+        return 1
+    print(f"fold scheme {assignment.hash}; nothing re-run, holdout not read")
+    for line in hypotheses.describe(record):
+        print(line)
+    if args.save:
+        print(f"saved {hypotheses.save(args.results, record)}")
     return 0
 
 
