@@ -39,6 +39,32 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `h1-h5-result` – H1 is supported for learned fusion (P6.1.4) and ruled out for prompted fusion (P6.2.1); H5 holds for both
+
+**2026-10-26.** Run on Michael's go-ahead, on the stored pooled outer-fold predictions (4,519
+records, answer-always), with the settings fixed in `va.metrics.inference` (margin 3 points,
+Holm across the two family members, 10,000 paired bootstrap replicates, seed 0; H5 on CSMF
+accuracy over 500 random cause mixes, margin −5 points). No pipeline was re-run.
+
+* Family: P6.1 = P6.1.4 (open models); P6.2 = P6.2.1 on Gemma 4, prompt v1 (config
+  `5d65c01d`, `h1-p6-2-run`).
+* Comparator pool, Michael's choice, in tie-break order: P1, P2, P3 and the four P3.2 variants
+  (Gemma 4, MedGemma 27B, Ministral 3 14B, Claude Opus 5.5). P3.3 was asked for but cannot be a
+  comparator: it makes no out-of-fold set (`p6-3-no-oof`), and the comparator is picked on
+  out-of-fold sets. Michael chose to run without it rather than fine-tune per inner fold.
+  P3.3's outer agreement (0.449) is below P3's.
+* Comparator picked: P3 in all five outer folds.
+
+| | Difference vs P3 | 97.5% interval | Verdict |
+|---|---|---|---|
+| H1 P6.1 (P6.1.4) | +6.5 points agreement | +5.1 to +8.0 | **Superiority** (p = 0.0001, Holm-adjusted 0.0002) |
+| H1 P6.2 (P6.2.1) | −2.5 points agreement | −4.3 to −0.7 | **Ruled out** (upper bound below 3) |
+| H5 P6.1 | +4.8 points CSMF accuracy | +4.3 to +5.4 | Non-inferior |
+| H5 P6.2 | +2.7 points CSMF accuracy | +1.6 to +3.7 | Non-inferior |
+
+The holdout was not used. Log: `~/work/logs/h1-h5-decision-20261026-1114-opt1.log`. The Claude
+pipelines' separate test (`h1-claude-secondary-test`) has not been run.
+
 ### `metrics-extended` — Top-5, PCCC(1), precision/recall/F1 and Cohen's kappa are reported beside agreement
 
 **2026-10-25.** Michael's decision. So our figures can be read against Chu (2025), Chen et al.
