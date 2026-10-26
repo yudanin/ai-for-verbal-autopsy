@@ -44,6 +44,7 @@ tr.dimmed { opacity: .4; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; padding-left: 12px; border-left: 1px solid var(--line); }
 .filters-title { align-self: center; font-weight: 600; color: var(--muted); }
 .filters select { max-width: 20rem; }
+#compare { max-width: 24rem; }
 .scatter .label.dimmed { opacity: .25; }
 .scatter .arrow { stroke: var(--fg); stroke-width: 1.4; opacity: .6; }
 .scatter .arrowhead { fill: var(--fg); }
@@ -60,7 +61,7 @@ body {
   margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
-main { max-width: 1120px; margin: 0 auto; }
+main { max-width: 1280px; margin: 0 auto; }
 h1 { font-size: 1.45rem; margin: 0 0 4px; }
 h2 { font-size: 1.1rem; margin: 28px 0 8px; }
 p { margin: 6px 0; }
@@ -887,7 +888,7 @@ function comparisons(rows) {
       rows.find((r) => r.run.model_id === i.model_id && r.run.config_hash === i.config_hash)
       || rowFor(rows, { id: i.model_id }));
     if (inputs.some((r) => !r)) continue;
-    out.push({ key: `fusion-${base}`, group: "fusion", label: `${base}: ${((PIPELINES[base] || {}).title || base).replace(": ", " — ")}`,
+    out.push({ key: `fusion-${base}`, group: "fusion", label: `${base}: ${((PIPELINES[base] || {}).title || base).replace(": ", " - ")}`,
       inputs, outputs });
   }
   for (const spec of SAME_MODEL) {
@@ -1003,9 +1004,9 @@ function scatterChart(rows) {
   const csmfLabel = VIEW.csmf === "natural" ? "CSMF accuracy (natural)" : "CSMF accuracy (resampled)";
   const points = rows.filter((r) => r.scores.agreement != null && r.scores.csmf_shown != null);
   if (points.length < 2) return null;
-  const width = Math.max(320, Math.min(1088, ($("overview").clientWidth || 1088) - 34));
+  const width = Math.max(320, Math.min(1248, ($("overview").clientWidth || 1248) - 34));
   const narrow = width < 560;
-  const height = narrow ? 300 : 360;
+  const height = narrow ? 450 : 540;
   const m = { left: 50, right: narrow ? 12 : 20, top: 14, bottom: 44 };
   // Zoomed to the data by default; "0 – 1" shows both measures on their whole scale.
   const full = VIEW.axes === "full";
