@@ -380,8 +380,8 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     # Best agreement first, on answer-always over the pooled outer folds, and its row selected.
     assert (
         'const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", '
-        'axes: "zoom", compare: "", arm: "", pipeline: "", sort: "agreement", '
-        "descending: true, selected: null };" in page
+        'axes: "zoom", compare: "", arm: "", pipeline: "", level: "", '
+        'sort: "agreement", descending: true, selected: null };' in page
     )
     assert 'const DEFAULT_POLICY = "answer-always";' in page
     assert "VIEW.selected = sortedRows()[0].id;" in page
@@ -675,3 +675,16 @@ def test_the_filters_dim_what_is_outside_an_arm_or_a_pipeline():
     assert 'if (filterActive() && !matchesFilter(row)) tr.classList.add("dimmed");' in page
     # An arm narrows the pipeline list and clears a pipeline outside it.
     assert 'armOf(VIEW.pipeline) !== VIEW.arm) VIEW.pipeline = "";' in page
+
+
+def test_the_page_scores_at_a_cause_grouping_and_shows_each_runs_levels(summary):
+    # A label space without groupings carries no levels, and the page then shows neither part.
+    assert summary["runs"][0]["results"][0]["levels"] == []
+    page = PAGE.read_text(encoding="utf-8")
+    assert 'picker("Cause grouping", GROUPING_TIP, "cause-grouping"' in page
+    assert "if (!levels.length) return null;" in page
+    assert "return level ? level[VIEW.records] : null;" in page
+    assert 'section("By cause grouping"' in page and "Table 3.6" in page
+    assert "H1 and H5, and the target area against P3, are decided on the 34 causes" in page
+    for column in ('key: "top5"', 'key: "kappa"', 'key: "f1_weighted"'):
+        assert column in page

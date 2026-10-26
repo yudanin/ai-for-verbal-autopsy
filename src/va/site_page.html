@@ -48,6 +48,7 @@ tr.dimmed { opacity: .4; }
 .scatter .arrow { stroke: var(--fg); stroke-width: 1.4; opacity: .6; }
 .scatter .arrowhead { fill: var(--fg); }
 .compare-caption { font-size: 14px; margin: 6px 0; }
+.level-note { margin: 4px 0 8px; }
 .scatter .hit:focus { outline: none; }
 /* Only the point under the pointer or with keyboard focus: the rule names the point's own group,
    not every group around it (all points sit inside the chart's group). */
@@ -279,6 +280,16 @@ const RESULT_TIPS = {
   "CSMF accuracy (natural)": "The same closeness, on the records' own cause mix. Descriptive only: the folds are stratified, so any model whose average prediction matches the training cause frequencies scores near 1.000 here whether or not it reads a single record. A high value is not evidence.",
   "CCCSMF (natural)": "The natural-composition CSMF accuracy after the same chance correction.",
   "CCC (causes)": "Chance-corrected concordance: the per-cause hit rates, each corrected for chance, averaged over the causes with at least 10 answered records. The number of such causes is in brackets. It is conditional on answering.",
+  "Top-5": "Top-5 agreement (as Chen et al. 2025 report it): the share of records whose physician cause is among the model's five most probable causes. A cause at probability 0 never counts; tied causes count at their expected value, so a failed answer (a uniform vector) scores 5 in 34. Left blank at a grouping level of five groups or fewer, where it would be 1 by construction.",
+  "PCCC(1)": "Partial chance-corrected concordance with k = 1 (Murray et al. 2011, used by Wen et al. 2026): agreement corrected for the 1-in-N chance of naming the right cause at random. Unlike CCC, it is over records, not averaged over causes.",
+  "Kappa (κ)": "Cohen's kappa: agreement corrected for the chance agreement of the two cause mixes, the physician's and the model's. Common in verbal autopsy agreement studies. An abstention is no cause.",
+  "Precision (w)": "Per-cause precision on the assigned top causes, weighted by how many records have each physician cause (as Chu 2025 reports).",
+  "Recall (w)": "Per-cause recall on the assigned top causes, weighted by how many records have each physician cause. Equal to agreement when nothing abstains.",
+  "F1 (weighted)": "Per-cause F1 (the harmonic mean of precision and recall) on the assigned top causes, weighted by how many records have each physician cause, as Chu 2025 reports it.",
+  "F1 (macro)": "Per-cause F1, averaged over the causes without weights, so a rare cause counts as much as a common one.",
+  "Chance": "The chance level CCCSMF subtracts: 0.632 for the 34 causes (the literature's constant), and the same quantity simulated for a grouped level, which is higher for fewer groups. Without it, a grouped level would look better merely for having fewer, larger groups.",
+  "Level": "The cause list the row is scored at: the 34 PHMRC causes, or a grouping of them. A grouped row sums each record's probabilities over each group's causes; the models were trained on the 34 causes, not retrained per level (Chu 2025 retrained hers).",
+  "Groups": "How many causes or groups the level has.",
   "ECE": "Expected calibration error: the gap between the probability the model states for its top cause and how often that cause is right. Lower is better. The 0.4 cutoff only means something if this is small.",
 };
 const LLM_TIPS = {
@@ -482,6 +493,9 @@ const OVERVIEW_COLUMNS = [
   { key: "coverage", label: "Coverage" },
   { key: "csmf_shown", label: "CSMF accuracy" },
   { key: "cccsmf_shown", label: "CCCSMF" },
+  { key: "top5", label: "Top-5" },
+  { key: "kappa", label: "Kappa (κ)" },
+  { key: "f1_weighted", label: "F1 (weighted)" },
   { key: "ece", label: "ECE", lowerIsBetter: true },
 ];
 const OVERVIEW_TIPS = {
@@ -495,6 +509,9 @@ const OVERVIEW_TIPS = {
   "Coverage": RESULT_TIPS["Coverage"],
   "CSMF accuracy": RESULT_TIPS["CSMF accuracy"],
   "CCCSMF": RESULT_TIPS["CCCSMF"],
+  "Top-5": RESULT_TIPS["Top-5"],
+  "Kappa (κ)": RESULT_TIPS["Kappa (κ)"],
+  "F1 (weighted)": RESULT_TIPS["F1 (weighted)"],
   "ECE": RESULT_TIPS["ECE"],
 };
 const SCORING_TIP = "The rule for scoring the predictions. The predictions are the same under both rules; only the rule for reporting them differs.\n\nanswer-always: the model always names its top cause, so Coverage is 1.000. The hypotheses are decided on this rule.\n\nanchor-0.4: the model answers only when its top cause reaches a probability of 0.4 and abstains below it, as the anchor study does. An abstention counts as a disagreement in Agreement, and Coverage is the share of records the model answered.";
@@ -512,7 +529,7 @@ const CSMF_FORMULA_TIP = "Which CSMF accuracy and CCCSMF the table shows. Both u
   + "\n\nResampled (ours, the default): the records are reweighted to 500 random cause mixes, drawn from a flat Dirichlet, and the accuracy is averaged over them (Murray et al. 2011). Every cause weighs the same, rare or common, and a model that only reproduces the training cause mix scores poorly. H5 is decided on this figure."
   + "\n\nNatural (Chu 2025): the test records' own cause mix, scored once, as in Chu's thesis (one stratified 20% hold-out) and LA-VA (each held-out site). Use it to compare with published figures. On stratified folds it saturates: any classifier trained on the same mix scores near 1.000 without reading a record (P3 and P4.1 here), so a high value is not evidence of skill."
   + "\n\nAccuracy does not change with the switch: Chu's accuracy is the Agreement column, the share of records whose top cause is the physician's.";
-const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", axes: "zoom", compare: "", arm: "", pipeline: "", sort: "agreement", descending: true, selected: null };
+const VIEW = { policy: DEFAULT_POLICY, csmf: "resampled", records: "outer", axes: "zoom", compare: "", arm: "", pipeline: "", level: "", sort: "agreement", descending: true, selected: null };
 
 // A table row is one pipeline under one prompt version: a prompted pipeline gets a row for each
 // prompt it ran with, so v1 and v2 sit side by side. The row key is "<model id>|<prompt version>".
@@ -570,7 +587,7 @@ function overviewRows() {
     const result = run.results.find((r) => r.policy === VIEW.policy);
     const prompt = run.llm && run.llm.prompt ? run.llm.prompt.version : null;
     return { id: key, run, pipeline: base, method: methodOf(run, base, tagged ? id.slice(dash + 1) : null),
-      prompt, thinking: thinkingOf(run) || "n/a", decoding: decodingOf(run) || "n/a", scores: shownScores((result && result[VIEW.records]) || {}) };
+      prompt, thinking: thinkingOf(run) || "n/a", decoding: decodingOf(run) || "n/a", scores: shownScores((result && levelSet(result)) || {}) };
   });
 }
 
@@ -661,10 +678,15 @@ function drawOverview() {
         (value) => { VIEW.policy = value; drawOverview(); }),
       picker("CSMF formula", CSMF_FORMULA_TIP, "csmf-formula", Object.entries(CSMF_FORMULAS), VIEW.csmf,
         (value) => { VIEW.csmf = value; drawOverview(); }),
+      groupingPicker(),
       comparePicker(rows),
       filterPickers(rows),
       ...(SHOW_CONFIRMATION_SET ? [picker("Records", recordSetTip(), "record-set", Object.entries(RECORD_SETS),
         VIEW.records, (value) => { VIEW.records = value; drawOverview(); })] : [])),
+    VIEW.level ? el("p", { class: "note level-note" }, el("strong", {}, "Grouped level. "),
+      "Each record's probabilities are summed into the groups of the chosen level; the models were trained on the 34 causes, not retrained. "
+      + "H1 and H5, and the target area against P3, are decided on the 34 causes, so a grouped figure is never a test result, and the target area is not drawn. "
+      + "CCCSMF and the dotted line use the level's own chance level.") : null,
     scatterChart(rows),
     el("p", { class: "muted" }, "Click a row to see the run. Click a column heading to sort. Each row is the newest run of that pipeline under that prompt."),
     el("div", { class: "scroll" }, el("table", { id: "pipelines" }, el("thead", {}, head), el("tbody", {}, body))),
@@ -939,6 +961,44 @@ function filterPickers(rows) {
 }
 const FILTER_TIP = "Dim every point in the chart and every row in the table outside the chosen arm or pipeline; nothing is hidden. A pipeline is its id: every run of it matches, each model, prompt and combiner. Choosing an arm narrows the pipeline list to that arm. Works alongside Compare.";
 
+// -- Cause-grouping levels (va.cause_groups; docs/decisions.md cause-groupings) ------------------
+// The set a row shows: the chosen records at the chosen level (the 34 causes when none).
+function levelSet(result) {
+  if (!VIEW.level) return result[VIEW.records];
+  const level = (result.levels || []).find((l) => l.key === VIEW.level);
+  return level ? level[VIEW.records] : null;
+}
+function groupingLevels() {
+  const run = DATA.runs.find((r) => r.results.some((s) => (s.levels || []).length));
+  return run ? run.results[0].levels.map((l) => [l.key, `${l.label}`]) : [];
+}
+const GROUPING_TIP = "The cause list the figures are scored at. 34 causes: PHMRC's adult list, on which H1 and H5 are decided. WHO 2022 VA cause categories (11 groups): the categories VAs-01 to VAs-12 of the WHO verbal autopsy cause list (WHO 2022 instrument, Annex Table A1.1). Chu 2025 Level 3 (5 groups): HIV and pulmonary TB, other infections, non-communicable causes, injuries and maternal conditions (Chu 2025, Appendix A.2). A grouped level sums each record's probabilities over each group's causes, as in Chu's Table 3.6, except that our models were not retrained per level.";
+function groupingPicker() {
+  const levels = groupingLevels();
+  if (!levels.length) return null;
+  return picker("Cause grouping", GROUPING_TIP, "cause-grouping", [["", "34 causes (PHMRC)"], ...levels], VIEW.level,
+    (value) => { VIEW.level = value; drawOverview(); });
+}
+// Per run: every level in both scoring rules, on the pooled outer folds, as Chu's Table 3.6.
+function byGrouping(run) {
+  const headers = ["Level", "Groups", "Scoring", "Agreement", "Kappa (κ)", "PCCC(1)", "Top-5",
+    "Precision (w)", "Recall (w)", "F1 (weighted)", "F1 (macro)", "CSMF accuracy", "CCCSMF", "Chance", "CSMF accuracy (natural)"];
+  const rows = [];
+  const cells = (label, groups, policy, m) => [label, groups, policy, fmt(m.agreement), fmt(m.kappa), fmt(m.pccc1), fmt(m.top5),
+    fmt(m.precision_weighted), fmt(m.recall_weighted), fmt(m.f1_weighted), fmt(m.f1_macro),
+    fmt(m.csmf_accuracy_resampled), fmt(m.cccsmf_resampled), fmt(m.csmf_chance), fmt(m.csmf_accuracy)];
+  for (const result of run.results) {
+    if (result.outer) rows.push(cells("34 causes (PHMRC)", run.label_space.causes, result.policy, result.outer));
+    for (const level of result.levels || []) {
+      if (level.outer) rows.push(cells(level.label, level.groups, result.policy, level.outer));
+    }
+  }
+  if (!rows.some((r) => r[0] !== "34 causes (PHMRC)")) return null;
+  return section("By cause grouping",
+    el("p", { class: "muted" }, "Pooled outer folds, at each level of the cause list, as in Chu (2025, Table 3.6). A grouped level sums each record's probabilities over each group's causes; the model was trained on the 34 causes, not retrained per level. CCCSMF is corrected against each level's own chance. H1 and H5 are decided on the 34 causes."),
+    table(headers, rows, new Set([1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]), RESULT_TIPS));
+}
+
 function scatterChart(rows) {
   const csmfLabel = VIEW.csmf === "natural" ? "CSMF accuracy (natural)" : "CSMF accuracy (resampled)";
   const points = rows.filter((r) => r.scores.agreement != null && r.scores.csmf_shown != null);
@@ -950,7 +1010,9 @@ function scatterChart(rows) {
   // Zoomed to the data by default; "0 – 1" shows both measures on their whole scale.
   const full = VIEW.axes === "full";
   const [x0, x1, xs] = full ? [0, 1, 0.1] : niceDomain(points.map((p) => p.scores.agreement));
-  const [y0, y1, ys] = full ? [0, 1, 0.1] : niceDomain([...points.map((p) => p.scores.csmf_shown), CHANCE_CSMF]);
+  // A grouped level has its own, higher chance level (va.metrics.csmf.chance_csmf_accuracy).
+  const chance = VIEW.level ? (points.find((p) => p.scores.csmf_chance)?.scores.csmf_chance ?? CHANCE_CSMF) : CHANCE_CSMF;
+  const [y0, y1, ys] = full ? [0, 1, 0.1] : niceDomain([...points.map((p) => p.scores.csmf_shown), chance]);
   const X = (v) => m.left + ((v - x0) / (x1 - x0)) * (width - m.left - m.right);
   const Y = (v) => height - m.bottom - ((v - y0) / (y1 - y0)) * (height - m.top - m.bottom);
   const g = svg("g");
@@ -967,14 +1029,15 @@ function scatterChart(rows) {
       transform: `rotate(-90 12 ${(m.top + height - m.bottom) / 2})` }, csmfLabel));
   // Chance: the expected CSMF accuracy of random allocation (Flaxman et al. 2015), the constant
   // CCCSMF subtracts. Dotted, so it never reads as P3's dashed lines.
-  g.append(svg("line", { class: "chance", x1: m.left, x2: width - m.right, y1: Y(CHANCE_CSMF), y2: Y(CHANCE_CSMF) }),
+  g.append(svg("line", { class: "chance", x1: m.left, x2: width - m.right, y1: Y(chance), y2: Y(chance) }),
     // On the whole scale P3's dashed line sits just above the dotted one, so the label goes below.
-    svg("text", { class: "chance-label", x: m.left + 6, y: Y(CHANCE_CSMF) + (full ? 13 : -5) }, `Random allocation, ${CHANCE_CSMF}`));
+    svg("text", { class: "chance-label", x: m.left + 6, y: Y(chance) + (full ? 13 : -5) }, `Random allocation, ${Number(chance.toFixed(3))}`));
   // The structured comparator's two values, as dashed lines: top right of both beats P3 on both.
   const p3 = points.find((p) => p.pipeline === "P3");
   // The H1/H5 target: at least 3 points above P3's agreement and no more than 5 points below its
-  // CSMF accuracy. Only under the resampled formula, the one H5 is decided on.
-  if (p3 && VIEW.csmf === "resampled") {
+  // CSMF accuracy. Only under the resampled formula, the one H5 is decided on, and only on the
+  // 34 causes, the level H1 and H5 are defined on.
+  if (p3 && VIEW.csmf === "resampled" && !VIEW.level) {
     const ax = p3.scores.agreement + 0.03, cy = p3.scores.csmf_shown - 0.05;
     if (ax < x1 && cy < y1) {
       const left = X(Math.max(ax, x0)), top = Y(y1);
@@ -1025,7 +1088,7 @@ function scatterChart(rows) {
   const boxes = points.map((p) => (p.id === VIEW.selected
     ? { x: X(p.scores.agreement) - 14, y: Y(p.scores.csmf_shown) - 14, w: 28, h: 28 }
     : { x: X(p.scores.agreement) - 8, y: Y(p.scores.csmf_shown) - 8, w: 16, h: 16 }));
-  boxes.push({ x: m.left + 4, y: Y(CHANCE_CSMF) + (full ? 1 : -17), w: 150, h: 14 });
+  boxes.push({ x: m.left + 4, y: Y(chance) + (full ? 1 : -17), w: 150, h: 14 });
   const overlaps = (b) => boxes.some((o) => b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h);
   const labels = [];
   for (const p of points.filter((q) => labelled.has(q.id))) {
@@ -1075,7 +1138,9 @@ function scatterChart(rows) {
       s.append(shapeMark(INPUT_GROUPS[group].shape, 7, 7, 4.5, { fill: `var(--s-${group})` })); return s; })(),
     INPUT_GROUPS[group].label)),
     p3 ? el("span", {}, "Dashed lines: P3, the structured comparator") : null,
-    el("span", {}, "Dotted line: random allocation", info(VIEW.csmf === "natural"
+    el("span", {}, "Dotted line: random allocation", info(VIEW.level
+      ? `${Number(chance.toFixed(3))} is the expected CSMF accuracy of random allocation among this level's groups against a randomly drawn group mix, simulated the way Flaxman et al. (2015) define 0.632 for many causes; it is higher for fewer groups, and it is the chance level this level's CCCSMF subtracts.`
+      : VIEW.csmf === "natural"
       ? "0.632 is the expected CSMF accuracy of random allocation against a randomly drawn cause mix (Flaxman et al. 2015), the constant CCCSMF subtracts. The natural formula tests against PHMRC's one actual cause mix, where a random guess would score a somewhat different value; the line shows the convention the literature reports against."
       : "0.632 is the expected CSMF accuracy of random allocation against a randomly drawn cause mix (Flaxman et al. 2015), the constant CCCSMF subtracts. The resampled formula tests against randomly drawn cause mixes, so the line is its chance level.")));
   const defs = svg("defs", {}, svg("marker", { id: "arrowhead", viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -1170,7 +1235,7 @@ function render() {
     parts.push(el("div", { class: "banner", role: "note" },
       "Stand-in data (format twin): a plumbing check. These numbers are not results and must never be reported."));
   }
-  parts.push(metadata(run), results(run));
+  parts.push(metadata(run), results(run), byGrouping(run));
   if (run.engine) parts.push(engineRecord(run));
   if (run.llm) parts.push(promptedModel(run), recordsSection(run));
   if (run.finetune) parts.push(finetunedModel(run));

@@ -39,6 +39,40 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `metrics-extended` — Top-5, PCCC(1), precision/recall/F1 and Cohen's kappa are reported beside agreement
+
+**2026-10-25.** Michael's decision. So our figures can be read against Chu (2025), Chen et al.
+(2025, LA-VA) and Wen et al. (2026, CA-VA), every run is also scored on Top-5 agreement, PCCC(1)
+(Murray et al. 2011), per-cause precision, recall and F1 (weighted, macro and micro) and Cohen's
+kappa, all from the stored predictions, with no re-run. Definitions: `va.metrics.classification`.
+Two rules are ours: a cause at probability 0 is never a Top-5 hit, and tied causes count at their
+expected value, so a failed answer (a uniform vector) scores 5 in 34; an abstention under the 0.4
+cutoff is no cause. These are reported only. H1 and H5, the A6 rule and every choice stay on
+agreement and resampled CSMF accuracy. Shown in `va score` (summary line), the summary and the
+viewer (Top-5, kappa and weighted F1 columns; all of them in each run's "By cause grouping" table).
+P3 on the outer folds, answer-always: Top-5 0.817, PCCC(1) 0.471, kappa 0.459, weighted F1 0.463.
+
+### `cause-groupings` — each run is also scored at the WHO 2022 categories and Chu's Level 3
+
+**2026-10-25.** Michael's decision; he approved both mappings and left out GBD Level 4. Each
+record's probabilities are summed into groups and the grouped predictions scored like the 34
+causes, as in Chu (2025, Table 3.6), except that our models were trained on the 34 causes and are
+not retrained per level (Chu's were); reports say so. Levels for `phmrc_adult_gs34`
+(`va.cause_groups`):
+
+* **WHO 2022 VA cause categories**, 11 groups: VAs-01 to VAs-09 and VAs-12 of the WHO 2022 VA
+  instrument (Annex Table A1.1), plus "Other non-communicable diseases", which spans several WHO
+  chapters. Pneumonia goes to VAs-01, Acute Myocardial Infarction to VAs-04.
+* **Chu 2025 Level 3**, 5 groups: Chu's broad groups less "indeterminate", which PHMRC's
+  reference causes never are.
+
+CCCSMF at a grouped level subtracts that level's own chance level, simulated the way Flaxman et
+al. (2015) define 0.632 (0.647 for 11 groups, 0.660 for 5); the 34 causes keep 0.632. H1, H5 and
+the viewer's target area stay on the 34 causes; a grouped figure is never a test result. Shown in
+`va score --levels`, the summary (`levels` per result) and the viewer (a "Cause grouping" switch
+above the chart and a "By cause grouping" table per run). Outer agreement, answer-always: P3 0.487
+→ 0.623 (WHO) → 0.768 (Chu Level 3); P6.1.3 0.588 → 0.704 → 0.813.
+
 ### `p7-reopened` — P7 runs on PHMRC as two pairs: P1 or P2 with P5 on Claude
 
 **2026-10-24.** Michael's decision, reopening `p7-on-hold` to check its expectation (P7 at or
