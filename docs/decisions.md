@@ -39,6 +39,27 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `h1-claude-result` – all five Claude variants beat P3 by more than 3 points; H5 holds for all
+
+**2026-10-26.** Run on Michael's go-ahead: the separate, labelled test of
+`h1-claude-secondary-test`, added after the open-model results were known and not part of
+H1. Same procedure, margin, replicates, seed and Holm alpha as `h1-h5-result`, through
+`h1_claude_decision` and `h5_claude_decision` (`va.metrics.inference`), with Holm over the five
+Claude variants (`CLAUDE_FAMILY`). Same comparator pool; P3 picked in all five outer folds. No
+pipeline was re-run, and the holdout was not used.
+
+| Variant | Agreement vs P3 (97.5% interval) | H1 procedure | CSMF accuracy vs P3 (97.5% interval) | H5 |
+|---|---|---|---|---|
+| P6.1.1 | +7.4 (+5.8 to +8.9) | Superiority | +4.6 (+3.9 to +5.2) | Holds |
+| P6.1.2 | +9.7 (+8.1 to +11.2) | Superiority | +7.0 (+6.3 to +7.7) | Holds |
+| P6.1.3 | +10.2 (+8.6 to +11.7) | Superiority | +6.6 (+6.0 to +7.2) | Holds |
+| P6.2.1 | +5.9 (+4.2 to +7.6) | Superiority | +7.9 (+6.9 to +8.7) | Holds |
+| P6.2.2 | +6.4 (+4.8 to +8.1) | Superiority | +8.0 (+7.0 to +8.8) | Holds |
+
+Every Holm-adjusted p-value is 0.0005 (the 1/10,000 floor, times five). Report beside H1 as an
+added test, with the training-data caveat (`memorization-probes`). Log:
+`~/work/logs/h1-claude-decision-20261026-1124.log`.
+
 ### `h1-h5-result` – H1 is supported for learned fusion (P6.1.4) and ruled out for prompted fusion (P6.2.1); H5 holds for both
 
 **2026-10-26.** Run on Michael's go-ahead, on the stored pooled outer-fold predictions (4,519

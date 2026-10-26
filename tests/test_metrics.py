@@ -1484,3 +1484,28 @@ def test_the_ruled_out_rate_at_zero_effect_matches_the_documents():
         ruled_out += results["P6.1"].outcome is Outcome.RULED_OUT
 
     assert abs(ruled_out / studies - 0.19) < 3 * np.sqrt(0.19 * 0.81 / studies)
+
+
+def test_the_claude_test_is_h1s_procedure_over_its_own_five_member_family():
+    """h1_claude_decision and h5_claude_decision run H1's and H5's procedure, unchanged, over the
+    five hosted-model variants (docs/decisions.md, h1-claude-secondary-test): each member's
+    interval is the one H1 or H5 would give the same set, and Holm corrects over all five."""
+    from va.metrics import CLAUDE_FAMILY, MetricError, h1_claude_decision, h5_claude_decision
+
+    variants, comparator, truth = _decision_arms(id_format="r{i}")
+    sets = [variants["P6.1"], variants["P6.2"]]
+    claude = {name: sets[i % 2] for i, name in enumerate(CLAUDE_FAMILY)}
+    h1 = h1_decision(variants, comparator, truth, SPACE4)
+    h1c = h1_claude_decision(claude, _shuffled(comparator), truth, SPACE4)
+    h5 = h5_decision(variants, comparator, truth, SPACE4)
+    h5c = h5_claude_decision(claude, comparator, truth, SPACE4)
+    for i, name in enumerate(CLAUDE_FAMILY):
+        source = ("P6.1", "P6.2")[i % 2]
+        assert h1c[name].interval == h1[source].interval
+        assert h1c[name].p_value == h1[source].p_value
+        assert h1c[name].adjusted >= h1[source].adjusted  # five comparisons, not two
+        assert h5c[name].interval == h5[source].interval
+    with pytest.raises(MetricError, match="exactly the A6 variants"):
+        h1_claude_decision(variants, comparator, truth, SPACE4)
+    with pytest.raises(MetricError, match="exactly the A6 variants"):
+        h1_decision(claude, comparator, truth, SPACE4)

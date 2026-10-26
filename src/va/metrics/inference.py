@@ -78,6 +78,11 @@ H1_MARGIN = 0.03
 #: The H1 family: both A6 variants are primary, so Holm corrects over exactly these two.
 H1_FAMILY = ("P6.1", "P6.2")
 
+#: The hosted-model variants, tested with H1's procedure, margin and Holm correction as a
+#: separate, labelled test added after the open-model results were known (docs/decisions.md,
+#: ``h1-claude-secondary-test``). Holm corrects over these five, apart from H1's family.
+CLAUDE_FAMILY = ("P6.1.1", "P6.1.2", "P6.1.3", "P6.2.1", "P6.2.2")
+
 #: Level of the CSMF-difference interval H5 is decided on. Two-sided, so its lower bound is a
 #: one-sided 0.0125 test. Each primary A6 variant is tested on its own: H5 is a constraint on
 #: each variant, not a claim across them, so it carries no multiplicity correction.
@@ -345,16 +350,52 @@ def h1_decision(
     sensitivity analysis needs its own, separately named function.
     """
     _check_family(predictions, "H1")
-    ids, arms = _decision_sets({**predictions, "comparator": comparator}, truth, label_space, "H1")
+    scores, comparator_scores = _agreement_scores(predictions, comparator, truth, label_space, "H1")
+    return _h1_decision_scores(
+        scores, comparator_scores, n_bootstrap=N_BOOTSTRAP, seed=BOOTSTRAP_SEED
+    )
+
+
+def h1_claude_decision(
+    predictions: Mapping[str, PredictionSet],
+    comparator: PredictionSet,
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
+) -> dict[str, H1Result]:
+    """H1's decision for the hosted-model variants: a separate, labelled test.
+
+    The same checks, alignment, replicates, seed, margin, level and Holm alpha as
+    :func:`h1_decision`, over :data:`CLAUDE_FAMILY` instead of :data:`H1_FAMILY`
+    (docs/decisions.md, ``h1-claude-secondary-test``). It is not part of the pre-registered
+    family, and its verdicts are reported beside H1, never as H1.
+    """
+    _check_family(predictions, "the Claude test", CLAUDE_FAMILY)
+    scores, comparator_scores = _agreement_scores(
+        predictions, comparator, truth, label_space, "the Claude test"
+    )
+    return _family_decision_scores(
+        scores, comparator_scores, CLAUDE_FAMILY, n_bootstrap=N_BOOTSTRAP, seed=BOOTSTRAP_SEED
+    )
+
+
+def _agreement_scores(
+    predictions: Mapping[str, PredictionSet],
+    comparator: PredictionSet,
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
+    hypothesis: str,
+) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Per-record agreement, 1.0 or 0.0, for each variant and the comparator, in sorted
+    record-id order."""
+    ids, arms = _decision_sets(
+        {**predictions, "comparator": comparator}, truth, label_space, hypothesis
+    )
     reference = np.array([truth[r] for r in ids], dtype=object)
     scores = {
         name: (np.array(arm.top_cause(label_space), dtype=object) == reference).astype(np.float64)
         for name, arm in arms.items()
     }
-    comparator_scores = scores.pop("comparator")
-    return _h1_decision_scores(
-        scores, comparator_scores, n_bootstrap=N_BOOTSTRAP, seed=BOOTSTRAP_SEED
-    )
+    return scores, scores.pop("comparator")
 
 
 @dataclass(frozen=True)
@@ -387,9 +428,36 @@ def h5_decision(
     configuration exactly 5 points below.
     """
     _check_family(predictions, "H5")
-    _, arms = _decision_sets({**predictions, "comparator": comparator}, truth, label_space, "H5")
+    return _h5_results(predictions, comparator, truth, label_space, H1_FAMILY, "H5")
+
+
+def h5_claude_decision(
+    predictions: Mapping[str, PredictionSet],
+    comparator: PredictionSet,
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
+) -> dict[str, H5Result]:
+    """H5's decision for the hosted-model variants, as :func:`h5_decision` over
+    :data:`CLAUDE_FAMILY` (docs/decisions.md, ``h1-claude-secondary-test``)."""
+    _check_family(predictions, "the Claude H5 test", CLAUDE_FAMILY)
+    return _h5_results(
+        predictions, comparator, truth, label_space, CLAUDE_FAMILY, "the Claude H5 test"
+    )
+
+
+def _h5_results(
+    predictions: Mapping[str, PredictionSet],
+    comparator: PredictionSet,
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
+    family: tuple[str, ...],
+    hypothesis: str,
+) -> dict[str, H5Result]:
+    _, arms = _decision_sets(
+        {**predictions, "comparator": comparator}, truth, label_space, hypothesis
+    )
     results = {}
-    for name in H1_FAMILY:
+    for name in family:
         interval = paired_csmf_difference(
             arms[name],
             arms["comparator"],
@@ -407,10 +475,12 @@ def h5_decision(
     return results
 
 
-def _check_family(predictions: Mapping[str, object], hypothesis: str) -> None:
-    if set(predictions) != set(H1_FAMILY):
+def _check_family(
+    predictions: Mapping[str, object], hypothesis: str, family: tuple[str, ...] = H1_FAMILY
+) -> None:
+    if set(predictions) != set(family):
         raise MetricError(
-            f"{hypothesis} is decided for exactly the A6 variants {list(H1_FAMILY)}; got "
+            f"{hypothesis} is decided for exactly the A6 variants {list(family)}; got "
             f"{sorted(predictions)}. Any other family would move the decision."
         )
 
@@ -509,6 +579,21 @@ def _h1_decision_scores(
             f"the H1 family is exactly {list(H1_FAMILY)}; got {sorted(variant_scores)}. "
             "Testing any other family would move Holm's bars."
         )
+    return _family_decision_scores(
+        variant_scores, comparator_scores, H1_FAMILY, n_bootstrap=n_bootstrap, seed=seed
+    )
+
+
+def _family_decision_scores(
+    variant_scores: Mapping[str, Sequence[float]],
+    comparator_scores: Sequence[float],
+    family: tuple[str, ...],
+    *,
+    n_bootstrap: int,
+    seed: int,
+) -> dict[str, H1Result]:
+    """H1's procedure over a named family: intervals, p-values against the margin, Holm across
+    the family, and each member's three-way verdict."""
     for name, scores in [*variant_scores.items(), ("comparator", comparator_scores)]:
         if not np.isin(np.asarray(scores, dtype=np.float64), (0.0, 1.0)).all():
             raise MetricError(
@@ -535,7 +620,7 @@ def _h1_decision_scores(
             adjusted=corrected[name].adjusted,
             outcome=_h1_outcome(intervals[name], superior=corrected[name].rejected),
         )
-        for name in H1_FAMILY
+        for name in family
     }
 
 
