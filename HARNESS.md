@@ -369,6 +369,22 @@ and misstates the interval — which is the natural way to write it wrong. Repor
 an uninformative arm's CSMF accuracy averages about 0.632 over random true CSMFs (§5), so 5
 points near the top of the scale is a larger real difference than it looks.
 
+**H2–H4, the secondary family** (decision `h2-h4-tests`, 2026-11-04). Tested on P6.1.4, the H1
+model, on the same pooled outer-fold sets of the no-cutoff run:
+
+| | Difference | Records |
+|---|---|---|
+| H2 | top-1 agreement of P6.1.4 minus the H1 comparator | reference cause in Chu Level 3 "Non-communicable causes" |
+| H3 | the same | reference cause in "Injuries" |
+| H4 | ECE of P6.1.0-trained (the P6.1 combiner over P3 alone, trained families only) minus ECE of P6.1.4 | all |
+
+Margin **0**. Holm across the three at one-sided 0.025, on the share of paired replicates at or
+below 0; 97.5% intervals always reported; 10,000 replicates, seed 0, records sorted by id. Verdicts:
+**supported** (Holm rejects "difference ≤ 0"), **contradicted** (upper bound below 0),
+**inconclusive** otherwise. Whether each lower bound clears 3 points is reported, not tested.
+`secondary_decision()` (`va.metrics.inference`) fixes all of it; the guards it reports beside the
+verdicts are in `docs/decisions.md`.
+
 ## 6b. What a fit leaned on
 
 Every outer fold reports, beside its predictions, what the fit leaned on: grouped permutation

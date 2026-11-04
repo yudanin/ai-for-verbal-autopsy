@@ -2,7 +2,8 @@
 
 ``va hypotheses`` runs H1 and H5 (HARNESS.md §6) on the pooled outer folds, and, when asked, the
 separate, labelled test of the hosted-model variants (docs/decisions.md,
-``h1-claude-secondary-test``). With ``--save`` it writes the verdicts to
+``h1-claude-secondary-test``) and the secondary family H2–H4 with its descriptive pairs
+(``h2-h4-tests``, :mod:`va.metrics.secondary`). With ``--save`` it writes the verdicts to
 ``<results>/hypothesis_tests.json``; the run viewer's summary carries that file (:mod:`va.report`).
 The file holds aggregates only: differences, intervals, p-values and verdicts, with the model ids
 and config hashes they were computed from. Nothing is re-run and the holdout is never read.
@@ -38,8 +39,21 @@ from va.metrics.inference import (
     h5_claude_decision,
     h5_decision,
 )
+from va.metrics.secondary import (
+    GROUP_OF,
+    GROUPING,
+    REFERENCE_MARGIN,
+    SECONDARY_LEVEL,
+    SECONDARY_MARGIN,
+    SECONDARY_ONE_SIDED_ALPHA,
+    describe_pair,
+    secondary_decision,
+)
 from va.policy import ANSWER_ALWAYS
 from va.score import pick_comparators, pooled_comparator
+
+#: What a descriptive pair names in place of a stored model: the pooled H1 comparator.
+COMPARATOR = "comparator"
 
 #: Where a saved result lives, under the result store's root.
 HYPOTHESES_FILE = "hypothesis_tests.json"
@@ -55,22 +69,28 @@ def run_tests(
     label_space: LabelSpace,
     *,
     claude: Mapping[str, str] | None = None,
+    secondary: Mapping[str, str] | None = None,
+    pairs: Mapping[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Pick each fold's comparator, run H1 and H5 for ``family`` and, when ``claude`` is given,
-    the hosted-model test; return the record :func:`save` writes.
+    """Pick each fold's comparator, run H1 and H5 for ``family`` and, when given, the
+    hosted-model test (``claude``), the secondary family (``secondary``: ``tested`` and
+    ``control`` model ids) and its descriptive ``pairs`` (name to two model ids, either of which
+    may be :data:`COMPARATOR`); return the record :func:`save` writes.
 
-    ``runs`` maps every stored model id named in ``family``, ``claude`` and ``comparators`` to its
-    run, and ``configs`` maps each to its config hash.
+    ``runs`` maps every stored model id named in ``family``, ``claude``, ``secondary``, ``pairs``
+    and ``comparators`` to its run, and ``configs`` maps each to its config hash.
     """
     candidates = {model: runs[model] for model in comparators}
     picks = pick_comparators(candidates, truth, label_space)
     comparator = ANSWER_ALWAYS.apply(pooled_comparator(candidates, picks, label_space))
 
+    def pooled_one(model: str):
+        if model == COMPARATOR:
+            return comparator
+        return ANSWER_ALWAYS.apply(pool_outer(runs[model].outer, label_space))
+
     def pooled(members: Mapping[str, str]):
-        return {
-            name: ANSWER_ALWAYS.apply(pool_outer(runs[model].outer, label_space))
-            for name, model in members.items()
-        }
+        return {name: pooled_one(model) for name, model in members.items()}
 
     tests = [
         _test(
@@ -96,6 +116,50 @@ def run_tests(
             )
         )
     some_run = next(iter(runs.values()))
+    record_secondary = None
+    if secondary:
+        results = secondary_decision(
+            pooled_one(secondary["tested"]),
+            comparator,
+            pooled_one(secondary["control"]),
+            truth,
+            label_space,
+        )
+        record_secondary = {
+            "label": "Secondary: H2–H4, fixed before the comparisons were computed",
+            "tested": _named(secondary["tested"], configs),
+            "control": _named(secondary["control"], configs),
+            "settings": {
+                "margin": SECONDARY_MARGIN,
+                "level": SECONDARY_LEVEL,
+                "alpha": SECONDARY_ONE_SIDED_ALPHA,
+                "reference_margin": REFERENCE_MARGIN,
+                "grouping": GROUPING.key,
+                "groups": dict(GROUP_OF),
+            },
+            "results": [
+                {
+                    "hypothesis": r.name,
+                    "n": r.n,
+                    **_interval(r.interval),
+                    "p_value": r.p_value,
+                    "adjusted": r.adjusted,
+                    "outcome": str(r.outcome),
+                    "clears_reference": r.clears_reference,
+                    "guards": r.guards,
+                }
+                for r in results.values()
+            ],
+            "pairs": [
+                {
+                    "name": name,
+                    "a": _named(a, configs),
+                    "b": _named(b, configs),
+                    **describe_pair(pooled_one(a), pooled_one(b), truth, label_space),
+                }
+                for name, (a, b) in (pairs or {}).items()
+            ],
+        }
     return {
         "format": HYPOTHESES_FORMAT,
         "created_at": dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat(),
@@ -112,7 +176,12 @@ def run_tests(
         "comparator_pool": [{"model_id": m, "config_hash": configs[m]} for m in comparators],
         "comparator_picks": list(picks),
         "tests": tests,
+        **({"secondary": record_secondary} if record_secondary else {}),
     }
+
+
+def _named(model: str, configs: Mapping[str, str]) -> dict[str, str | None]:
+    return {"model_id": model, "config_hash": None if model == COMPARATOR else configs[model]}
 
 
 def _test(
@@ -179,6 +248,10 @@ def load(
         (directory.parent.parent.name, directory.parent.name) for directory in stored.values()
     }
     named = [*record["comparator_pool"], *(m for t in record["tests"] for m in t["members"])]
+    if secondary := record.get("secondary"):
+        named += [secondary["tested"], secondary["control"]]
+        named += [side for pair in secondary["pairs"] for side in (pair["a"], pair["b"])]
+    named = [entry for entry in named if entry["model_id"] != COMPARATOR]
     record["stale"] = any(
         (entry["model_id"].split("@", 1)[0], entry["config_hash"]) not in present for entry in named
     )
@@ -199,4 +272,26 @@ def describe(record: Mapping[str, Any]) -> list[str]:
                 f"({100 * h5['low']:+.1f} to {100 * h5['high']:+.1f}) "
                 f"{'holds' if h5['non_inferior'] else 'fails'}"
             )
+    if secondary := record.get("secondary"):
+        lines.append(
+            f"{secondary['label']}: {secondary['tested']['model_id']} "
+            f"(H4 control {secondary['control']['model_id']})"
+        )
+        for r in secondary["results"]:
+            unit = "ECE" if r["hypothesis"] == "H4" else "agreement"
+            lines.append(
+                f"  {r['hypothesis']} ({r['n']} records): {unit} {_span(r)} {r['outcome']}, "
+                f"adjusted p {r['adjusted']:.4f}; lower bound above "
+                f"{100 * secondary['settings']['reference_margin']:g} points: "
+                f"{'yes' if r['clears_reference'] else 'no'}"
+            )
+        for pair in secondary["pairs"]:
+            lines.append(
+                f"  {pair['name']} ({pair['a']['model_id']} vs {pair['b']['model_id']}): "
+                + "; ".join(f"{h} {_span(pair[h])}" for h in ("H2", "H3", "H4"))
+            )
     return lines
+
+
+def _span(r: Mapping[str, float]) -> str:
+    return f"{100 * r['estimate']:+.1f} ({100 * r['low']:+.1f} to {100 * r['high']:+.1f})"

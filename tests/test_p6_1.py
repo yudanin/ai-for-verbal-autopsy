@@ -109,6 +109,18 @@ def test_each_fit_reads_out_of_fold_inputs_and_predicts_from_the_matching_sets(d
     assert {g["group"] for g in run.explanations[0]["groups"]} <= {"PA", "PB"}
 
 
+def test_the_h4_control_combines_a_single_input(dataset, assignment):
+    # P6.1.0 is the combiner search over P3 alone (h2-h4-tests); no other option may have one.
+    a = _input(lambda: StageMarker(SPACE, model_id="PA"), dataset, assignment)
+    run = run_arm(
+        lambda: LearnedFusion(SPACE, name="P6.1.0", inputs=[a], candidates=()), dataset, assignment
+    )
+    assert run.model_id == "P6.1.0"
+    assert all(_top(s) == {SPACE.causes[MARK[Stage.OUTER]]} for s in run.outer)
+    # Restricted to the trained families, as H4 reads it, it still takes one input.
+    LearnedFusion(SPACE, name="P6.1.0-trained", inputs=[a], soft_vote=False)
+
+
 def test_inputs_that_would_break_the_arm_are_refused(dataset, assignment):
     a = _input(lambda: StageMarker(SPACE, model_id="PA"), dataset, assignment)
     conventional = _input(lambda: StageMarker(SPACE, model_id="P1"), dataset, assignment)
@@ -121,6 +133,8 @@ def test_inputs_that_would_break_the_arm_are_refused(dataset, assignment):
         LearnedFusion(SPACE, name="P6.1.1", inputs=[a], candidates=())
     with pytest.raises(PipelineError, match="named P6.1"):
         LearnedFusion(SPACE, name="P8", inputs=[a, a], candidates=())
+    with pytest.raises(PipelineError, match="at least one input"):
+        LearnedFusion(SPACE, name="P6.1.0", inputs=[], candidates=())
     other = replace(a, model_id="PB", run=replace(a.run, fold_scheme_hash="another"))
     with pytest.raises(PipelineError, match="different fold schemes"):
         LearnedFusion(SPACE, name="P6.1.1", inputs=[a, other], candidates=())
@@ -237,6 +251,12 @@ def test_a_run_restricted_to_one_family_keeps_that_familys_settings(tmp_path, ca
     bad = ["run", "p6.1", "--name", "P6.1.4", "--combiners", "mlp", *common]
     assert main(bad) == 1
     assert "is named <option>-mlp" in capsys.readouterr().err
+    # All four trained families, no soft voting: "-trained" (H4's control, h2-h4-tests).
+    trained = ["--combiners", "logistic", "random_forest", "xgboost", "mlp"]
+    assert main(["run", "p6.1", "--name", "P6.1.4-trained", *trained, *common]) == 0
+    [log_path] = results.glob("P6.1.4-trained/*/*/selection.json")
+    config = json.loads(log_path.read_text(encoding="utf-8"))["config"]
+    assert "soft_vote" not in config["families"] and len(config["families"]) == 4
 
 
 def test_p7_pairs_a_conventional_algorithm_with_another_arm(dataset, assignment):

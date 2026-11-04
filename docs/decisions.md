@@ -39,6 +39,79 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `h2-h4-result` – H2 supported; H3 and H4 inconclusive
+
+**2026-11-04.** Run once, as `h2-h4-tests` and its amendment fix it (`va hypotheses`, saved in
+`<results>/hypothesis_tests.json`; log `~/work/logs/va-hypotheses-h2-h4-*.log`). Tested model
+P6.1.4; comparator P3 in all five folds; H4 control P6.1.0-trained (config `c1ab2cbcb70102ec`;
+ridge in outer folds 0 and 2, random forest in 1 and 3, MLP in 4). H1, H5 and the Claude test were
+recomputed in the same run and are identical to `h1-h5-result` and `h1-claude-result`. Nothing was
+re-run for the test, and the holdout was not read.
+
+| | Records | Difference (97.5% interval), points | Holm-adjusted p | Verdict | Lower bound above 3 |
+|---|---:|---|---:|---|---|
+| H2 non-communicable causes | 2,499 | agreement +8.9 (+6.8 to +11.0) | 0.0003 | **Supported** | Yes |
+| H3 injuries | 694 | agreement +3.0 (−0.1 to +6.2) | 0.036 | Inconclusive | No |
+| H4 calibration | 4,519 | ECE +1.3 (−0.5 to +2.8) | 0.055 | Inconclusive | No |
+
+**Guards.** H2: NCD precision rose with sensitivity (0.425 to 0.484; sensitivity 0.434 to 0.523),
+and the assignment ratio moved from 1.02 to 1.08, so the gain is not bought by assigning NCDs more
+often. H3: injury precision 0.674 to 0.764 and F1 0.67 to 0.73, at an assignment ratio of 0.91
+(comparator 0.99). H4: ECE comparator 0.093, control 0.045, P6.1.4 0.032; Brier 0.674, 0.675,
+0.597.
+
+**What the control showed.** Against P3 itself, P6.1.4's ECE gain is +6.1 (+4.0 to +7.6), but the
+control alone gains +4.8 (+3.1 to +6.0): most of the calibration gain is stacking's, as the
+amendment expected, and the narrative's share (+1.3) is not shown to be above 0.
+
+**Descriptive pairs** (intervals only): P6.3 vs P3.3, H2 +10.2, H3 +6.1, H4 −1.5 (−3.3 to +0.2);
+P6.2.1 Gemma 4 v1 vs P3.2 Gemma 4, H2 +16.0, H3 +16.0, H4 +4.6; hosted P6.1.3 vs the comparator,
+H2 +12.9, H3 +5.2, H4 +6.7; hosted P6.2.2, H2 +10.8, H3 −1.4 (−5.6 to +2.6), H4 +3.8. The control
+against the comparator: H2 +0.4, H3 −2.6 (−4.8 to −0.6).
+
+Report with the disclosure `h2-h4-tests` requires: every run's ECE was visible in the viewer before
+the test was fixed. H3 and H4 are inconclusive, not null: H3 had about 7 points of power at 694
+records.
+
+### `h2-h4-tests` – H2, H3 and H4 are one secondary family: margin 0, Holm at one-sided 0.025, H4 against a stacking control
+
+**2026-11-04.** Michael's decision, on the proposal of the same day. Fixed before any H2–H4
+comparison was computed. One exception, to be stated with the results: the run viewer has shown
+every run's ECE, and agreement at the grouped levels, since 2026-10-25 (`cause-groupings`), so
+H4's raw inputs were visible before this test was fixed. The per-group agreement H2 and H3 test
+had not been computed.
+
+| Item | Decision |
+|---|---|
+| Tested model | P6.1.4, the H1 model |
+| Records | The pooled outer folds of the no-cutoff run, 4,519 development records; the holdout is not read (it is read once in Week 14, with H1, as confirmation only) |
+| H2 | Top-1 agreement at the 34 causes on the records whose reference cause is in Chu 2025 Level 3 "Non-communicable causes" (18 causes, 2,499 records): P6.1.4 minus the H1 comparator |
+| H3 | The same on "Injuries" (9 causes, = WHO 2022 VAs-12; 694 records) |
+| H4 | ECE (`metrics/calibration.py`: top-label, 10 bins) on all records: ECE of the control **P6.1.0** minus ECE of P6.1.4, so positive means better calibrated with the narrative |
+| P6.1.0 | The P6.1 combiner search with P3 as its only input. P6.1.4's combiner is fitted by log loss, which recalibrates probabilities with or without a narrative input (post-hoc recalibration; Niculescu-Mizil and Caruana 2005), so P6.1.4 against P3 cannot tell the narrative's effect from stacking's. P6.1.0 and P6.1.4 share the search, folds and selection rule and differ only in the narrative inputs |
+| Margin | **0.** The scope says "improve" with no size. At these sizes a margin of 0 still needs a real difference: the smallest that can pass is about 2.5–3 points for H2 and 4.5–5.5 for H3 (35% discordance assumed). A 3-point margin would need a true effect of about 7 points for H2 and 10 for H3 at 80% power |
+| Reported, not tested | Whether each 97.5% lower bound is above 3 points (H1's margin), so readers see "better" and "better by an H1-sized amount" |
+| Family | H2, H3, H4. Holm at one-sided 0.025 on the share of paired replicates at or below 0 |
+| Verdicts | Supported (Holm rejects "difference ≤ 0"); contradicted (97.5% upper bound below 0); inconclusive otherwise, reported with its interval, not as a null |
+| Bootstrap | Paired over records (within the group's records for H2 and H3), 10,000 replicates, seed 0, records sorted by id; ECE recomputed on every resample |
+| Guards, reported | H2 and H3: the group's precision and F1, and its assignment ratio (share assigned to the group over share whose reference is in it; Nabukalu et al. 2026's "under-assigns"). H4: MCE and the multi-class Brier score. P6.1.4 against the comparator for H4, and P6.1.0 for H2 and H3 |
+| Descriptive pairs | P6.3 vs P3.3 and P6.2.1 (Gemma 4, prompt v1) vs P3.2 (Gemma 4): the narrative added to the same kind of model. P6.1.3 and P6.2.2 on Claude against the comparator, labelled hosted. Intervals only, no verdict |
+
+The proposal and its reasoning were in `docs/h2-h4-proposal.md`; the operative rules are in
+`HARNESS.md` §6.
+
+**Amendment, 2026-11-04, before any H2–H4 figure was computed** (Michael's decision). P6.1.0 as
+first run (config `deae5760a9ba4e96`) chose soft voting in outer folds 0–3 and an MLP in fold 4.
+With one input, soft voting is that input unchanged, so in four folds the control was P3 itself
+and recalibrated nothing, while P6.1.4 used a fitted combiner (ridge in four folds, XGBoost in
+one). H4 against it would still mix the narrative's effect with stacking's. The control is
+therefore **P6.1.0-trained**: the same search over P3 alone, restricted to the four trained
+families (`--combiners logistic random_forest xgboost mlp`), chosen by the A6 rule. Dropping soft
+voting removes no real combiner when there is one input. The first P6.1.0 run stays in the store
+and is not used. Re-running P6.1.4 was considered and rejected: it is deterministic, so it would
+reproduce the same predictions, and changing its combiner rule would change the tested model
+away from the H1 model. Only P6.1.0's selection-fold agreement and CSMF accuracy had been seen.
+
 ### `h1-claude-result` – all five Claude variants beat P3 by more than 3 points; H5 holds for all
 
 **2026-10-26.** Run on Michael's go-ahead: the separate, labelled test of

@@ -2,7 +2,11 @@
 
 P6.1 reads no record. It reads other arms' stored predictions — each input's probability vector
 over the causes, concatenated in input order — and learns how to combine them. Four options are
-named P6.1.1 to P6.1.4; each is this arm with a different list of inputs.
+named P6.1.1 to P6.1.4; each is this arm with a different list of inputs. P6.1.0 is the H4
+control (docs/decisions.md ``h2-h4-tests``): the same combiner search over P3 alone, so that
+P6.1.4 against it shows what the narrative inputs add beyond stacking's own recalibration. H4
+reads it restricted to the trained families (P6.1.0-trained): over one input, soft voting is
+that input unchanged.
 
 **Where the numbers come from** (HARNESS.md §2):
 
@@ -84,6 +88,10 @@ FUSION_PREFIXES = ("P6.1", "P7")
 NAME_PATTERN = re.compile(r"^P6\.1(\.\d+)?(-[a-z_]+)?$")
 #: What P7 is called: P7 or one of its numbered options (``P7.1``), with the same family suffix.
 P7_NAME_PATTERN = re.compile(r"^P7(\.\d+)?(-[a-z_]+)?$")
+
+#: The one option that may have a single input: H4's control, the combiner search over P3 alone
+#: (``h2-h4-tests``).
+CONTROL_NAME = "P6.1.0"
 
 #: What the combiner reads, for the configuration and the card.
 FEATURES = "each input's probability vector over the causes, concatenated in input order"
@@ -454,8 +462,13 @@ def _check_inputs(
     allow_conventional: bool = False,
     require_conventional: bool = False,
 ) -> None:
-    if len(inputs) < 2:
-        raise PipelineError(f"{name} combines at least two inputs; got {len(inputs)}")
+    # The control, also when restricted to some combiner families (P6.1.0-trained).
+    minimum = 1 if name.split("-", 1)[0] == CONTROL_NAME else 2
+    if len(inputs) < minimum:
+        raise PipelineError(
+            f"{name} combines at least {'one input' if minimum == 1 else 'two inputs'}; got "
+            f"{len(inputs)}"
+        )
     names = [item.model_id for item in inputs]
     if len(set(names)) != len(names):
         raise PipelineError(f"{name} was given the same input twice: {names}")

@@ -84,3 +84,54 @@ def test_the_page_shows_the_saved_tests_above_the_pipelines():
     )
     assert "Nothing was re-run for the tests; the holdout was not used." in page
     assert "run va hypotheses again before reporting them" in page
+
+
+def _with_secondary(record, control_config="c0"):
+    interval = {"estimate": 0.04, "low": 0.02, "high": 0.06, "level": 0.975}
+    result = {
+        **interval,
+        "n": 2499,
+        "p_value": 0.0001,
+        "adjusted": 0.0003,
+        "outcome": "supported",
+        "clears_reference": False,
+        "guards": {"tested": {"sensitivity": 0.5}},
+    }
+    return {
+        **record,
+        "secondary": {
+            "label": "Secondary: H2–H4",
+            "tested": {"model_id": "P6.1.4", "config_hash": "c1"},
+            "control": {"model_id": "P6.1.0", "config_hash": control_config},
+            "settings": {"margin": 0.0, "level": 0.975, "alpha": 0.025, "reference_margin": 0.03},
+            "results": [{**result, "hypothesis": h} for h in ("H2", "H3", "H4")],
+            "pairs": [
+                {
+                    "name": "fine-tuned",
+                    "a": {"model_id": "P6.3", "config_hash": "c6"},
+                    "b": {"model_id": "comparator", "config_hash": None},
+                    **{h: {**interval, "n": 10} for h in ("H2", "H3", "H4")},
+                }
+            ],
+        },
+    }
+
+
+def test_the_secondary_family_is_printed_and_its_runs_are_checked_for_staleness(tmp_path):
+    record = _with_secondary(_record())
+    lines = describe(record)
+    h2 = "  H2 (2499 records): agreement +4.0 (+2.0 to +6.0) supported"
+    assert any(line.startswith(h2) for line in lines)
+    assert any("H4 (2499 records): ECE" in line for line in lines)
+    assert any(line.startswith("  fine-tuned (P6.3 vs comparator): H2 +4.0") for line in lines)
+    save(tmp_path, record)
+    stored = _store(tmp_path, ("P6.1.4", "c1"), ("P3", "p3"), ("P6.1.0", "c0"), ("P6.3", "c6"))
+    assert load(tmp_path, "abc", stored)["stale"] is False
+    save(tmp_path, _with_secondary(_record(), control_config="old"))
+    assert load(tmp_path, "abc", stored)["stale"] is True
+
+
+def test_the_page_shows_the_secondary_family_after_the_h1_tests():
+    page = PAGE.read_text(encoding="utf-8")
+    assert "...blocks, ...secondaryBlocks(record.secondary));" in page
+    assert "The run viewer showed every run's ECE before this test was fixed." in page

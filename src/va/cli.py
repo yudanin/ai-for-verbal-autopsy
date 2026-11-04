@@ -264,8 +264,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     hyp = sub.add_parser(
         "hypotheses",
-        help="run H1 and H5 (and the separate Claude test) on stored predictions; prints the "
-        "verdicts only, never a holdout figure",
+        help="run H1 and H5 (and the separate Claude test, and H2-H4) on stored predictions; "
+        "prints the verdicts only, never a holdout figure",
     )
     hyp.add_argument("--data", required=True, help="the data file")
     hyp.add_argument("--label-space", required=True, help="label space id")
@@ -287,6 +287,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="NAME=MODEL",
         help="a hosted-model variant for the separate test (docs/decisions.md, "
         "h1-claude-secondary-test): P6.1.1, P6.1.2, P6.1.3, P6.2.1 and P6.2.2",
+    )
+    hyp.add_argument(
+        "--secondary",
+        action="append",
+        default=[],
+        metavar="ROLE=MODEL",
+        help="the secondary family H2-H4 (docs/decisions.md, h2-h4-tests): tested=<id> (P6.1.4) "
+        "and control=<id> (P6.1.0-trained)",
+    )
+    hyp.add_argument(
+        "--pair",
+        action="append",
+        default=[],
+        metavar="NAME=MODEL,MODEL",
+        help="a descriptive pair for H2-H4, intervals only; either model may be 'comparator'",
     )
     hyp.add_argument(
         "--comparator",
@@ -482,13 +497,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     p6_1 = run_sub.add_parser(
         "p6.1",
-        help="P6.1: learned fusion of stored arms' out-of-fold predictions (P6.1.1 to P6.1.4)",
+        help="P6.1: learned fusion of stored arms' out-of-fold predictions (P6.1.1 to P6.1.5, and "
+        "P6.1.0, H4's control over P3 alone)",
     )
     p6_1.add_argument(
         "--name",
         required=True,
-        help="the option's pipeline id: P6.1.1, P6.1.2, P6.1.3, P6.1.4; with --combiners, add the "
-        "family as a suffix (P6.1.4-xgboost)",
+        help="the option's pipeline id: P6.1.1 to P6.1.5, or P6.1.0 (one input); with "
+        "--combiners, add the family as a suffix (P6.1.4-xgboost)",
     )
     p6_1.add_argument(
         "--combiners",
@@ -1216,14 +1232,31 @@ def _hypotheses(args: argparse.Namespace) -> int:
         return 2
     family = _pairs(args.family, "--family")
     claude = _pairs(args.claude, "--claude")
-    if family is None or claude is None:
+    secondary = _pairs(args.secondary, "--secondary")
+    pair_specs = _pairs(args.pair, "--pair")
+    if family is None or claude is None or secondary is None or pair_specs is None:
+        return 2
+    if secondary and set(secondary) != {"tested", "control"}:
+        print("--secondary needs exactly tested=<id> and control=<id>", file=sys.stderr)
+        return 2
+    pairs = {name: tuple(spec.split(",")) for name, spec in pair_specs.items()}
+    if any(len(models) != 2 or not all(models) for models in pairs.values()):
+        print("--pair expects NAME=MODEL,MODEL", file=sys.stderr)
         return 2
     try:
         dataset = load_dataset(args.data, space, codebook=args.codebook)
         assignment = read_folds(args.folds)
         check_fold_file(assignment, dataset)
         stored = find_arm_runs(args.results, assignment.hash)
-        wanted = [*family.values(), *claude.values(), *args.comparator]
+        from va.hypotheses import COMPARATOR
+
+        named = [*secondary.values(), *(m for models in pairs.values() for m in models)]
+        wanted = list(
+            dict.fromkeys(
+                [*family.values(), *claude.values(), *args.comparator]
+                + [m for m in named if m != COMPARATOR]
+            )
+        )
         missing = sorted(set(wanted) - set(stored))
         if missing:
             print(f"not in the store under this fold scheme: {missing}", file=sys.stderr)
@@ -1238,6 +1271,8 @@ def _hypotheses(args: argparse.Namespace) -> int:
             dataset.truth,
             space,
             claude=claude or None,
+            secondary=secondary or None,
+            pairs=pairs or None,  # type: ignore[arg-type]
         )
     except (ValueError, RunError, OSError) as exc:
         print(f"{type(exc).__name__}: {exc}" if str(exc) else repr(exc), file=sys.stderr)
@@ -1304,7 +1339,7 @@ def _run_p6_1(args: argparse.Namespace) -> int:
     space = _load_label_space(args.label_space)
     if space is None:
         return 2
-    from va.classifiers import N_CANDIDATES, draw_candidates
+    from va.classifiers import FAMILIES, N_CANDIDATES, draw_candidates
     from va.cv import run_arm
     from va.pipelines.base import PipelineError
     from va.pipelines.p6_1_fusion import (
@@ -1352,7 +1387,10 @@ def _run_p6_1(args: argparse.Namespace) -> int:
                 )
             candidates = tuple(c for c in candidates if c.family in combiners)
             soft_vote = SOFT_VOTE_FAMILY in combiners
-            suffix = "-" + "-".join(sorted(combiners))
+            # All four trained families and no soft voting is named "-trained": H4's control
+            # (P6.1.0-trained, h2-h4-tests), where soft voting over one input is that input.
+            trained = set(combiners) == set(FAMILIES)
+            suffix = "-trained" if trained else "-" + "-".join(sorted(combiners))
             if not args.name.endswith(suffix):
                 raise ValueError(f"a run restricted to {combiners} is named <option>{suffix}")
 

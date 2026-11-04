@@ -754,6 +754,51 @@ function testedName(modelId) {
   return [pid, title ? `: ${title}` : "", model ? ` (${model})` : ""].join("");
 }
 function verdict(text, cls) { return el("td", {}, el("span", { class: cls }, text)); }
+// H2-H4, the secondary family (docs/decisions.md h2-h4-tests): verdicts, guards and pairs.
+const SECONDARY_OUTCOMES = { supported: ["Supported", "verdict-good"], contradicted: ["Contradicted", "verdict-bad"],
+  inconclusive: ["Inconclusive", "verdict-open"] };
+const SECONDARY_NAMES = {
+  H2: "H2: non-communicable causes", H3: "H3: injuries", H4: "H4: calibration",
+};
+const SECONDARY_TIPS = {
+  "Difference": "H2 and H3: the narrative model's agreement minus the comparator's, on the records whose reference cause is in the group, in percentage points. H4: the control's ECE minus the narrative model's, in points; positive means better calibrated with the narrative.",
+  "Verdict": "Supported: the difference is shown to be above 0, after Holm's correction across H2-H4. Contradicted: the upper bound is below 0. Inconclusive: otherwise; it is not a null.",
+  "Above 3 points": "Reported, not tested: whether the lower bound also clears H1's 3-point margin.",
+};
+const fixed3 = (v) => (Number.isFinite(v) ? v.toFixed(3) : "–");
+function secondaryBlocks(sec) {
+  if (!sec) return [];
+  const s = sec.settings;
+  const rows = sec.results.map((r) => {
+    const [text, cls] = SECONDARY_OUTCOMES[r.outcome] || [r.outcome, "verdict-open"];
+    return [SECONDARY_NAMES[r.hypothesis] || r.hypothesis, r.n.toLocaleString("en-US"), spread(r),
+      verdict(text, cls), r.clears_reference ? "Yes" : "No"];
+  });
+  const arms = [["tested", testedName(sec.tested.model_id)], ["comparator", "Comparator"],
+    ["control", testedName(sec.control.model_id)]];
+  const guard = (h, arm, key) => fixed3(((sec.results.find((r) => r.hypothesis === h) || {}).guards || {})[arm]?.[key]);
+  const guardRows = arms.map(([arm, name]) => [name,
+    guard("H2", arm, "sensitivity"), guard("H2", arm, "precision"), guard("H2", arm, "assignment_ratio"),
+    guard("H3", arm, "sensitivity"), guard("H3", arm, "precision"), guard("H3", arm, "assignment_ratio"),
+    guard("H4", arm, "ece"), guard("H4", arm, "brier")]);
+  const pairName = (side) => (side.model_id === "comparator" ? "Comparator" : testedName(side.model_id));
+  const pairRows = sec.pairs.map((p) => [`${p.name}: ${pairName(p.a)} vs ${pairName(p.b)}`,
+    spread(p.H2), spread(p.H3), spread(p.H4)]);
+  return [
+    el("h3", { class: "tests-label" }, sec.label),
+    el("p", { class: "muted" },
+      `${testedName(sec.tested.model_id)} against the comparator for H2 and H3, and against ${testedName(sec.control.model_id)} `
+      + `for H4 (the same combiner over P3 alone, so stacking's own recalibration is not counted as the narrative's). `
+      + `Margin ${s.margin * 100}; Holm across H2-H4 at one-sided ${s.alpha}. Groups: Chu 2025 Level 3. `
+      + `The run viewer showed every run's ECE before this test was fixed.`),
+    table(["Hypothesis", "Records", "Difference", "Verdict", "Above 3 points"], rows, new Set([1, 2]), SECONDARY_TIPS),
+    el("h3", { class: "tests-label" }, "Guards (reported, not tested)"),
+    table(["Pipeline", "NCD sensitivity", "NCD precision", "NCD assignment ratio", "Injury sensitivity",
+      "Injury precision", "Injury assignment ratio", "ECE", "Brier"], guardRows, new Set([1, 2, 3, 4, 5, 6, 7, 8])),
+    sec.pairs.length ? el("h3", { class: "tests-label" }, "Descriptive pairs (intervals only, no verdict)") : null,
+    sec.pairs.length ? table(["Pair", "H2 difference", "H3 difference", "H4 difference"], pairRows, new Set([1, 2, 3])) : null,
+  ];
+}
 function hypothesisSection() {
   const record = DATA.hypothesis_tests;
   if (!record) return null;
@@ -778,7 +823,7 @@ function hypothesisSection() {
       + `${s.h1_margin * 100} points (Holm across each family); ruled out when the upper bound is below ${s.h1_margin * 100}. `
       + `H5: holds when the lower bound is above −${s.h5_margin * 100}. Nothing was re-run for the tests; the holdout was not used. `
       + `Computed ${record.created_at.slice(0, 10)}.`),
-    ...blocks);
+    ...blocks, ...secondaryBlocks(record.secondary));
 }
 
 const SHORT_MODELS = { "ministral3-14b": "Ministral", "medgemma-27b": "MedGemma", "gemma4-26b-a4b": "Gemma 4", "claude-opus-5-5": "Claude" };
