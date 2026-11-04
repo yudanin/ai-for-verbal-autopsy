@@ -100,6 +100,23 @@ th { font-size: .8rem; color: var(--muted); font-weight: 600; }
 .verdict-bad { color: var(--error); font-weight: 600; }
 .verdict-open { color: var(--warn-fg); font-weight: 600; }
 .tests-label { font-size: 15px; margin: 14px 0 6px; }
+.small { font-size: .85rem; }
+.hyp-badge { display: inline-block; min-width: 2.2em; text-align: center; padding: 1px 6px; border-radius: 4px; color: #ffffff; font-weight: 700; font-size: .8rem; }
+.hyp-primary { background: #13294b; }
+.hyp-secondary { background: #0b7a7c; }
+@media (prefers-color-scheme: dark) { .hyp-primary { background: #2c4f86; } .hyp-secondary { background: #11999c; } }
+td.hyp-cell { white-space: normal; min-width: 15rem; max-width: 21rem; }
+td.hyp-wrap { white-space: normal; min-width: 8rem; max-width: 11rem; }
+ul.hyp-notes { margin: 4px 0 0; padding-left: 1.2em; }
+svg.interval { display: block; overflow: visible; width: 160px; height: 22px; max-width: none; }
+svg.interval .zero { stroke: var(--muted); stroke-width: 1; }
+svg.interval .bar { stroke: var(--fg); stroke-width: 1; stroke-dasharray: 3 2; }
+svg.interval .ci { stroke: currentColor; stroke-width: 3; stroke-linecap: round; }
+svg.interval .est { fill: currentColor; stroke: var(--card); stroke-width: 1.5; }
+svg.interval.muted { color: var(--muted); }
+tr.hyp-best td { background: var(--sel); font-weight: 600; }
+dialog#prompt-modal.wide { max-width: min(1400px, 97vw); }
+dialog#prompt-modal.wide td.hyp-wrap { min-width: 7rem; max-width: 9rem; }
 tr.pick { cursor: pointer; }
 tr.pick:hover td, tr.pick[aria-current="true"] td { background: var(--sel); }
 tr.pick[aria-current="true"] td { font-weight: 600; }
@@ -215,6 +232,7 @@ const PIPELINES = {
   "P6.1.2": { title: "Learned fusion: P3 + P6.2.2 on Claude", text: "XGBoost on the coded questionnaire (P3) and Claude Opus 5.5 reading the raw questionnaire and the narrative (P6.2.2), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. Secondary, like P6.1.1; it contains a P6.2 arm, so it is not independent of P6.2. In the table each option appears twice, as its best combiner on agreement and as its best on CSMF accuracy over the pooled outer folds; those two were picked after seeing the outer folds, for reading only. The run that chooses its combiner by the A6 rule inside each fold is kept in the store." },
   "P6.1.3": { title: "Learned fusion: P3 + P4.1 + P6.2.2 on Claude", text: "XGBoost on the coded questionnaire (P3), frozen narrative embeddings with a classifier (P4.1) and Claude Opus 5.5 on both inputs (P6.2.2), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. Secondary, like P6.1.1; it contains a P6.2 arm. In the table each option appears twice, as its best combiner on agreement and as its best on CSMF accuracy over the pooled outer folds; those two were picked after seeing the outer folds, for reading only. The run that chooses its combiner by the A6 rule inside each fold is kept in the store." },
   "P6.1.5": { title: "Learned fusion: P3 + P5 on Gemma 4", text: "XGBoost on the coded questionnaire (P3) and Gemma 4 on the narrative (P5, prompt v1), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. Open models only; run as the like-for-like reference for P7.3 and P7.4, outside H1 (docs/decisions.md p7-reopened)." },
+  "P6.1.0": { title: "Stacking control (P6.1 over P3 alone)", text: "Not a fusion: the P6.1 combiner search with P3 as its only input. It is H4's control: P6.1.4's combiner recalibrates whatever it reads, so comparing P6.1.4 with the same combiner over P3 alone leaves the narrative's share (docs/decisions.md h2-h4-tests). This row is the first run, with soft voting among the combiners: it chose soft voting in four of five folds, where it is P3 unchanged, so H4 does not use it. H4 reads P6.1.0-trained, restricted to the four trained families, which is shown under Hypothesis tests and not in this table." },
   "P6.1.4": { title: "Learned fusion: open models (P3 + P4.2 + P6.2.1 on Gemma 4)", text: "XGBoost on the coded questionnaire (P3), Gemma 4 fine-tuned on the narrative (P4.2) and Gemma 4 prompted with both inputs (P6.2.1, prompt v1), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. The P6.1 of the pre-registered H1, on open-weight models only; it contains a P6.2 arm. In the table each option appears twice, as its best combiner on agreement and as its best on CSMF accuracy over the pooled outer folds; those two were picked after seeing the outer folds, for reading only. The run that chooses its combiner by the A6 rule inside each fold is kept in the store and is the one H1 tests." },
   "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
   "P6.2.1": { title: "Data-level LLM fusion (coded questionnaire)", text: "The harness's coded questionnaire — the same 166 openVA symptoms P3 reads — written as text under a pinned verbalisation rule, with the deceased's age, sex and site and the narrative, in one prompt to the pinned model. Two rules are pre-registered: V1 lists only the questions answered yes; V3 lists every question with its answer. The rule is chosen inside each fit by the A6 selection rule: highest agreement on the selection folds, among rules whose resampled CSMF accuracy is within 5 points of the comparator's.", after: "The prompt, the rules, a sample prompt filled with fabricated data, and what each fit chose are under \"Prompted model\" and \"Selection in each fit\" below." },
@@ -415,8 +433,11 @@ function tipBox() {
 }
 
 function showTip(mark, text) {
-  // The box lives on <body>, not inside the table, so a scrolling table cannot clip it.
+  // The box lives on <body>, not inside the table, so a scrolling table cannot clip it; inside an
+  // open window it moves into the window, which is drawn above everything on <body>.
   const box = tipBox();
+  const host = mark.closest("dialog[open]") || document.body;
+  if (box.parentNode !== host) host.append(box);
   if (text && typeof text === "object") box.replaceChildren(el("strong", {}, text.title), "\n" + text.body);
   else box.textContent = text;
   box.hidden = false;
@@ -579,7 +600,9 @@ function methodOf(run, base, tag) {
 // The P6.1 options as run under the A6 rule (P6.1.4's is the H1 configuration) stay in the store
 // but not in the table: each option is shown by its best combiner on agreement and its best on
 // CSMF accuracy instead, stored as P6.1.x-<family> (docs/decisions.md p6-1-viewer-rows).
-const HIDDEN_FROM_TABLE = new Set(["P6.1.1", "P6.1.2", "P6.1.3", "P6.1.4"]);
+// P6.1.0-trained, H4's control, is read in the Hypothesis tests section only; the table and the
+// chart keep the first P6.1.0 run (Michael's choice, 2026-11-04).
+const HIDDEN_FROM_TABLE = new Set(["P6.1.1", "P6.1.2", "P6.1.3", "P6.1.4", "P6.1.0-trained"]);
 
 function overviewRows() {
   const keys = [...new Set(DATA.runs.filter((run) => !HIDDEN_FROM_TABLE.has(run.model_id)).map(rowKeyOf))];
@@ -733,98 +756,252 @@ function inputOf(pipeline) {
   return "other";
 }
 // -- Hypothesis tests: the saved verdicts (va hypotheses --save; docs/decisions.md h1-h5-result,
-// h1-claude-result). Read as they were computed; nothing here re-tests.
-const OUTCOMES = { superior: ["Superior", "verdict-good"], ruled_out: ["Ruled out", "verdict-bad"],
-  inconclusive: ["Inconclusive", "verdict-open"] };
-const TEST_TIPS = {
-  "Agreement vs comparator": "Fusion's agreement minus the comparator's, in percentage points, with the interval from the paired bootstrap. H1 needs the gain to exceed 3 points.",
-  "CSMF accuracy vs comparator": "Fusion's CSMF accuracy (over 500 random cause mixes) minus the comparator's, in percentage points, with the interval from the paired bootstrap. H5 needs the lower bound above -5 points.",
-  "H1": "Superior: the gain is shown to exceed 3 points, after Holm's correction across the family. Ruled out: the upper bound is below 3 points. Inconclusive: otherwise; it is not a null.",
-  "H5": "Holds: the lower bound of the CSMF-accuracy difference is above -5 points, so fusion does not lose population-level accuracy.",
+// h1-claude-result, h2-h4-result). Read as they were computed; nothing here re-tests. One row per
+// hypothesis, H1 to H5, showing its best pipeline: the highest lower bound among the pipelines
+// formally tested for it on open models, which is the row that carries the verdict. "Other
+// pipelines" opens every pipeline used for it, hosted and descriptive ones included.
+const HYPOTHESES = {
+  H1: { family: "primary", text: "Adding the narrative to the questionnaire improves agreement with the reference cause by more than 3 points over the best questionnaire-only method." },
+  H2: { family: "secondary", text: "The narrative improves classification of non-communicable disease causes." },
+  H3: { family: "secondary", text: "The narrative improves classification of injury and other external causes." },
+  H4: { family: "secondary", text: "The narrative improves probability calibration." },
+  H5: { family: "primary", text: "Adding the narrative does not lower population-level (CSMF) accuracy by more than 5 points." },
+};
+const VERDICTS = {
+  supported: ["SUPPORTED", "verdict-good"], not_supported: ["NOT SUPPORTED", "verdict-bad"],
+  inconclusive: ["INCONCLUSIVE", "verdict-open"], none: ["–", "muted"],
+};
+// The saved outcomes, in the three words the table uses.
+const H1_VERDICT = { superior: "supported", ruled_out: "not_supported", inconclusive: "inconclusive" };
+const SECONDARY_VERDICT = { supported: "supported", contradicted: "not_supported", inconclusive: "inconclusive" };
+const HYP_TIPS = {
+  "Hypothesis": "H1 and H5 were pre-registered (dark badges). H2 to H4 were fixed on 4 November 2026, before their figures were computed (teal badges).",
+  "Verdict": "The verdict of the best pipeline, the row that carries it. Hover the i beside a verdict for its rule and its Holm-adjusted p-value.",
+  "Best pipeline": "The highest lower bound among the pipelines formally tested for this hypothesis on open models. Hosted (Claude) pipelines are never shown here; they are in Other pipelines.",
+  "Result (97.5% CI)": "The pipeline minus what it is compared with, in percentage points, with the 97.5% interval from 10,000 paired bootstrap replicates. For H4, the comparison's ECE minus the pipeline's, so positive means better calibrated.",
+  "Interval": "The 97.5% interval (line) and the estimate (dot). The dashed line is the bar to pass; the solid grey line is 0.",
+  "Bar to pass": "What the lower bound must clear: more than 3 points for H1, more than 0 for H2 to H4, more than -5 points for H5.",
+  "Sensitivity": "Of the deaths whose reference cause is in the group, the share assigned their exact cause. What H2 and H3 test.",
+  "Precision": "Of the deaths assigned a cause in the group, the share whose exact cause is right. A rise in sensitivity bought by assigning the group more often would lower it.",
+  "Assignment ratio": "The share of deaths assigned to the group over the share whose reference cause is in it. Below 1 the pipeline under-assigns the group, as Nabukalu et al. (2026) found InSilicoVA does for non-communicable causes.",
+  "ECE": "Expected calibration error: the confidence of each assigned cause against how often it was right, in 10 bins, weighted by records. Lower is better.",
+  "MCE": "Maximum calibration error: the worst of the 10 bins. Lower is better.",
+  "Brier": "Brier score: for each death, the squared differences between the predicted probabilities over all 34 causes and the true cause (1 for it, 0 for the others), summed; then averaged over deaths. 0 is perfect and lower is better. Unlike ECE it rewards probabilities that are both honest and sharp, so better discrimination also lowers it.",
+  "Adjusted p": "Holm-adjusted one-sided p-value within the family. H5 is a constraint on each pipeline and carries no correction.",
 };
 const signed = (v) => `${v < 0 ? "−" : "+"}${Math.abs(v * 100).toFixed(1)}`;
 const spread = (r) => `${signed(r.estimate)} (${signed(r.low)} to ${signed(r.high)})`;
+const fixed3 = (v) => (Number.isFinite(v) ? v.toFixed(3) : "–");
+const pValue = (v) => (Number.isFinite(v) ? v.toFixed(4) : "–");
 function testedName(modelId) {
+  if (modelId === "comparator") return "Comparator (P3)";
   const base = modelId.split("@")[0];
   const dash = base.indexOf("-");
   const pid = dash > 0 ? base.slice(0, dash) : base;
   const tag = dash > 0 ? base.slice(dash + 1) : null;
   const title = (PIPELINES[pid] || {}).title;
-  const model = tag ? (LONG_MODELS[tag] || [tag])[0] : null;
+  const model = tag && LONG_MODELS[tag] ? LONG_MODELS[tag][0] : tag === "trained" ? "trained combiners only" : tag;
   return [pid, title ? `: ${title}` : "", model ? ` (${model})` : ""].join("");
 }
-function verdict(text, cls) { return el("td", {}, el("span", { class: cls }, text)); }
-// H2-H4, the secondary family (docs/decisions.md h2-h4-tests): verdicts, guards and pairs.
-const SECONDARY_OUTCOMES = { supported: ["Supported", "verdict-good"], contradicted: ["Contradicted", "verdict-bad"],
-  inconclusive: ["Inconclusive", "verdict-open"] };
-const SECONDARY_NAMES = {
-  H2: "H2: non-communicable causes", H3: "H3: injuries", H4: "H4: calibration",
+// Short names for the tables; the full name is the cell's tooltip.
+const HYP_SHORT = {
+  "P3": "XGBoost on the questionnaire", "P3.2": "prompted, questionnaire only", "P3.3": "fine-tuned, questionnaire only",
+  "P6.1.0": "stacking control", "P6.1.1": "learned fusion, Claude", "P6.1.2": "learned fusion, Claude",
+  "P6.1.3": "learned fusion, Claude",
+  "P6.1.4": "learned fusion, open models", "P6.2.1": "prompted fusion", "P6.2.2": "prompted fusion, raw answers",
+  "P6.3": "fine-tuned fusion",
 };
-const SECONDARY_TIPS = {
-  "Difference": "H2 and H3: the narrative model's agreement minus the comparator's, on the records whose reference cause is in the group, in percentage points. H4: the control's ECE minus the narrative model's, in points; positive means better calibrated with the narrative.",
-  "Verdict": "Supported: the difference is shown to be above 0, after Holm's correction across H2-H4. Contradicted: the upper bound is below 0. Inconclusive: otherwise; it is not a null.",
-  "Above 3 points": "Reported, not tested: whether the lower bound also clears H1's 3-point margin.",
-};
-const fixed3 = (v) => (Number.isFinite(v) ? v.toFixed(3) : "–");
-function secondaryBlocks(sec) {
-  if (!sec) return [];
-  const s = sec.settings;
-  const rows = sec.results.map((r) => {
-    const [text, cls] = SECONDARY_OUTCOMES[r.outcome] || [r.outcome, "verdict-open"];
-    return [SECONDARY_NAMES[r.hypothesis] || r.hypothesis, r.n.toLocaleString("en-US"), spread(r),
-      verdict(text, cls), r.clears_reference ? "Yes" : "No"];
-  });
-  const arms = [["tested", testedName(sec.tested.model_id)], ["comparator", "Comparator"],
-    ["control", testedName(sec.control.model_id)]];
-  const guard = (h, arm, key) => fixed3(((sec.results.find((r) => r.hypothesis === h) || {}).guards || {})[arm]?.[key]);
-  const guardRows = arms.map(([arm, name]) => [name,
-    guard("H2", arm, "sensitivity"), guard("H2", arm, "precision"), guard("H2", arm, "assignment_ratio"),
-    guard("H3", arm, "sensitivity"), guard("H3", arm, "precision"), guard("H3", arm, "assignment_ratio"),
-    guard("H4", arm, "ece"), guard("H4", arm, "brier")]);
-  const pairName = (side) => (side.model_id === "comparator" ? "Comparator" : testedName(side.model_id));
-  const pairRows = sec.pairs.map((p) => [`${p.name}: ${pairName(p.a)} vs ${pairName(p.b)}`,
-    spread(p.H2), spread(p.H3), spread(p.H4)]);
-  return [
-    el("h3", { class: "tests-label" }, sec.label),
-    el("p", { class: "muted" },
-      `${testedName(sec.tested.model_id)} against the comparator for H2 and H3, and against ${testedName(sec.control.model_id)} `
-      + `for H4 (the same combiner over P3 alone, so stacking's own recalibration is not counted as the narrative's). `
-      + `Margin ${s.margin * 100}; Holm across H2-H4 at one-sided ${s.alpha}. Groups: Chu 2025 Level 3. `
-      + `The run viewer showed every run's ECE before this test was fixed.`),
-    table(["Hypothesis", "Records", "Difference", "Verdict", "Above 3 points"], rows, new Set([1, 2]), SECONDARY_TIPS),
-    el("h3", { class: "tests-label" }, "Guards (reported, not tested)"),
-    table(["Pipeline", "NCD sensitivity", "NCD precision", "NCD assignment ratio", "Injury sensitivity",
-      "Injury precision", "Injury assignment ratio", "ECE", "Brier"], guardRows, new Set([1, 2, 3, 4, 5, 6, 7, 8])),
-    sec.pairs.length ? el("h3", { class: "tests-label" }, "Descriptive pairs (intervals only, no verdict)") : null,
-    sec.pairs.length ? table(["Pair", "H2 difference", "H3 difference", "H4 difference"], pairRows, new Set([1, 2, 3])) : null,
-  ];
+function hypName(modelId) {
+  if (modelId === "comparator") return "P3 (comparator)";
+  const base = modelId.split("@")[0];
+  const dash = base.indexOf("-");
+  const pid = dash > 0 ? base.slice(0, dash) : base;
+  const tag = dash > 0 ? base.slice(dash + 1) : null;
+  const model = tag && SHORT_MODELS[tag] ? `, ${SHORT_MODELS[tag]}` : "";
+  return `${pid} ${HYP_SHORT[pid] || (PIPELINES[pid] || {}).title || ""}${model}`.trim();
 }
+function nameCell(modelId, against) {
+  const vs = against ? (against === "comparator" ? "P3" : hypName(against)) : null;
+  const title = testedName(modelId) + (against ? ` vs ${against === "comparator" ? "P3" : testedName(against)}` : "");
+  return el("td", { class: "hyp-wrap", title }, hypName(modelId), vs ? el("div", { class: "muted" }, `vs ${vs}`) : null);
+}
+function hypBadge(key) {
+  return el("span", { class: `hyp-badge hyp-${HYPOTHESES[key].family}` }, key);
+}
+function verdictCell(kind, tip) {
+  const [text, cls] = VERDICTS[kind] || [kind, "verdict-open"];
+  return el("td", {}, el("span", { class: cls }, text), tip ? info(tip) : null);
+}
+// The interval as a small chart: one shared scale per table, so rows can be compared.
+function intervalScale(items) {
+  const values = items.flatMap((i) => [i.low, i.high, i.bar, 0]).filter(Number.isFinite);
+  const lo = Math.min(...values), hi = Math.max(...values), pad = (hi - lo) * 0.06 || 0.01;
+  return [lo - pad, hi + pad];
+}
+function intervalChart(item, [lo, hi], kind) {
+  const W = 160, H = 22, x = (v) => ((v - lo) / (hi - lo)) * W;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const add = (tag, attrs) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.appendChild(node);
+  };
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("width", W);
+  svg.setAttribute("height", H);
+  svg.setAttribute("class", `interval ${(VERDICTS[kind] || [])[1] || ""}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `interval ${signed(item.low)} to ${signed(item.high)} points, estimate ${signed(item.estimate)}, bar ${signed(item.bar)}`);
+  add("line", { x1: x(0), x2: x(0), y1: 1, y2: H - 1, class: "zero" });
+  add("line", { x1: x(item.bar), x2: x(item.bar), y1: 1, y2: H - 1, class: "bar" });
+  add("line", { x1: x(item.low), x2: x(item.high), y1: H / 2, y2: H / 2, class: "ci" });
+  add("circle", { cx: x(item.estimate), cy: H / 2, r: 4.5, class: "est" });
+  return svg;
+}
+
+// Every pipeline used for one hypothesis, as rows: what the headline row and the window both read.
+function hypothesisRows(record, key) {
+  const sec = record.secondary;
+  const h1Members = (record.tests.find((t) => t.key === "H1") || { members: [] }).members;
+  const claude = (record.tests.find((t) => t.key === "Claude") || { members: [] }).members;
+  const rows = [];
+  if (key === "H1" || key === "H5") {
+    const part = key === "H1" ? "h1" : "h5";
+    const bar = key === "H1" ? record.settings.h1_margin : -record.settings.h5_margin;
+    const verdictOf = (m) => (key === "H1" ? H1_VERDICT[m.h1.outcome] || m.h1.outcome
+      : m.h5.non_inferior ? "supported" : "not_supported");
+    const tipOf = (m) => (key === "H1"
+      ? `Supported when Holm rejects "gain ≤ 3 points"; not supported when the upper bound is below 3. Holm-adjusted p ${pValue(m.h1.adjusted)}.`
+      : `Supported when the lower bound is above −5 points. No multiplicity correction: H5 is a constraint on each pipeline.`);
+    const add = (members, role, tested) => members.forEach((m) => rows.push({
+      model: m.model_id, role, tested, against: "comparator", ...m[part], bar,
+      verdict: verdictOf(m), tip: tipOf(m), adjusted: key === "H1" ? m.h1.adjusted : null,
+    }));
+    add(h1Members, "Pre-registered", true);
+    add(claude, "Hosted, separate test", false);
+  } else if (sec) {
+    const result = sec.results.find((r) => r.hypothesis === key);
+    if (!result) return rows;
+    const against = key === "H4" ? sec.control.model_id : "comparator";
+    const verdict = SECONDARY_VERDICT[result.outcome] || result.outcome;
+    rows.push({
+      model: sec.tested.model_id, role: "Tested", tested: true, against, ...result, bar: sec.settings.margin,
+      verdict, adjusted: result.adjusted, guards: result.guards.tested,
+      tip: `Supported when Holm across H2 to H4 rejects "difference ≤ 0"; not supported when the upper bound is below 0. Holm-adjusted p ${pValue(result.adjusted)}.`,
+    });
+    for (const pair of sec.pairs) {
+      // The tested pipeline against the tested reference is the row above.
+      if (pair.a.model_id === sec.tested.model_id && pair.b.model_id === against) continue;
+      const hyp = pair[key];
+      rows.push({
+        model: pair.a.model_id, role: isHosted(pair.a.model_id) ? "Hosted, descriptive" : "Descriptive",
+        tested: false, against: pair.b.model_id, ...hyp, bar: sec.settings.margin,
+        verdict: "none", adjusted: null, guards: (hyp.guards || {}).a,
+      });
+    }
+  }
+  return rows;
+}
+// The hosted pipelines: tagged with the Claude model, or a fusion of Claude runs (P6.1.1 to P6.1.3).
+const HOSTED_FUSIONS = new Set(["P6.1.1", "P6.1.2", "P6.1.3"]);
+const isHosted = (modelId) => /claude/.test(modelId) || HOSTED_FUSIONS.has(modelId.split("@")[0]);
+function bestRow(rows) {
+  const formal = rows.filter((r) => r.tested);
+  return formal.reduce((best, r) => (!best || r.low > best.low ? r : best), null);
+}
+
+const MEASURES = {
+  H1: (n) => `Agreement${n ? `, ${n.toLocaleString("en-US")} records` : ""}`,
+  H2: (n) => `Agreement on the ${n.toLocaleString("en-US")} non-communicable records`,
+  H3: (n) => `Agreement on the ${n.toLocaleString("en-US")} injury records`,
+  H4: (n) => `ECE, ${n.toLocaleString("en-US")} records (lower is better)`,
+  H5: () => "CSMF accuracy over 500 random cause mixes",
+};
+const BARS = { H1: "> +3", H2: "> 0", H3: "> 0", H4: "> 0", H5: "> −5" };
+
 function hypothesisSection() {
   const record = DATA.hypothesis_tests;
   if (!record) return null;
   const s = record.settings;
   const picks = [...new Set(record.comparator_picks)];
-  const headers = ["Pipeline", "Agreement vs comparator", "H1", "CSMF accuracy vs comparator", "H5"];
-  const blocks = record.tests.flatMap((test) => [
-    el("h3", { class: "tests-label" }, test.label),
-    table(headers, test.members.map((m) => {
-      const [h1Text, h1Class] = OUTCOMES[m.h1.outcome] || [m.h1.outcome, "verdict-open"];
-      return [testedName(m.model_id), spread(m.h1), verdict(h1Text, h1Class), spread(m.h5),
-        verdict(m.h5.non_inferior ? "Holds" : "Fails", m.h5.non_inferior ? "verdict-good" : "verdict-bad")];
-    }), new Set([1, 3]), TEST_TIPS),
-  ]);
+  const total = record.secondary ? (record.secondary.results.find((r) => r.hypothesis === "H4") || {}).n : null;
+  const lines = Object.keys(HYPOTHESES).map((key) => {
+    const rows = hypothesisRows(record, key);
+    const best = bestRow(rows);
+    return best ? { key, rows, best } : null;
+  }).filter(Boolean);
+  const scale = intervalScale(lines.map((l) => l.best));
+  const body = lines.map(({ key, rows, best }) => {
+    const others = rows.length - 1;
+    const link = el("button", { type: "button", class: "linkish" }, `Other pipelines… (${others})`);
+    link.addEventListener("click", () => showHypothesis(key, rows, best));
+    return [
+      el("td", { class: "hyp-cell" }, hypBadge(key), " ", HYPOTHESES[key].text),
+      verdictCell(best.verdict, best.tip),
+      nameCell(best.model, best.against),
+      el("td", { class: "hyp-wrap" }, MEASURES[key](best.n || total)),
+      spread(best),
+      el("td", {}, intervalChart(best, scale, best.verdict)),
+      BARS[key],
+      el("td", {}, others > 0 ? link : null),
+    ];
+  });
   return section("Hypothesis tests",
     record.stale ? el("div", { class: "banner", role: "note" },
       "A run these tests read has since been replaced in the store: run va hypotheses again before reporting them.") : null,
-    el("p", { class: "muted" },
-      `Each pipeline against the comparator, the best questionnaire-only pipeline picked in each outer fold (${picks.join(", ")}), `
-      + `on the pooled outer folds. Differences in percentage points, with ${Number((s.level * 100).toFixed(1))}% intervals from `
-      + `${s.n_bootstrap.toLocaleString("en-US")} paired bootstrap replicates. H1: superior when the gain is shown to exceed `
-      + `${s.h1_margin * 100} points (Holm across each family); ruled out when the upper bound is below ${s.h1_margin * 100}. `
-      + `H5: holds when the lower bound is above −${s.h5_margin * 100}. Nothing was re-run for the tests; the holdout was not used. `
+    el("p", { class: "muted small" },
+      `Each hypothesis is tested once on the pooled outer folds, against the comparator: the best questionnaire-only pipeline, `
+      + `picked in each outer fold (${picks.join(", ")}). Differences in percentage points, with `
+      + `${Number((s.level * 100).toFixed(1))}% intervals from ${s.n_bootstrap.toLocaleString("en-US")} paired bootstrap replicates; `
+      + `Holm's correction within each family. Nothing was re-run for the tests; the holdout was not used. `
       + `Computed ${record.created_at.slice(0, 10)}.`),
-    ...blocks, ...secondaryBlocks(record.secondary));
+    table(["Hypothesis", "Verdict", "Best pipeline", "Measure", "Result (97.5% CI)", "Interval", "Bar to pass", ""],
+      body, new Set([4]), HYP_TIPS),
+    el("h3", { class: "tests-label" }, "How to read this"),
+    el("ul", { class: "muted small hyp-notes" },
+      el("li", {}, "Inconclusive is not a null: the interval includes both the bar and values below it. With 694 injury records, H3 could detect only an effect of about 7 points or more."),
+      el("li", {}, "H1 and H5 were pre-registered. H2 to H4 were fixed on 4 November 2026, before their figures were computed. Every run's ECE was visible in this viewer before H4 was fixed."),
+      el("li", {}, "H4 compares P6.1.4 with P6.1.0-trained, the same combiner over P3 alone, so the recalibration stacking brings by itself is not counted as the narrative's."),
+      el("li", {}, "The Claude pipelines were tested separately, after the open-model results, with the same procedure; they are in Other pipelines, never in this table.")));
 }
+
+// The window of every pipeline used for one hypothesis: tested rows first, then hosted, then
+// descriptive, each by result; the headline row highlighted; guards as extra columns.
+function showHypothesis(key, rows, best) {
+  const order = { "Pre-registered": 0, "Tested": 0, "Hosted, separate test": 1, "Hosted, descriptive": 2, "Descriptive": 3 };
+  const sorted = [...rows].sort((a, b) => order[a.role] - order[b.role] || b.estimate - a.estimate);
+  const scale = intervalScale(sorted);
+  const guardCols = key === "H4" ? [["ECE", "ece"], ["MCE", "mce"], ["Brier", "brier"]]
+    : key === "H2" || key === "H3" ? [["Sensitivity", "sensitivity"], ["Precision", "precision"], ["Assignment ratio", "assignment_ratio"]]
+    : [];
+  const headers = ["Pipeline", "Role", "Compared with", "Result (97.5% CI)", "Interval", "Verdict", "Adjusted p",
+    ...guardCols.map(([h]) => h)];
+  const body = sorted.map((r) => [
+    nameCell(r.model), r.role, nameCell(r.against), spread(r), el("td", {}, intervalChart(r, scale, r.verdict)),
+    verdictCell(r.verdict, r.tip), pValue(r.adjusted), ...guardCols.map(([, k]) => fixed3((r.guards || {})[k])),
+  ]);
+  const sec = DATA.hypothesis_tests.secondary;
+  // The reference the guards are read against: the comparator's own figures (and the control's, for H4).
+  if (guardCols.length && sec) {
+    const result = sec.results.find((x) => x.hypothesis === key);
+    const g = ((result || {}).guards || {}).comparator || {};
+    body.push(["Comparator (P3)", "Reference", "–", "–", el("td", {}), el("td", {}, "–"), "–",
+      ...guardCols.map(([, k]) => fixed3(g[k]))]);
+  }
+  const numeric = new Set([3, 6, ...guardCols.map((_, i) => 7 + i)]);
+  const built = table(headers, body, numeric, HYP_TIPS);
+  built.querySelectorAll("tbody tr").forEach((tr, i) => { if (sorted[i] === best) tr.classList.add("hyp-best"); });
+  const dialog = $("prompt-modal");
+  dialog.classList.add("wide");
+  $("prompt-modal-title").replaceChildren(hypBadge(key), " ", HYPOTHESES[key].text);
+  $("prompt-modal-body").replaceChildren(
+    el("p", { class: "muted small" }, "Every pipeline used for this hypothesis. The highlighted row is the one the table shows and the one that carries the verdict. "
+      + "Descriptive rows have intervals only: they were not tested, so they carry no verdict."),
+    built);
+  dialog.showModal();
+}
+$("prompt-modal").addEventListener("close", () => $("prompt-modal").classList.remove("wide"));
 
 const SHORT_MODELS = { "ministral3-14b": "Ministral", "medgemma-27b": "MedGemma", "gemma4-26b-a4b": "Gemma 4", "claude-opus-5-5": "Claude" };
 function shortName(row) {
@@ -898,7 +1075,9 @@ function pointTip(row, metrics) {
     const inputs = ((run.config || {}).inputs || []).map((i) => FUSION_INPUTS[i.model_id] || i.model_id);
     const families = new Set((run.fits || []).map((f) => f.chosen && f.chosen.family));
     const combiner = families.size === 1 ? COMBINERS[[...families][0]] : "chosen in each fold by the A6 rule";
-    body = `Combines ${inputs.length} pipelines' out-of-fold probabilities: ${listed(inputs)}. Combiner: ${combiner}.`;
+    body = inputs.length === 1
+      ? `Reads one pipeline's out-of-fold probabilities: ${listed(inputs)}. Combiner: ${combiner}.`
+      : `Combines ${inputs.length} pipelines' out-of-fold probabilities: ${listed(inputs)}. Combiner: ${combiner}.`;
     if (tag === "mlp") body += " This option's best on CSMF accuracy.";
     else if (tag) body += " This option's best on agreement.";
     if (row.pipeline === "P6.1.4") body += " H1 tests this option with the combiner chosen per fold by the A6 rule.";

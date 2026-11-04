@@ -414,7 +414,7 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     assert '"Thinking mode": "Whether the model was allowed to reason privately' in page
     assert "function runsOf(rowKey)" in page and ".map(rowKeyOf)" in page
     # The P6.1 options as run under the A6 rule stay in the store, not in the table.
-    assert 'new Set(["P6.1.1", "P6.1.2", "P6.1.3", "P6.1.4"])' in page
+    assert 'new Set(["P6.1.1", "P6.1.2", "P6.1.3", "P6.1.4", "P6.1.0-trained"])' in page
     assert "DATA.runs.filter((run) => !HIDDEN_FROM_TABLE.has(run.model_id))" in page
     # The Prompt column links to the prompt text in a window over the page.
     assert '<dialog id="prompt-modal"' in page and "function showPrompt(run)" in page

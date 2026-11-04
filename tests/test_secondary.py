@@ -166,5 +166,6 @@ def test_a_descriptive_pair_gives_intervals_and_no_verdict():
     b = _arm(truth, "P3.3", right=_rates(0.4, 0.4), confidence=0.9, seed=2)
     out = describe_pair(a, b, truth, SPACE)
     assert set(out) == set(SECONDARY_FAMILY)
-    assert all(set(v) == {"n", "estimate", "low", "high", "level"} for v in out.values())
+    assert all(set(v) == {"n", "estimate", "low", "high", "level", "guards"} for v in out.values())
+    assert set(out["H2"]["guards"]) == {"a", "b"} and "brier" in out["H4"]["guards"]["a"]
     assert out["H2"]["estimate"] > 0 and out["H4"]["estimate"] > 0

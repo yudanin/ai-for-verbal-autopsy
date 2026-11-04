@@ -191,7 +191,9 @@ def describe_pair(
 
     H2 and H3: agreement of ``a`` minus ``b`` on the group's records. H4: ECE of ``b`` minus ECE
     of ``a`` (positive: ``a`` better calibrated). The same checks, replicates and seed as
-    :func:`secondary_decision`; no p-value, no Holm, nothing decided.
+    :func:`secondary_decision`; no p-value, no Holm, nothing decided. Each hypothesis also carries
+    both arms' guard figures (``guards``: ``a`` and ``b``), as :func:`secondary_decision` reports
+    them.
     """
     GROUPING.check(label_space)
     ids, arms = _decision_sets({"a": a, "b": b}, truth, label_space, "a descriptive pair")
@@ -204,12 +206,23 @@ def describe_pair(
         interval = paired_bootstrap(
             hit["a"], hit["b"], level=SECONDARY_LEVEL, n_bootstrap=N_BOOTSTRAP, seed=BOOTSTRAP_SEED
         )
-        out[name] = {"n": int(members.sum()), **_interval_dict(interval)}
+        out[name] = {
+            "n": int(members.sum()),
+            **_interval_dict(interval),
+            "guards": {arm: group_scores(top[arm], reference, GROUP_OF[name]) for arm in top},
+        }
     interval, _ = _ece_difference(
         (arms["b"].probs.max(axis=1), top["b"] == reference),
         (arms["a"].probs.max(axis=1), top["a"] == reference),
     )
-    out["H4"] = {"n": len(ids), **_interval_dict(interval)}
+    out["H4"] = {
+        "n": len(ids),
+        **_interval_dict(interval),
+        "guards": {
+            name: calibration_scores(arm.probs, reference, label_space)
+            for name, arm in arms.items()
+        },
+    }
     return out
 
 

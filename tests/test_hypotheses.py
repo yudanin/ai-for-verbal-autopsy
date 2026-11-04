@@ -131,7 +131,22 @@ def test_the_secondary_family_is_printed_and_its_runs_are_checked_for_staleness(
     assert load(tmp_path, "abc", stored)["stale"] is True
 
 
-def test_the_page_shows_the_secondary_family_after_the_h1_tests():
+def test_the_page_lists_h1_to_h5_with_the_best_open_pipeline_and_a_window_of_the_rest():
     page = PAGE.read_text(encoding="utf-8")
-    assert "...blocks, ...secondaryBlocks(record.secondary));" in page
-    assert "The run viewer showed every run's ECE before this test was fixed." in page
+    # One row per hypothesis, in order; the headline is the highest lower bound among the
+    # formally tested open-model pipelines; hosted ones only in the window.
+    keys = [page.index(f'  {k}: {{ family: "') for k in ("H1", "H2", "H3", "H4", "H5")]
+    assert keys == sorted(keys)
+    assert "const formal = rows.filter((r) => r.tested);" in page
+    assert 'add(claude, "Hosted, separate test", false);' in page
+    assert 'table(["Hypothesis", "Verdict", "Best pipeline"' in page
+    assert "Other pipelines… (${others})" in page and "dialog.showModal();" in page
+    # The disclosure h2-h4-tests requires, and the Brier score explained.
+    assert "Every run's ECE was visible in this viewer before H4 was fixed." in page
+    assert '"Brier": "Brier score:' in page
+
+
+def test_the_pipelines_table_keeps_p6_1_0_and_hides_the_control_h4_reads():
+    page = PAGE.read_text(encoding="utf-8")
+    hidden = page[page.index("const HIDDEN_FROM_TABLE") :].split("\n", 1)[0]
+    assert '"P6.1.0-trained"' in hidden and '"P6.1.0"' not in hidden
