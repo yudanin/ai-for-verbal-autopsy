@@ -39,6 +39,21 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `claude-p3-2-interpretability` – Claude's coded-only answers are explained by a surrogate model and a test of its rationales, not by its rationales
+
+**2026-11-05.** Michael's decision. The hosted model gives answers but no weights and no token
+probabilities, and its own rationale is not evidence of how it decided (Turpin et al. 2023). P3.2 on
+Claude Opus 5.5 is explained in two ways; nothing has been run yet.
+
+| | Method | What is reported | Claude calls, cost |
+|---|---|---|---|
+| 1 | **Global surrogate** (model extraction; Craven and Shavlik 1996): a ridge multinomial regression fitted to Claude's stored P3.2 outer-fold predictions (4,519 deaths), its top cause as the label, the coded answers Claude was shown as inputs. Cross-fitted over the five outer folds: fitted on four, scored on the fifth | **Fidelity**: the share of held-out deaths where the surrogate picks Claude's cause. Coefficients per answer × cause, centred over causes, kept where the sign agrees in all five folds, beside P3's regression and InterVA's table where those exist. If fidelity is low, that is the finding: Claude's answers are not a linear function of the answers it saw | None; local CPU, $0 |
+| 2 | **Rationale faithfulness test** (Lanham et al. 2023; Atanasova et al. 2023): on a sample of deaths from the outer folds, delete the answers Claude's stored one-sentence rationale names and ask again, with the run's model, prompt, effort and decoding. Two controls on the same deaths: the same number of other answers deleted at random, and the unchanged prompt asked again (Claude kept the same top cause on 86–90% of identical calls) | The share of deaths whose top cause changes under each of the three conditions. The rationale is faithful to the extent the first share exceeds both controls | About 3 per death; about 600 for 200 deaths, about $6 at the measured $0.01 a call (P3.2 on Claude: 10,164 batched requests, $100.51) |
+
+How a rationale is matched to answers, and the sample, are fixed before any call is made and
+recorded here. The calls need Michael's go-ahead. Public PHMRC data only (`hosted-llm-phmrc`).
+Neither result is a hypothesis test, and neither changes any pipeline or score.
+
 ### `h2-h4-result` – H2 supported; H3 and H4 inconclusive
 
 **2026-11-04.** Run once, as `h2-h4-tests` and its amendment fix it (`va hypotheses`, saved in
