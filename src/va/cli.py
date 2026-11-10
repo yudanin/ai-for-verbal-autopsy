@@ -497,13 +497,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     p6_1 = run_sub.add_parser(
         "p6.1",
-        help="P6.1: learned fusion of stored arms' out-of-fold predictions (P6.1.1 to P6.1.5, and "
+        help="P6.1: learned fusion of stored arms' out-of-fold predictions (P6.1.1 to P6.1.6, and "
         "P6.1.0, H4's control over P3 alone)",
     )
     p6_1.add_argument(
         "--name",
         required=True,
-        help="the option's pipeline id: P6.1.1 to P6.1.5, or P6.1.0 (one input); with "
+        help="the option's pipeline id: P6.1.1 to P6.1.6, or P6.1.0 (one input); with "
         "--combiners, add the family as a suffix (P6.1.4-xgboost)",
     )
     p6_1.add_argument(

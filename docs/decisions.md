@@ -39,6 +39,24 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `p6-1-6-cpu-option` – P6.1.6, learned fusion of P3 and P4.1, as the CPU-only option for on-premises use
+
+**2026-11-09.** Run at Michael's request, to give RHSP's IT a measured option that needs no GPU:
+RHSP requires the tool on premises with no data sent to external APIs, and P6.1.4 needs a GPU of
+about 80 GB for Gemma 4. P6.1.6 is the P6.1 combiner search over P3 (XGBoost on the questionnaire)
+and P4.1 (e5-large-v2 embeddings on the CPU, L2 multinomial logistic regression). P3 and P4.1 were
+not retrained: their stored predictions from September, both trained on the CPU, were reused. Its
+inputs were chosen after the outer-fold results were known, so it is exploratory: outside H1–H5,
+never the comparator. On 2026-11-10 Michael confirmed that it stays outside H1–H5, and asked that
+this be stated wherever P6.1.6 appears (card, card index, viewer row and tooltips, pipelines
+workbook).
+
+Result on the pooled outer folds (config `8d93c4f90d9bf7a6`; soft voting in outer folds 1, 3 and 4,
+L2 multinomial logistic regression in 0 and 2): agreement **0.516** (P3 0.487, P6.1.4 0.552), resampled CSMF accuracy 0.652
+(P3 0.650, P6.1.4 0.699), Top-5 0.840, ECE 0.118. Shuffling P3's input costs 24–34 points of
+agreement, P4.1's 11–18. The combiner search took 40 minutes on an Apple M2 Max (12 cores, 32 GB);
+nothing in it used a GPU. The holdout was not read.
+
 ### `claude-p3-2-interpretability` – Claude's coded-only answers are explained by a surrogate model and a test of its rationales, not by its rationales
 
 **2026-11-05.** Michael's decision. The hosted model gives answers but no weights and no token

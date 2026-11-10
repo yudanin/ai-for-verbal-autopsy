@@ -416,6 +416,15 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     # The P6.1 options as run under the A6 rule stay in the store, not in the table.
     assert 'new Set(["P6.1.1", "P6.1.2", "P6.1.3", "P6.1.4", "P6.1.0-trained"])' in page
     assert "DATA.runs.filter((run) => !HIDDEN_FROM_TABLE.has(run.model_id))" in page
+    # P6.1.6 is outside H1-H5: said in its title, its card, its table row and its chart tooltip.
+    assert (
+        '"P6.1.6": { title: "Learned fusion: P3 + P4.1, CPU only (exploratory, outside H1–H5)"'
+        in page
+    )
+    assert 'text: "Exploratory, outside H1–H5: never tested as a hypothesis' in page
+    assert '"P6.1.6": ["exploratory", "Exploratory: outside H1–H5.' in page
+    assert 'class: "row-note", title: ROW_NOTES[row.pipeline][1]' in page
+    assert 'if (ROW_NOTES[row.pipeline]) body += " " + ROW_NOTES[row.pipeline][1];' in page
     # The Prompt column links to the prompt text in a window over the page.
     assert '<dialog id="prompt-modal"' in page and "function showPrompt(run)" in page
     assert "l.prompt_text.system" in page and "dialog.showModal()" in page

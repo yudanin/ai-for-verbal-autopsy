@@ -101,10 +101,12 @@ th { font-size: .8rem; color: var(--muted); font-weight: 600; }
 .verdict-open { color: var(--warn-fg); font-weight: 600; }
 .tests-label { font-size: 15px; margin: 14px 0 6px; }
 .small { font-size: .85rem; }
+.row-note { display: inline-block; padding: 0 5px; border: 1px solid #b7791f; border-radius: 4px; color: #b7791f; font-size: .75rem; font-weight: 700; cursor: help; }
 .hyp-badge { display: inline-block; min-width: 2.2em; text-align: center; padding: 1px 6px; border-radius: 4px; color: #ffffff; font-weight: 700; font-size: .8rem; }
 .hyp-primary { background: #13294b; }
 .hyp-secondary { background: #0b7a7c; }
 @media (prefers-color-scheme: dark) { .hyp-primary { background: #2c4f86; } .hyp-secondary { background: #11999c; } }
+@media (prefers-color-scheme: dark) { .row-note { color: #e0a446; border-color: #e0a446; } }
 td.hyp-cell { white-space: normal; min-width: 15rem; max-width: 21rem; }
 td.hyp-wrap { white-space: normal; min-width: 8rem; max-width: 11rem; }
 ul.hyp-notes { margin: 4px 0 0; padding-left: 1.2em; }
@@ -232,6 +234,7 @@ const PIPELINES = {
   "P6.1.2": { title: "Learned fusion: P3 + P6.2.2 on Claude", text: "XGBoost on the coded questionnaire (P3) and Claude Opus 5.5 reading the raw questionnaire and the narrative (P6.2.2), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. Secondary, like P6.1.1; it contains a P6.2 arm, so it is not independent of P6.2. In the table each option appears twice, as its best combiner on agreement and as its best on CSMF accuracy over the pooled outer folds; those two were picked after seeing the outer folds, for reading only. The run that chooses its combiner by the A6 rule inside each fold is kept in the store." },
   "P6.1.3": { title: "Learned fusion: P3 + P4.1 + P6.2.2 on Claude", text: "XGBoost on the coded questionnaire (P3), frozen narrative embeddings with a classifier (P4.1) and Claude Opus 5.5 on both inputs (P6.2.2), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. Secondary, like P6.1.1; it contains a P6.2 arm. In the table each option appears twice, as its best combiner on agreement and as its best on CSMF accuracy over the pooled outer folds; those two were picked after seeing the outer folds, for reading only. The run that chooses its combiner by the A6 rule inside each fold is kept in the store." },
   "P6.1.5": { title: "Learned fusion: P3 + P5 on Gemma 4", text: "XGBoost on the coded questionnaire (P3) and Gemma 4 on the narrative (P5, prompt v1), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. Open models only; run as the like-for-like reference for P7.3 and P7.4, outside H1 (docs/decisions.md p7-reopened)." },
+  "P6.1.6": { title: "Learned fusion: P3 + P4.1, CPU only (exploratory, outside H1–H5)", text: "Exploratory, outside H1–H5: never tested as a hypothesis, because its inputs were chosen after the outer-fold results were known. XGBoost on the coded questionnaire (P3) and frozen e5-large-v2 embeddings of the narrative with a logistic regression (P4.1), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. Trained on the CPU end to end: P3, P4.1 (the embedder ran on the CPU) and the combiner search (40 minutes on an Apple M2 Max, 12 cores, 32 GB); no GPU, no LLM, hosted or open. Added as the CPU-only option for an on-premises tool (docs/decisions.md p6-1-6-cpu-option)." },
   "P6.1.0": { title: "Stacking control (P6.1 over P3 alone)", text: "Not a fusion: the P6.1 combiner search with P3 as its only input. It is H4's control: P6.1.4's combiner recalibrates whatever it reads, so comparing P6.1.4 with the same combiner over P3 alone leaves the narrative's share (docs/decisions.md h2-h4-tests). This row is the first run, with soft voting among the combiners: it chose soft voting in four of five folds, where it is P3 unchanged, so H4 does not use it. H4 reads P6.1.0-trained, restricted to the four trained families, which is shown under Hypothesis tests and not in this table." },
   "P6.1.4": { title: "Learned fusion: open models (P3 + P4.2 + P6.2.1 on Gemma 4)", text: "XGBoost on the coded questionnaire (P3), Gemma 4 fine-tuned on the narrative (P4.2) and Gemma 4 prompted with both inputs (P6.2.1, prompt v1), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. The P6.1 of the pre-registered H1, on open-weight models only; it contains a P6.2 arm. In the table each option appears twice, as its best combiner on agreement and as its best on CSMF accuracy over the pooled outer folds; those two were picked after seeing the outer folds, for reading only. The run that chooses its combiner by the A6 rule inside each fold is kept in the store and is the one H1 tests." },
   "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
@@ -602,6 +605,10 @@ function methodOf(run, base, tag) {
 // CSMF accuracy instead, stored as P6.1.x-<family> (docs/decisions.md p6-1-viewer-rows).
 // P6.1.0-trained, H4's control, is read in the Hypothesis tests section only; the table and the
 // chart keep the first P6.1.0 run (Michael's choice, 2026-11-04).
+// Pipelines outside the hypothesis tests, tagged in the table's Pipeline cell with a tooltip.
+const ROW_NOTES = {
+  "P6.1.6": ["exploratory", "Exploratory: outside H1–H5. Its inputs (P3 and P4.1) were chosen after the outer-fold results were known, so it is reported but never tested as a hypothesis and never a comparator (docs/decisions.md p6-1-6-cpu-option)."],
+};
 const HIDDEN_FROM_TABLE = new Set(["P6.1.1", "P6.1.2", "P6.1.3", "P6.1.4", "P6.1.0-trained"]);
 
 function overviewRows() {
@@ -680,6 +687,8 @@ function drawOverview() {
     const tr = el("tr", { class: "pick", tabindex: "0", "data-id": row.id },
       OVERVIEW_COLUMNS.map((column) => (column.key === "prompt"
         ? el("td", {}, row.prompt ? promptLink(row.run) : "—")
+        : column.key === "pipeline" && ROW_NOTES[row.pipeline]
+          ? el("td", {}, row.pipeline, " ", el("span", { class: "row-note", title: ROW_NOTES[row.pipeline][1] }, ROW_NOTES[row.pipeline][0]))
         : column.key === "thinking" && row.thinking !== "n/a"
           ? el("td", {}, el("a", { href: thinkingUrlOf(row.run), target: "_blank", rel: "noopener noreferrer", title: "What thinking mode is" }, row.thinking))
         : column.text
@@ -1081,6 +1090,7 @@ function pointTip(row, metrics) {
     if (tag === "mlp") body += " This option's best on CSMF accuracy.";
     else if (tag) body += " This option's best on agreement.";
     if (row.pipeline === "P6.1.4") body += " H1 tests this option with the combiner chosen per fold by the A6 rule.";
+    if (ROW_NOTES[row.pipeline]) body += " " + ROW_NOTES[row.pipeline][1];
   } else if (/^P6\.2\.[12]/.test(row.pipeline)) {
     const questionnaire = row.pipeline === "P6.2.2" ? "the raw PHMRC answers" : "the coded questionnaire";
     body = `${model} reads the demographics, ${questionnaire} written as text and the narrative in one prompt${prompt}, and names up to five causes with probabilities.` + (rules ? ` Rule chosen in each fold: ${rules}.` : "");
