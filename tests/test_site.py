@@ -423,8 +423,21 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     )
     assert 'text: "Exploratory, outside H1–H5: never tested as a hypothesis' in page
     assert '"P6.1.6": ["exploratory", "Exploratory: outside H1–H5.' in page
-    assert 'class: "row-note", title: ROW_NOTES[row.pipeline][1]' in page
-    assert 'if (ROW_NOTES[row.pipeline]) body += " " + ROW_NOTES[row.pipeline][1];' in page
+    assert 'class: "row-note", title: ROW_NOTES[row.run.model_id][1]' in page
+    assert 'if (ROW_NOTES[id]) body += " " + ROW_NOTES[id][1];' in page
+    # P6.1.7 and its new input P4.2-e2b-cpu are outside H1-H5 too (p6-1-7-e2b-cpu). The notes are
+    # keyed by model id, so the E2B row is tagged and P4.2's row, which shares its base, is not.
+    assert (
+        '"P6.1.7": { title: "Learned fusion: P3 + P4.1 + Gemma 4 E2B, CPU only (exploratory, '
+        'outside H1–H5)"' in page
+    )
+    assert '"P4.2-e2b-cpu": { title: "LoRA-tuned LLM classifier: Gemma 4 E2B on a CPU' in page
+    assert '"P6.1.7": ["exploratory", "Exploratory: outside H1–H5.' in page
+    assert '"P4.2-e2b-cpu": ["exploratory", "Exploratory: outside H1–H5.' in page
+    assert '"P4.2": ["exploratory"' not in page
+    assert '"P4.2-e2b-cpu": "Gemma 4 E2B, LoRA + classification layer, CPU" };' in page
+    assert "if (RUN_METHODS[run.model_id]) return RUN_METHODS[run.model_id];" in page
+    assert '  } else if (id === "P4.2-e2b-cpu") {' in page
     # The Prompt column links to the prompt text in a window over the page.
     assert '<dialog id="prompt-modal"' in page and "function showPrompt(run)" in page
     assert "l.prompt_text.system" in page and "dialog.showModal()" in page

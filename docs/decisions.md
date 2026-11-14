@@ -39,6 +39,44 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `p6-1-7-e2b-cpu` – P6.1.7, learned fusion of P3, P4.1 and Gemma 4 E2B fine-tuned on a CPU
+
+**2026-11-14.** Run at Michael's request as a second CPU-only option for RHSP's on-premises tool
+(`p6-1-6-cpu-option`): P6.1.6 with a small LLM added that is fine-tuned without a GPU. The new
+input, **P4.2-e2b-cpu** (config `0efd85a7bd0f5fb7`), is P4.2's recipe on Gemma 4 E2B
+(`google/gemma-4-E2B-it` at `4adf157`) instead of Gemma 4 26B-A4B: LoRA on the attention and MLP
+layers (alpha = rank), a classification layer over the cause list, 2 epochs, batch 16. It was
+trained on the CPU of an Apple M2 Max (12 cores, 8 threads used, 32 GB), with the Linear layers in
+32-bit and the embeddings in bf16, because PyTorch's 16-bit matrix products on this CPU are
+hundreds of times slower than its 32-bit ones. There was no search: each fit reused the rank and
+learning rate that P4.2 chose for the same fold (rank 16 in outer folds 0, 3 and 4, rank 8 in 1 and
+2, learning rate 1e-4; rank 16 and 5e-5 for the confirmation-set model). Every fit's adapters and
+classification layer were saved and reloaded; the largest probability difference after reloading
+was 4.1e-06 (`keep-trained-weights`).
+
+**Exploratory, outside H1–H5, never a comparator.** The five-fold run was started only after a
+check on outer fold 0's test records passed a rule fixed beforehand (go on only if adding E2B to
+P3 + P4.1 gains at least 2 points of agreement there; it gained 2.6). So fold 0's test records
+helped decide that the run exists, and like P6.1.6 its inputs were chosen after outer-fold results
+were known. Both P6.1.7 and P4.2-e2b-cpu are labelled exploratory wherever they appear (cards, card
+index, viewer rows and tooltips).
+
+Result on the pooled outer folds (4,519 deaths; config `3345fc0aa488c146`): agreement **0.525**
+(P6.1.6 0.516, P6.1.4 0.552), **+0.9 points** over P6.1.6, 95% interval −0.0 to +1.8 (paired
+bootstrap over records, 10,000 resamples, seed 0). By fold: +2.7, +0.2, +1.0, 0.0 and +0.7; fold 0,
+the fold the go-ahead rested on, was the best. Resampled CSMF accuracy 0.676 (P6.1.6 0.652), Top-5
+0.845 (0.840), ECE 0.051 (0.118). Combiners chosen: XGBoost in outer folds 0 and 3, random forest
+in 1, L2 multinomial logistic regression in 2 and 4, XGBoost for the confirmation-set model; every
+fit met the A6 CSMF constraint. Agreement lost when an input is shuffled: P3 25–35 points, E2B
+2.5–6.3, P4.1 1.8–5.7. E2B alone: agreement 0.405, resampled CSMF accuracy 0.650, Top-5 0.710,
+ECE 0.090, the same agreement as P4.2 on Gemma 4 26B-A4B with a GPU (0.404, Top-5 0.710).
+
+Compute, all on the CPU: 31 fits, 75.0 hours of training (outer fits 169–177 minutes, inner fits
+134–148, the confirmation-set model 213), peak memory 15.6 GB, no swap growth. The combiner search
+took 6.4 hours with one job; with 8 jobs it gives identical results (checked on outer fold 0:
+same combiner, same scores, probabilities equal) in about 10 minutes per fold. No GPU and no API
+cost. The confirmation set was not read.
+
 ### `p6-1-6-cpu-option` – P6.1.6, learned fusion of P3 and P4.1, as the CPU-only option for on-premises use
 
 **2026-11-09.** Run at Michael's request, to give RHSP's IT a measured option that needs no GPU:

@@ -49,6 +49,7 @@ Limitations · Required sentences · Results.
 | [P6.1.4](P6.1.4.md): learned fusion, open models | evaluated (outer folds) |
 | [P6.1.5](P6.1.5.md): learned fusion, P3 + P5 on Gemma 4 | evaluated (outer folds) |
 | [P6.1.6](P6.1.6.md): learned fusion, P3 + P4.1, CPU only (exploratory, outside H1–H5) | evaluated (outer folds) |
+| [P6.1.7](P6.1.7.md): learned fusion, P3 + P4.1 + Gemma 4 E2B, CPU only (exploratory, outside H1–H5) | evaluated (outer folds) |
 | [P6.3](P6.3.md): fine-tuned data-level fusion | evaluated (outer folds) |
 | [P7.1](P7.1.md): conventional + narrative, P1 + P5 on Claude | evaluated (outer folds) |
 | [P7.2](P7.2.md): conventional + narrative, P2 + P5 on Claude | evaluated (outer folds) |

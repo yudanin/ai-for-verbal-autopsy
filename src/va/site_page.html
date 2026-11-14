@@ -235,6 +235,8 @@ const PIPELINES = {
   "P6.1.3": { title: "Learned fusion: P3 + P4.1 + P6.2.2 on Claude", text: "XGBoost on the coded questionnaire (P3), frozen narrative embeddings with a classifier (P4.1) and Claude Opus 5.5 on both inputs (P6.2.2), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. Secondary, like P6.1.1; it contains a P6.2 arm. In the table each option appears twice, as its best combiner on agreement and as its best on CSMF accuracy over the pooled outer folds; those two were picked after seeing the outer folds, for reading only. The run that chooses its combiner by the A6 rule inside each fold is kept in the store." },
   "P6.1.5": { title: "Learned fusion: P3 + P5 on Gemma 4", text: "XGBoost on the coded questionnaire (P3) and Gemma 4 on the narrative (P5, prompt v1), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. Open models only; run as the like-for-like reference for P7.3 and P7.4, outside H1 (docs/decisions.md p7-reopened)." },
   "P6.1.6": { title: "Learned fusion: P3 + P4.1, CPU only (exploratory, outside H1–H5)", text: "Exploratory, outside H1–H5: never tested as a hypothesis, because its inputs were chosen after the outer-fold results were known. XGBoost on the coded questionnaire (P3) and frozen e5-large-v2 embeddings of the narrative with a logistic regression (P4.1), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. Trained on the CPU end to end: P3, P4.1 (the embedder ran on the CPU) and the combiner search (40 minutes on an Apple M2 Max, 12 cores, 32 GB); no GPU, no LLM, hosted or open. Added as the CPU-only option for an on-premises tool (docs/decisions.md p6-1-6-cpu-option)." },
+  "P6.1.7": { title: "Learned fusion: P3 + P4.1 + Gemma 4 E2B, CPU only (exploratory, outside H1–H5)", text: "Exploratory, outside H1–H5: never tested as a hypothesis, because the five-fold run was started only after a check on outer fold 0's test records. P6.1.6 with a third input: XGBoost on the coded questionnaire (P3), frozen e5-large-v2 embeddings of the narrative with a logistic regression (P4.1), and Gemma 4 E2B fine-tuned on the narrative on a CPU (P4.2-e2b-cpu), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting (the average of the inputs, nothing fitted) and P3's four classifier families. Trained on the CPU end to end: E2B took 75 hours of training over 31 fits and the combiner search 6.4 hours on an Apple M2 Max (12 cores, 32 GB); no GPU, no hosted model. Added as the second CPU-only option for an on-premises tool (docs/decisions.md p6-1-7-e2b-cpu)." },
+  "P4.2-e2b-cpu": { title: "LoRA-tuned LLM classifier: Gemma 4 E2B on a CPU (exploratory, outside H1–H5)", text: "Exploratory, outside H1–H5: built as an input to P6.1.7 and never tested as a hypothesis. P4.2's recipe on the small model: Gemma 4 E2B fine-tuned on the narrative with LoRA adapters on the attention and MLP layers and a classification layer over the cause list, 2 epochs, batch 16. No search: each fit reused the rank and learning rate P4.2 chose for the same fold on Gemma 4 26B-A4B. Trained on the CPU of an Apple M2 Max (8 threads, 32 GB), Linear layers in 32-bit, 31 fits, 75 hours of training, peak memory 15.6 GB; every fit was saved and reloaded. No GPU (docs/decisions.md p6-1-7-e2b-cpu)." },
   "P6.1.0": { title: "Stacking control (P6.1 over P3 alone)", text: "Not a fusion: the P6.1 combiner search with P3 as its only input. It is H4's control: P6.1.4's combiner recalibrates whatever it reads, so comparing P6.1.4 with the same combiner over P3 alone leaves the narrative's share (docs/decisions.md h2-h4-tests). This row is the first run, with soft voting among the combiners: it chose soft voting in four of five folds, where it is P3 unchanged, so H4 does not use it. H4 reads P6.1.0-trained, restricted to the four trained families, which is shown under Hypothesis tests and not in this table." },
   "P6.1.4": { title: "Learned fusion: open models (P3 + P4.2 + P6.2.1 on Gemma 4)", text: "XGBoost on the coded questionnaire (P3), Gemma 4 fine-tuned on the narrative (P4.2) and Gemma 4 prompted with both inputs (P6.2.1, prompt v1), combined. Each input's out-of-fold probabilities over the causes feed one combiner, chosen inside each outer fold by the A6 rule (agreement, with CSMF accuracy no more than 5 points below the comparator's) among soft voting — the average of the inputs, nothing fitted — and P3's four classifier families. Nothing is re-run: the inputs are stored arms. The P6.1 of the pre-registered H1, on open-weight models only; it contains a P6.2 arm. In the table each option appears twice, as its best combiner on agreement and as its best on CSMF accuracy over the pooled outer folds; those two were picked after seeing the outer folds, for reading only. The run that chooses its combiner by the A6 rule inside each fold is kept in the store and is the one H1 tests." },
   "P6.2": { title: "Data-level LLM fusion", text: "The structured responses written out as text, together with the narrative, in one prompt to the pinned model." },
@@ -498,6 +500,8 @@ function section(title, ...children) {
 // The pipelines table: one row per pipeline, or per pipeline and model, from its newest run.
 // Engines and nulls are named here; a learned arm is named by the family its selection kept,
 // and a prompted arm by its language model.
+// Runs whose method their base pipeline does not tell apart (P4.2-e2b-cpu shares P4.2's base).
+const RUN_METHODS = { "P4.2-e2b-cpu": "Gemma 4 E2B, LoRA + classification layer, CPU" };
 const METHOD_NAMES = { "P1": "InterVA", "P2": "InSilicoVA", "P0_null_uniform": "Uniform", "P0_null_random": "Random" };
 const RECORD_SETS = { outer: "Pooled outer folds", holdout: "Confirmation set" };
 // The confirmation set is scored but not shown: the overview has no Records picker and always shows
@@ -586,6 +590,7 @@ function runsOf(rowKey) {
 const keptFamily = (fit) => (fit && fit.chosen ? fit.chosen.family || familyOf(fit.chosen.name) : null);
 
 function methodOf(run, base, tag) {
+  if (RUN_METHODS[run.model_id]) return RUN_METHODS[run.model_id];
   if (run.llm) return (MODEL_NOTES[tag] || {}).name || run.llm.model || "—";
   if (run.finetune) return "Gemma 4 26B-A4B, LoRA + classification layer";
   const kept = run.fits.map(keptFamily).filter((family) => family);
@@ -606,8 +611,11 @@ function methodOf(run, base, tag) {
 // P6.1.0-trained, H4's control, is read in the Hypothesis tests section only; the table and the
 // chart keep the first P6.1.0 run (Michael's choice, 2026-11-04).
 // Pipelines outside the hypothesis tests, tagged in the table's Pipeline cell with a tooltip.
+// Keyed by model id, so P4.2-e2b-cpu is tagged and P4.2 is not.
 const ROW_NOTES = {
   "P6.1.6": ["exploratory", "Exploratory: outside H1–H5. Its inputs (P3 and P4.1) were chosen after the outer-fold results were known, so it is reported but never tested as a hypothesis and never a comparator (docs/decisions.md p6-1-6-cpu-option)."],
+  "P6.1.7": ["exploratory", "Exploratory: outside H1–H5. The five-fold run was started only after a check on outer fold 0's test records, so its inputs were chosen after outer-fold results were known; it is reported but never tested as a hypothesis and never a comparator (docs/decisions.md p6-1-7-e2b-cpu)."],
+  "P4.2-e2b-cpu": ["exploratory", "Exploratory: outside H1–H5. Built as an input to P6.1.7, which was started after a check on outer fold 0's test records; reported but never tested as a hypothesis and never a comparator (docs/decisions.md p6-1-7-e2b-cpu)."],
 };
 const HIDDEN_FROM_TABLE = new Set(["P6.1.1", "P6.1.2", "P6.1.3", "P6.1.4", "P6.1.0-trained"]);
 
@@ -687,8 +695,8 @@ function drawOverview() {
     const tr = el("tr", { class: "pick", tabindex: "0", "data-id": row.id },
       OVERVIEW_COLUMNS.map((column) => (column.key === "prompt"
         ? el("td", {}, row.prompt ? promptLink(row.run) : "—")
-        : column.key === "pipeline" && ROW_NOTES[row.pipeline]
-          ? el("td", {}, row.pipeline, " ", el("span", { class: "row-note", title: ROW_NOTES[row.pipeline][1] }, ROW_NOTES[row.pipeline][0]))
+        : column.key === "pipeline" && ROW_NOTES[row.run.model_id]
+          ? el("td", {}, row.pipeline, " ", el("span", { class: "row-note", title: ROW_NOTES[row.run.model_id][1] }, ROW_NOTES[row.run.model_id][0]))
         : column.key === "thinking" && row.thinking !== "n/a"
           ? el("td", {}, el("a", { href: thinkingUrlOf(row.run), target: "_blank", rel: "noopener noreferrer", title: "What thinking mode is" }, row.thinking))
         : column.text
@@ -1012,7 +1020,7 @@ function showHypothesis(key, rows, best) {
 }
 $("prompt-modal").addEventListener("close", () => $("prompt-modal").classList.remove("wide"));
 
-const SHORT_MODELS = { "ministral3-14b": "Ministral", "medgemma-27b": "MedGemma", "gemma4-26b-a4b": "Gemma 4", "claude-opus-5-5": "Claude" };
+const SHORT_MODELS = { "e2b-cpu": "E2B CPU", "ministral3-14b": "Ministral", "medgemma-27b": "MedGemma", "gemma4-26b-a4b": "Gemma 4", "claude-opus-5-5": "Claude" };
 function shortName(row) {
   const id = row.run.model_id;
   const dash = id.indexOf("-");
@@ -1035,6 +1043,7 @@ const FUSION_INPUTS = {
   "P3": "XGBoost on the coded questionnaire (P3)",
   "P4.1": "frozen e5-large-v2 embeddings of the narrative with a classifier (P4.1)",
   "P4.2": "Gemma 4 fine-tuned on the narrative (P4.2)",
+  "P4.2-e2b-cpu": "Gemma 4 E2B fine-tuned on the narrative on a CPU (P4.2-e2b-cpu)",
   "P5-claude-opus-5-5": "Claude Opus 5.5 reading the narrative (P5)",
   "P5-gemma4-26b-a4b": "Gemma 4 reading the narrative (P5, prompt v1)",
   "P6.2.2-claude-opus-5-5": "Claude Opus 5.5 reading the raw questionnaire and the narrative (P6.2.2)",
@@ -1090,7 +1099,7 @@ function pointTip(row, metrics) {
     if (tag === "mlp") body += " This option's best on CSMF accuracy.";
     else if (tag) body += " This option's best on agreement.";
     if (row.pipeline === "P6.1.4") body += " H1 tests this option with the combiner chosen per fold by the A6 rule.";
-    if (ROW_NOTES[row.pipeline]) body += " " + ROW_NOTES[row.pipeline][1];
+    if (ROW_NOTES[id]) body += " " + ROW_NOTES[id][1];
   } else if (/^P6\.2\.[12]/.test(row.pipeline)) {
     const questionnaire = row.pipeline === "P6.2.2" ? "the raw PHMRC answers" : "the coded questionnaire";
     body = `${model} reads the demographics, ${questionnaire} written as text and the narrative in one prompt${prompt}, and names up to five causes with probabilities.` + (rules ? ` Rule chosen in each fold: ${rules}.` : "");
@@ -1100,6 +1109,8 @@ function pointTip(row, metrics) {
     body = `${model} reads the coded questionnaire as text, with no narrative${prompt}.` + (rules ? ` Rule chosen in each fold: ${rules}.` : "");
   } else if (row.pipeline === "P3.3") {
     body = "Gemma 4 26B-A4B fine-tuned with 16-bit LoRA and a classification layer on the coded questionnaire (every answer), with no narrative.";
+  } else if (id === "P4.2-e2b-cpu") {
+    body = "Gemma 4 E2B fine-tuned with LoRA and a classification layer on the narrative, on a CPU (no GPU), with the settings P4.2 chose for each fold. " + ROW_NOTES[id][1];
   } else if (row.pipeline === "P4.2") {
     body = "Gemma 4 26B-A4B fine-tuned with 16-bit LoRA and a classification layer on the narrative.";
   } else if (row.pipeline === "P4.1") {
