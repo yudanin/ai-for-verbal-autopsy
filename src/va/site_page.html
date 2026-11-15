@@ -182,6 +182,15 @@ a { color: var(--accent); }
 }
 #tip .tip-key { font-weight: 600; }
 #tip.exploratory { border-left: 4px solid var(--explore); }
+#tip a.a6-link { color: var(--accent); text-decoration: underline dotted; cursor: help; }
+#a6-box { position: fixed; z-index: 60; max-width: 360px; background: var(--card); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 9px 30px 9px 11px; font: 400 .8rem/1.45 inherit;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .22); }
+#a6-box ol { margin: 4px 0 0; padding-left: 1.2em; }
+#a6-box li { margin: 0 0 4px; }
+#a6-box .a6-close { position: absolute; top: 4px; right: 6px; border: none; background: none; color: var(--muted);
+  font: 600 .9rem/1 inherit; cursor: pointer; padding: 2px 4px; }
+#a6-box .a6-close:hover { color: var(--fg); }
 [hidden] { display: none !important; }
 @media (max-width: 560px) { dl { grid-template-columns: 1fr; } dt { margin-top: 6px; } }
 </style>
@@ -445,10 +454,15 @@ function tipBox() {
   if (!box) {
     box = el("div", { id: "tip", role: "tooltip" });
     box.hidden = true;
+    box.addEventListener("mouseleave", () => hideTipSoon(null));
     document.body.append(box);
   }
   return box;
 }
+
+// Tooltips never cite the repository's docs: "(docs/decisions.md p7-reopened)" and the like are
+// dropped from any text a tooltip shows (the run page's own descriptions keep them).
+const noDocs = (text) => String(text).replace(/\s*\(docs\/[^)]*\)/g, "");
 
 function showTip(mark, text) {
   // The box lives on <body>, not inside the table, so a scrolling table cannot clip it; inside an
@@ -459,10 +473,11 @@ function showTip(mark, text) {
   box.classList.toggle("exploratory", Boolean(text && text.exploratory));
   if (text && typeof text === "object") {
     // A chart point's tip: the title, then one line per figure ("Agreement: 0.525"), then the text.
-    const rows = (text.rows || []).flatMap(([key, value]) => ["\n", el("span", { class: "tip-key" }, `${key}: `), value]);
-    box.replaceChildren(el("strong", {}, text.title), ...rows, (rows.length ? "\n\n" : "\n") + text.body);
+    const rows = (text.rows || []).flatMap(([key, value]) => ["\n", el("span", { class: "tip-key" }, `${key}: `), noDocs(value)]);
+    const body = [].concat(text.body).map((part) => (typeof part === "string" ? noDocs(part) : part));
+    box.replaceChildren(el("strong", {}, noDocs(text.title)), ...rows, rows.length ? "\n\n" : "\n", ...body);
   }
-  else box.textContent = text;
+  else box.textContent = noDocs(text);
   box.hidden = false;
   const at = mark.getBoundingClientRect();
   const size = box.getBoundingClientRect();
@@ -475,10 +490,47 @@ function showTip(mark, text) {
 function hideTip() {
   const box = $("tip");
   if (box) box.hidden = true;
+  closeA6Box();
+}
+// A chart point's tip stays open while the pointer moves from the point into it (it may hold the
+// "A6 rule" link), and closes once the pointer is over none of the point, the tip and the A6 box.
+let tipTimer = null;
+function hideTipSoon(mark) {
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => {
+    const over = (node) => node && !node.hidden && node.matches(":hover");
+    if (!over(mark) && !over($("tip")) && !over($("a6-box"))) hideTip();
+  }, 200);
+}
+// The "A6 rule" link's box: the rule as this row ran it, in four points. Opens on hover; closes
+// with its [x] or when the pointer leaves it. Clicking the link does nothing.
+function closeA6Box() {
+  const box = $("a6-box");
+  if (box) box.remove();
+}
+function openA6Box(link, points) {
+  closeA6Box();
+  const close = el("button", { class: "a6-close", type: "button", "aria-label": "Close" }, "×");
+  const box = el("div", { id: "a6-box", role: "dialog", "aria-label": "The A6 rule" }, close,
+    el("strong", {}, "The A6 rule"), el("ol", {}, points.map((point) => el("li", {}, point))));
+  close.addEventListener("click", closeA6Box);
+  box.addEventListener("mouseleave", () => { closeA6Box(); hideTipSoon(null); });
+  ($("tip").parentNode || document.body).append(box);
+  const at = link.getBoundingClientRect();
+  const size = box.getBoundingClientRect();
+  box.style.left = Math.max(8, Math.min(at.left, window.innerWidth - size.width - 8)) + "px";
+  box.style.top = (at.bottom + 6 + size.height > window.innerHeight - 8
+    ? Math.max(8, at.top - size.height - 6) : at.bottom + 6) + "px";
+}
+function a6Link(points) {
+  const link = el("a", { href: "#", class: "a6-link" }, "A6 rule");
+  link.addEventListener("click", (event) => event.preventDefault());
+  link.addEventListener("mouseenter", () => openA6Box(link, points));
+  return link;
 }
 
 function info(text) {
-  const mark = el("span", { class: "info", tabindex: "0", role: "button", "aria-label": "What this means: " + text }, "i");
+  const mark = el("span", { class: "info", tabindex: "0", role: "button", "aria-label": "What this means: " + noDocs(text) }, "i");
   mark.addEventListener("mouseenter", () => showTip(mark, text));
   mark.addEventListener("focus", () => showTip(mark, text));
   mark.addEventListener("mouseleave", hideTip);
@@ -714,7 +766,7 @@ function drawOverview() {
       OVERVIEW_COLUMNS.map((column) => (column.key === "prompt"
         ? el("td", {}, row.prompt ? promptLink(row.run) : "—")
         : column.key === "pipeline" && ROW_NOTES[row.run.model_id]
-          ? el("td", {}, row.pipeline, " ", el("span", { class: "row-note", title: ROW_NOTES[row.run.model_id][1] }, ROW_NOTES[row.run.model_id][0]))
+          ? el("td", {}, row.pipeline, " ", el("span", { class: "row-note", title: noDocs(ROW_NOTES[row.run.model_id][1]) }, ROW_NOTES[row.run.model_id][0]))
         : column.key === "thinking" && row.thinking !== "n/a"
           ? el("td", {}, el("a", { href: thinkingUrlOf(row.run), target: "_blank", rel: "noopener noreferrer", title: "What thinking mode is" }, row.thinking))
         : column.text
@@ -1067,13 +1119,6 @@ const FUSION_INPUTS = {
   "P6.2.2-claude-opus-5-5": "Claude Opus 5.5 reading the raw questionnaire and the narrative (P6.2.2)",
   "P6.2.1-gemma4-26b-a4b": "Gemma 4 prompted with the coded questionnaire and the narrative (P6.2.1, prompt v1)",
 };
-const COMBINERS = {
-  soft_vote: "soft voting (the average of the inputs; nothing fitted)",
-  logistic: "penalised multinomial regression, its setting chosen inside each fold",
-  random_forest: "a random forest, its setting chosen inside each fold",
-  xgboost: "XGBoost, its setting chosen inside each fold",
-  mlp: "a small neural network, its setting chosen inside each fold",
-};
 const RULES = {
   V1: "V1 (yes answers only)", V3: "V3 (every answer)",
   R1: "R1 (the answers that carry information)", R3: "R3 (every answer as given)",
@@ -1083,15 +1128,6 @@ const TARGET_TIP = "+3 points on Agreement (H1), no less than -5 points on CSMF 
 
 function listed(items) {
   return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-}
-function chosenSummary(run) {
-  // How often each rule or combiner was chosen across the run's fits: "V3 in all 6 fits".
-  const names = (run.fits || []).map((f) => f && f.chosen && (f.chosen.name || "")).filter((n) => n);
-  if (!names.length) return "";
-  const counts = new Map();
-  for (const n of names) counts.set(n, (counts.get(n) || 0) + 1);
-  const parts = [...counts].map(([n, c]) => `${RULES[n] || n} in ${c === names.length ? "all " + c : c} fits`);
-  return listed(parts);
 }
 // "Compute used" in a chart point's tip: what the pipeline computes on, and what running it on
 // premises needs. A fusion counts its inputs too: it is CPU only when every input is. Read from
@@ -1142,6 +1178,99 @@ function computeOf(run) {
   return `${kinds.join(" + ")}${kinds.length === 1 ? " only" : ""}, incl. inputs`
     + (detail.length ? ` (${detail.join("; ")})` : "") + `; ${COMPUTE_NEEDS[need]}`;
 }
+// "Training time" in a chart point's tip, only where the store records it (empty otherwise; the
+// row is then left out). Conventional algorithms: the engine's time over all fits. Fine-tuned
+// models: GPU-hours of every job behind the run, from each job's own wall time (the jobs a rerun
+// reused from the cache included, as va/cli_finetune.py's _job_hours counts them). Fusions: the
+// combiner search only; their inputs were trained in their own runs. Prompted pipelines do not
+// train, and P3 and P4.1 recorded no time. RUN_TRAINING covers runs trained outside the harness.
+const RUN_TRAINING = { "P4.2-e2b-cpu": "75.0 h on a CPU (31 fits; Apple M2 Max, 8 threads)" };
+function hoursText(seconds) {
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min`;
+  return `${(seconds / 3600).toFixed(1)} h`;
+}
+function trainingOf(run) {
+  if (RUN_TRAINING[run.model_id]) return RUN_TRAINING[run.model_id];
+  if (run.llm) return "";
+  const engine = run.engine || {};
+  if (engine.seconds != null) return `${hoursText(engine.seconds)} on a CPU (${engine.fits} fits)`;
+  if (run.finetune) {
+    const fits = run.finetune.fits || [];
+    const jobs = fits.flatMap((f) => [...(f.search || []).map((s) => s.job || {}), f.final || {}, ...(f.out_of_fold || [])]);
+    const seconds = jobs.reduce((total, job) => total + Number(job.wall_seconds || 0), 0);
+    if (!seconds) return "";
+    const gpu = (((fits[0] || {}).final || {}).gpu || "").match(/H100|H200|A100|L40S|A10G/);
+    return `${(seconds / 3600).toFixed(1)} ${gpu ? gpu[0] : "GPU"} GPU-hours (${jobs.filter((j) => j.wall_seconds).length} jobs)`;
+  }
+  const searches = (run.fits || []).map((f) => f.seconds).filter((t) => t && typeof t === "object");
+  if (/^P6\.1|^P7/.test(run.model_id) && searches.length) {
+    const seconds = searches.reduce((total, t) => total + Number(t.selection || 0) + Number(t.refit || 0), 0);
+    return `${hoursText(seconds)} on a CPU for the combiner search (${searches.length} fits); inputs trained in their own runs`;
+  }
+  return "";
+}
+// What a P6.1 / P7 combiner search or a P3.2 / P6.2 rule pick chose, as tooltip parts: the final
+// model's pick, the five scored (outer-fold) fits' picks, and the A6 rule as a link whose hover box
+// gives the rule as this run ran it (its own candidates, margin and comparator, read from the run).
+const CHOICE_NAMES = { soft_vote: "soft voting", logistic: "logistic regression", random_forest: "random forest",
+  xgboost: "XGBoost", mlp: "small neural network" };
+const FAMILY_LONG = { logistic: "L2 multinomial logistic regression", random_forest: "random forest",
+  xgboost: "XGBoost", mlp: "a small neural network" };
+function choiceParts(run, kind) {
+  const fits = run.fits || [];
+  const final = fits.find((f) => f.fold_id === "holdout-model");
+  const outer = fits.filter((f) => /^outer-/.test(f.fold_id));
+  if (!final || !final.chosen || !outer.length) return null;
+  const nameOf = (fit) => (kind === "rule" ? RULES[fit.chosen.name] || fit.chosen.name
+    : CHOICE_NAMES[fit.chosen.family || familyOf(fit.chosen.name)] || fit.chosen.name);
+  const counts = new Map();
+  for (const fit of outer) counts.set(nameOf(fit), (counts.get(nameOf(fit)) || 0) + 1);
+  const scored = [...counts].map(([n, c]) => `${n} in ${c === outer.length ? "all " + c : c}`).join(", ");
+  const first = nameOf(final);
+  const margin = Math.round(100 * Number(final.csmf_margin != null ? final.csmf_margin : 0.05));
+  const comparator = (final.constraint || {}).comparator || "the comparator";
+  const all = [...outer, final];
+  const fell = all.filter((f) => f.constraint_fallback).length;
+  const label = kind === "rule" ? "Rule" : "Combiner";
+  const within = `whose CSMF accuracy was within ${margin} points of ${comparator}'s`;
+  const rule = fell === 0 ? `Each was the highest-agreement ${kind} ${within} (the `
+    : fell === all.length ? `No ${kind}'s CSMF accuracy was within ${margin} points of ${comparator}'s, so each fit took the one with the highest CSMF accuracy (the `
+    : `Each was the highest-agreement ${kind} ${within}; in ${fell} of the ${all.length} fits none was, and the one with the highest CSMF accuracy was taken (the `;
+  const words = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+  const text = `${label} in the final model: ${first}. In the ${words[outer.length] || outer.length} scored fits: ${scored}. ${rule}`;
+  return [text, a6Link(a6Points(run, kind, margin, comparator)), ").", `${text}A6 rule).`];
+}
+function a6Points(run, kind, margin, comparator) {
+  const candidates = ((run.config || {}).candidates || []);
+  let first;
+  if (kind === "rule") {
+    const names = candidates.map((c) => RULES[c.name] || c.name);
+    first = `Candidates: ${names.length} rules for writing the questionnaire as text: ${listed(names)}. The model answers every record under each rule; nothing is trained.`;
+  } else {
+    const counts = new Map();
+    for (const c of candidates) counts.set(c.family, (counts.get(c.family) || 0) + 1);
+    const soft = counts.has("soft_vote");
+    const trained = [...counts].filter(([f]) => f !== "soft_vote");
+    const per = trained.length && trained.every(([, n]) => n === trained[0][1]) ? trained[0][1] : null;
+    const families = listed(trained.map(([f]) => FAMILY_LONG[f] || f));
+    if (trained.length === 1) {
+      first = `Candidates: the ${trained[0][1]} settings of one family, ${families}; this row is the option run with that family only.`;
+    } else {
+      const fitted = per ? `${per} settings each of ${trained.length === 4 ? "four" : trained.length} families: ${families}`
+        : `${trained.reduce((t, [, n]) => t + n, 0)} settings of ${families}`;
+      first = soft
+        ? `Candidates: ${candidates.length} combiners. One is soft voting (the average of the inputs, nothing fitted). The other ${candidates.length - 1} are ${fitted}.`
+        : `Candidates: ${candidates.length} combiners, ${fitted}. Soft voting is not among them.`;
+    }
+  }
+  return [
+    first,
+    "Scoring: each candidate is scored on the fit's selection folds: the five inner folds for an outer-fold fit, and the five outer folds for the final model. It never sees the records it will be tested on.",
+    `Constraint: only candidates whose resampled CSMF accuracy is no more than ${margin} points below the comparator's are kept. The comparator is whichever of P1, P2 and P3 has the highest agreement on the same records; here it is ${comparator}. If no candidate meets this, the one with the highest CSMF accuracy is taken.`,
+    kind === "rule" ? "Pick: of those, the one with the highest agreement wins. A tie goes to the rule listed first."
+      : "Pick: of those, the one with the highest agreement wins. A tie goes to the earlier family, then the lower setting number.",
+  ];
+}
 function pointTip(row, rows) {
   const run = row.run;
   const about = PIPELINES[row.pipeline] || {};
@@ -1153,27 +1282,29 @@ function pointTip(row, rows) {
   const notes = [kind, row.thinking && row.thinking !== "n/a" ? `thinking ${row.thinking}` : ""].filter((n) => n);
   const model = notes.length ? `${modelName} (${notes.join(", ")})` : modelName;
   const prompt = row.prompt ? ` (${row.prompt})` : "";
-  const rules = chosenSummary(run);
   const family = keptFamily((run.fits || []).find((fit) => fit.fold_id === "holdout-model"));
   let body;
+  let choice = null; // [text, A6 link, text, plain text] from choiceParts
+  let after = "";
   if (/^P6\.1|^P7/.test(row.pipeline)) {
     const inputs = ((run.config || {}).inputs || []).map((i) => FUSION_INPUTS[i.model_id] || i.model_id);
-    const families = new Set((run.fits || []).map((f) => f.chosen && f.chosen.family));
-    const combiner = families.size === 1 ? COMBINERS[[...families][0]] : "chosen in each fold by the A6 rule";
     body = inputs.length === 1
-      ? `Reads one pipeline's out-of-fold probabilities: ${listed(inputs)}. Combiner: ${combiner}.`
-      : `Combines ${inputs.length} pipelines' out-of-fold probabilities: ${listed(inputs)}. Combiner: ${combiner}.`;
-    if (tag === "mlp") body += " This option's best on CSMF accuracy.";
-    else if (tag) body += " This option's best on agreement.";
-    if (row.pipeline === "P6.1.4") body += " H1 tests this option with the combiner chosen per fold by the A6 rule.";
-    if (ROW_NOTES[id]) body += " " + ROW_NOTES[id][1];
+      ? `Reads one pipeline's out-of-fold probabilities: ${listed(inputs)}. `
+      : `Combines ${inputs.length} pipelines' out-of-fold probabilities: ${listed(inputs)}. `;
+    choice = choiceParts(run, "combiner");
+    if (tag === "mlp") after += " This option's best on CSMF accuracy.";
+    else if (tag) after += " This option's best on agreement.";
+    if (row.pipeline === "P6.1.4") after += " H1 tests this option with the combiner chosen per fold by the A6 rule.";
+    if (ROW_NOTES[id]) after += " " + ROW_NOTES[id][1];
   } else if (/^P6\.2\.[12]/.test(row.pipeline)) {
     const questionnaire = row.pipeline === "P6.2.2" ? "the raw PHMRC answers" : "the coded questionnaire";
-    body = `${model} reads the demographics, ${questionnaire} written as text and the narrative in one prompt${prompt}, and names up to five causes with probabilities.` + (rules ? ` Rule chosen in each fold: ${rules}.` : "");
+    body = `${model} reads the demographics, ${questionnaire} written as text and the narrative in one prompt${prompt}, and names up to five causes with probabilities. `;
+    choice = choiceParts(run, "rule");
   } else if (/^P5/.test(row.pipeline)) {
     body = `${model} reads only the narrative${prompt} and names up to five causes with probabilities.`;
   } else if (row.pipeline === "P3.2") {
-    body = `${model} reads the coded questionnaire as text, with no narrative${prompt}.` + (rules ? ` Rule chosen in each fold: ${rules}.` : "");
+    body = `${model} reads the coded questionnaire as text, with no narrative${prompt}. `;
+    choice = choiceParts(run, "rule");
   } else if (row.pipeline === "P3.3") {
     body = "Gemma 4 26B-A4B fine-tuned with 16-bit LoRA and a classification layer on the coded questionnaire (every answer), with no narrative.";
   } else if (id === "P4.2-e2b-cpu") {
@@ -1191,7 +1322,12 @@ function pointTip(row, rows) {
   } else {
     body = about.text || row.method || "";
   }
-  return { title, rows: [...rows, ["Compute used", computeOf(run)]], body, exploratory: Boolean(ROW_NOTES[id]) };
+  const training = trainingOf(run);
+  // The text: plain, or with the choice sentence and its A6 link; `text` is the plain version.
+  const parts = choice ? [body, choice[0], choice[1], choice[2] + after] : [body.trim() + after];
+  const text = choice ? body + choice[3] + after : body.trim() + after;
+  return { title, rows: [...rows, ["Compute used", computeOf(run)], ...(training ? [["Training time", training]] : [])],
+    body: parts, text, exploratory: Boolean(ROW_NOTES[id]) };
 }
 
 // Expected CSMF accuracy of random allocation (Flaxman et al. 2015; va/metrics/csmf.py).
@@ -1480,7 +1616,7 @@ function scatterChart(rows) {
     const name = shortName(p);
     const tip = pointTip(p, [["Agreement", fmt(p.scores.agreement)], [csmfLabel, fmt(p.scores.csmf_shown)]]);
     const figures = tip.rows.map(([key, value]) => `${key}: ${value}`).join(". ");
-    const hit = svg("circle", { class: "hit", cx, cy, r: 12, tabindex: "0", role: "button", "aria-label": `${name}. ${tip.title}. ${figures}. ${tip.body}` });
+    const hit = svg("circle", { class: "hit", cx, cy, r: 12, tabindex: "0", role: "button", "aria-label": noDocs(`${name}. ${tip.title}. ${figures}. ${tip.text}`) });
     const state = [p.id === VIEW.selected ? "selected" : "", lit && !lit.has(p.id) ? "faded" : "",
       filterActive() && !matchesFilter(p) ? "dimmed" : ""].filter((s) => s).join(" ");
     const node = svg("g", { "data-id": p.id, class: state },
@@ -1489,7 +1625,7 @@ function scatterChart(rows) {
       hit);
     hit.addEventListener("mouseenter", () => showTip(hit, tip));
     hit.addEventListener("focus", () => showTip(hit, tip));
-    hit.addEventListener("mouseleave", hideTip);
+    hit.addEventListener("mouseleave", () => hideTipSoon(hit));
     hit.addEventListener("blur", hideTip);
     hit.addEventListener("click", () => selectPipeline(p.id));
     hit.addEventListener("keydown", (event) => {

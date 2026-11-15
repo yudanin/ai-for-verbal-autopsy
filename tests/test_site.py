@@ -423,8 +423,8 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     )
     assert 'text: "Exploratory, outside H1–H5: never tested as a hypothesis' in page
     assert '"P6.1.6": ["exploratory", "Exploratory: outside H1–H5.' in page
-    assert 'class: "row-note", title: ROW_NOTES[row.run.model_id][1]' in page
-    assert 'if (ROW_NOTES[id]) body += " " + ROW_NOTES[id][1];' in page
+    assert 'class: "row-note", title: noDocs(ROW_NOTES[row.run.model_id][1])' in page
+    assert 'if (ROW_NOTES[id]) after += " " + ROW_NOTES[id][1];' in page
     # P6.1.7 and its new input P4.2-e2b-cpu are outside H1-H5 too (p6-1-7-e2b-cpu). The notes are
     # keyed by model id, so the E2B row is tagged and P4.2's row, which shares its base, is not.
     assert (
@@ -451,6 +451,43 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
         in page
     )
     assert "explore-ring" not in page
+    # Training time: a row after Compute used, only where the store records it.
+    assert '...(training ? [["Training time", training]] : [])' in page
+    assert '"P4.2-e2b-cpu": "75.0 h on a CPU (31 fits; Apple M2 Max, 8 threads)"' in page
+    assert 'if (run.llm) return "";' in page  # prompted pipelines do not train
+    assert (
+        "for the combiner search (${searches.length} fits); inputs trained in their own runs"
+        in page
+    )
+    # The choice sentence: the final model's combiner (or rule), the five scored fits' picks, and
+    # "A6 rule" as a link whose hover box (with an [x], closing when the pointer leaves) gives the
+    # rule as the row ran it, in four points.
+    assert (
+        "${label} in the final model: ${first}. "
+        "In the ${words[outer.length] || outer.length} scored fits" in page
+    )
+    assert "Each was the highest-agreement ${kind} ${within} (the `" in page
+    assert 'choice = choiceParts(run, "combiner");' in page
+    assert page.count('choice = choiceParts(run, "rule");') == 2  # P6.2 and P3.2
+    assert 'const link = el("a", { href: "#", class: "a6-link" }, "A6 rule");' in page
+    assert 'link.addEventListener("mouseenter", () => openA6Box(link, points));' in page
+    assert 'el("button", { class: "a6-close", type: "button", "aria-label": "Close" }, "×")' in page
+    assert 'box.addEventListener("mouseleave", () => { closeA6Box(); hideTipSoon(null); });' in page
+    assert "One is soft voting (the average of the inputs, nothing fitted)." in page
+    assert "Soft voting is not among them." in page
+    assert (
+        "the five inner folds for an outer-fold fit, and the five outer folds for the final model"
+        in page
+    )
+    assert "If no candidate meets this, the one with the highest CSMF accuracy is taken." in page
+    assert "A tie goes to the earlier family, then the lower setting number." in page
+    # A chart point's tip stays open while the pointer moves into it.
+    assert 'hit.addEventListener("mouseleave", () => hideTipSoon(hit));' in page
+    # Tooltips never cite the docs.
+    assert 'const noDocs = (text) => String(text).replace(/\\s*\\(docs\\/[^)]*\\)/g, "");' in page
+    assert "title: noDocs(ROW_NOTES[row.run.model_id][1])" in page
+    assert '"aria-label": "What this means: " + noDocs(text)' in page
+    assert "chosenSummary" not in page and "Rule chosen in each fold" not in page
     # The chart is 10% taller than it was (450 / 540).
     assert "const height = narrow ? 495 : 594;" in page
     assert "#tip.exploratory { border-left: 4px solid var(--explore); }" in page
@@ -462,7 +499,7 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
         'pointTip(p, [["Agreement", fmt(p.scores.agreement)], '
         "[csmfLabel, fmt(p.scores.csmf_shown)]])" in page
     )
-    assert 'rows: [...rows, ["Compute used", computeOf(run)]], body,' in page
+    assert 'rows: [...rows, ["Compute used", computeOf(run)],' in page
     # Compute used: where it runs and what on-premises use needs; a fusion counts its inputs.
     assert 'cpu: "runs on premises on a CPU",' in page
     assert 'gpu: "needs a GPU to run on premises",' in page
