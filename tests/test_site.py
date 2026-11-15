@@ -438,6 +438,29 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     assert '"P4.2-e2b-cpu": "Gemma 4 E2B, LoRA + classification layer, CPU" };' in page
     assert "if (RUN_METHODS[run.model_id]) return RUN_METHODS[run.model_id];" in page
     assert '  } else if (id === "P4.2-e2b-cpu") {' in page
+    # Exploratory pipelines are marked in violet: a bar on the table row, a dashed ring on the
+    # chart point, the tag, a bar on the tooltip, and a legend entry right after Narrative.
+    assert "--explore: #7f2fa8;" in page and "--explore: #d08ad9;" in page
+    assert "#b7791f" not in page  # the old amber tag colour is gone
+    assert "tr.exploratory > td:first-child { box-shadow: inset 4px 0 0 var(--explore); }" in page
+    assert 'class: ROW_NOTES[row.run.model_id] ? "pick exploratory" : "pick"' in page
+    assert 'svg("circle", { class: "explore-ring", cx, cy, r: 8.5 })' in page
+    assert "#tip.exploratory { border-left: 4px solid var(--explore); }" in page
+    assert '"Exploratory, outside H1–H5"' in page
+    assert 'const at = present.indexOf("narrative");' in page
+    # A chart point's tip: the title, then Agreement, CSMF accuracy and Compute used as rows,
+    # then the text without the figures.
+    assert (
+        'pointTip(p, [["Agreement", fmt(p.scores.agreement)], '
+        "[csmfLabel, fmt(p.scores.csmf_shown)]])" in page
+    )
+    assert 'rows: [...rows, ["Compute used", computeOf(run)]], body,' in page
+    # Compute used: where it runs and what on-premises use needs; a fusion counts its inputs.
+    assert 'cpu: "runs on premises on a CPU",' in page
+    assert 'gpu: "needs a GPU to run on premises",' in page
+    assert 'api: "not on premises: records go to an external API",' in page
+    assert '"P4.2-e2b-cpu": { kind: "cpu", note: "CPU (fine-tuned on a CPU, no GPU)" }' in page
+    assert '${kinds.length === 1 ? " only" : ""}, incl. inputs`' in page
     # The Prompt column links to the prompt text in a window over the page.
     assert '<dialog id="prompt-modal"' in page and "function showPrompt(run)" in page
     assert "l.prompt_text.system" in page and "dialog.showModal()" in page

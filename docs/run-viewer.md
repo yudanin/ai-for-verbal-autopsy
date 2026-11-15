@@ -149,6 +149,22 @@ It never goes on `main`.
    plumbing, so no second working folder for `gh-pages` is needed (until 2026-10-09 one was
    kept at `~/work/va-pages`). The dry run says whether the files differ from what is live.
 
+   **If the push keeps breaking** (`error: RPC failed; curl 55 Send failure: Broken pipe`, or a
+   TLS error or a reset connection, as on 2026-11-14 with a 270 MB site), publish in parts:
+
+   ```bash
+   scripts/publish_viewer.sh ~/work/va-site --batched
+   ```
+
+   The files go up in pushes of at most about 25 MB, each tried up to 6 times, as commits on a
+   temporary branch, `gh-pages-upload`. If the script stops, run it again: it carries on from
+   what that branch holds and does not send those files again. It then makes the same single
+   fresh commit on GitHub through the API, using the files already there, moves `gh-pages` to
+   it, and deletes the temporary branch. This step needs the GitHub CLI (`gh`), signed in. A
+   local commit cannot be pushed for it: git would send every file once more, since it does
+   not count files the remote has only through an unrelated commit. `PUBLISH_BATCH_KB` and
+   `PUBLISH_TRIES` change the push size and the number of tries.
+
    Every build encrypts the per-record tables afresh (about 20 MB a run), so a commit per
    build would add that much to the repository's history each time, and the history lives in
    the Drive checkout. Old builds have no value: the store rebuilds any of them.
