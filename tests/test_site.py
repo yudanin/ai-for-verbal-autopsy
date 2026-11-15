@@ -438,13 +438,21 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     assert '"P4.2-e2b-cpu": "Gemma 4 E2B, LoRA + classification layer, CPU" };' in page
     assert "if (RUN_METHODS[run.model_id]) return RUN_METHODS[run.model_id];" in page
     assert '  } else if (id === "P4.2-e2b-cpu") {' in page
-    # Exploratory pipelines are marked in violet: a bar on the table row, a dashed ring on the
-    # chart point, the tag, a bar on the tooltip, and a legend entry right after Narrative.
+    # Exploratory pipelines are marked in purple: a bar on the table row, a border on the
+    # chart mark, the tag, a bar on the tooltip, and a legend entry right after Narrative.
     assert "--explore: #7f2fa8;" in page and "--explore: #d08ad9;" in page
     assert "#b7791f" not in page  # the old amber tag colour is gone
     assert "tr.exploratory > td:first-child { box-shadow: inset 4px 0 0 var(--explore); }" in page
     assert 'class: ROW_NOTES[row.run.model_id] ? "pick exploratory" : "pick"' in page
-    assert 'svg("circle", { class: "explore-ring", cx, cy, r: 8.5 })' in page
+    # On the chart the mark itself gets a purple border instead of the white one (no extra ring).
+    assert '{ class: ROW_NOTES[p.run.model_id] ? "dot exploratory" : "dot",' in page
+    assert (
+        ".scatter .dot.exploratory, .scatter .dot.exploratory .box { stroke: var(--explore);"
+        in page
+    )
+    assert "explore-ring" not in page
+    # The chart is 10% taller than it was (450 / 540).
+    assert "const height = narrow ? 495 : 594;" in page
     assert "#tip.exploratory { border-left: 4px solid var(--explore); }" in page
     assert '"Exploratory, outside H1–H5"' in page
     assert 'const at = present.indexOf("narrative");' in page

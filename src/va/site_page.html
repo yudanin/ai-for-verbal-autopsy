@@ -12,9 +12,10 @@
   --good: #22764a; --bar: #2d5b8a; --error: #b3261e; --sel: #e4edf7;
   /* The scatter's three input groups: validated all-pairs on the card (dataviz palette slots 1-3). */
   --s-questionnaire: #2a78d6; --s-narrative: #eb6834; --s-both: #1baf7a; --s-other: #8a8a83;
-  /* Exploratory pipelines, outside H1-H5 (ROW_NOTES): table bar, dashed chart ring, tag, tip bar.
+  /* Exploratory pipelines, outside H1-H5 (ROW_NOTES): table bar, chart mark border, tag, tip bar.
      Contrast 6.8 on the page; colour-blind separation from the four series colours at least
-     10 (OKLab x100); the ring is also dashed, so it does not rest on colour alone. */
+     10 (OKLab x100). The tag and the tip text say "exploratory", so it does not rest on colour
+     alone. */
   --explore: #7f2fa8;
 }
 @media (prefers-color-scheme: dark) {
@@ -23,7 +24,7 @@
     --accent: #8cb5e2; --accent-fg: #10243a; --warn-bg: #3b2f0e; --warn-fg: #f2d589;
     --good: #7fcf9f; --bar: #8cb5e2; --error: #f2958d; --sel: #22354a;
     --s-questionnaire: #3987e5; --s-narrative: #d95926; --s-both: #199e70; --s-other: #8a8a83;
-    --explore: #d08ad9; /* contrast 7.2; colour-blind separation at least 7, plus the dashes */
+    --explore: #d08ad9; /* contrast 7.2; colour-blind separation at least 7 */
   }
 }
 * { box-sizing: border-box; }
@@ -112,7 +113,11 @@ th { font-size: .8rem; color: var(--muted); font-weight: 600; }
 .hyp-secondary { background: #0b7a7c; }
 @media (prefers-color-scheme: dark) { .hyp-primary { background: #2c4f86; } .hyp-secondary { background: #11999c; } }
 tr.exploratory > td:first-child { box-shadow: inset 4px 0 0 var(--explore); }
-.scatter .explore-ring, .legend .explore-ring { fill: none; stroke: var(--explore); stroke-width: 1.5; stroke-dasharray: 3 2; }
+/* An exploratory point's mark gets a purple border instead of the white one; inside a "both" mark
+   the blue dot keeps its white edge. */
+.scatter .dot.exploratory, .scatter .dot.exploratory .box { stroke: var(--explore); stroke-width: 2.5; }
+.scatter .dot.exploratory .inner { stroke: var(--card); stroke-width: 2; }
+.legend .explore-swatch { fill: var(--card); stroke: var(--explore); stroke-width: 2.5; }
 td.hyp-cell { white-space: normal; min-width: 15rem; max-width: 21rem; }
 td.hyp-wrap { white-space: normal; min-width: 8rem; max-width: 11rem; }
 ul.hyp-notes { margin: 4px 0 0; padding-left: 1.2em; }
@@ -1368,7 +1373,7 @@ function scatterChart(rows) {
   if (points.length < 2) return null;
   const width = Math.max(320, Math.min(1248, ($("overview").clientWidth || 1248) - 34));
   const narrow = width < 560;
-  const height = narrow ? 450 : 540;
+  const height = narrow ? 495 : 594; // 10% taller than 450 / 540 (Michael, 2026-11-14)
   const m = { left: 50, right: narrow ? 12 : 20, top: 14, bottom: 44 };
   // Zoomed to the data by default; "0 – 1" shows both measures on their whole scale.
   const full = VIEW.axes === "full";
@@ -1480,8 +1485,7 @@ function scatterChart(rows) {
       filterActive() && !matchesFilter(p) ? "dimmed" : ""].filter((s) => s).join(" ");
     const node = svg("g", { "data-id": p.id, class: state },
       svg("circle", { class: "ring", cx, cy, r: 11 }),
-      ROW_NOTES[p.run.model_id] ? svg("circle", { class: "explore-ring", cx, cy, r: 8.5 }) : null,
-      shapeMark(INPUT_GROUPS[group].shape, cx, cy, 5, { class: "dot", fill: `var(--s-${group})` }),
+      shapeMark(INPUT_GROUPS[group].shape, cx, cy, 5, { class: ROW_NOTES[p.run.model_id] ? "dot exploratory" : "dot", fill: `var(--s-${group})` }),
       hit);
     hit.addEventListener("mouseenter", () => showTip(hit, tip));
     hit.addEventListener("focus", () => showTip(hit, tip));
@@ -1503,8 +1507,8 @@ function scatterChart(rows) {
     swatch(shapeMark(INPUT_GROUPS[group].shape, 7, 7, 4.5, { fill: `var(--s-${group})` })), INPUT_GROUPS[group].label));
   // The exploratory ring goes right after Narrative (after the last group if Narrative is absent).
   if (points.some((p) => ROW_NOTES[p.run.model_id])) {
-    const item = el("span", {}, swatch(svg("circle", { class: "explore-ring", cx: 7, cy: 7, r: 5.5 })),
-      "Exploratory, outside H1–H5", info("Dashed violet ring: a pipeline whose inputs or run were chosen after outer-fold results were known. Reported, but never tested as a hypothesis and never a comparator. The table marks its row with a violet bar and an \"exploratory\" tag."));
+    const item = el("span", {}, swatch(svg("rect", { class: "explore-swatch", x: 2.5, y: 2.5, width: 9, height: 9, rx: 1.5 })),
+      "Exploratory, outside H1–H5", info("Purple border: a pipeline whose inputs or run were chosen after outer-fold results were known. Reported, but never tested as a hypothesis and never a comparator. The table marks its row with a purple bar and an \"exploratory\" tag."));
     const at = present.indexOf("narrative");
     groupItems.splice(at < 0 ? groupItems.length : at + 1, 0, item);
   }
