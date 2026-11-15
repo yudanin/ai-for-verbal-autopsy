@@ -453,12 +453,7 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     assert "explore-ring" not in page
     # Training time: a row after Compute used, only where the store records it.
     assert '...(training ? [["Training time", training]] : [])' in page
-    assert '"P4.2-e2b-cpu": "75.0 h on a CPU (31 fits; Apple M2 Max, 8 threads)"' in page
-    assert 'if (run.llm) return "";' in page  # prompted pipelines do not train
-    assert (
-        "for the combiner search (${searches.length} fits); inputs trained in their own runs"
-        in page
-    )
+    assert "if (run.llm) return null;" in page  # prompted pipelines do not train
     # The choice sentence: the final model's combiner (or rule), the five scored fits' picks, and
     # "A6 rule" as a link whose hover box (with an [x], closing when the pointer leaves) gives the
     # rule as the row ran it, in four points.
@@ -488,6 +483,18 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     assert "title: noDocs(ROW_NOTES[row.run.model_id][1])" in page
     assert '"aria-label": "What this means: " + noDocs(text)' in page
     assert "chosenSummary" not in page and "Rule chosen in each fold" not in page
+    # A fusion's training time adds its inputs that train and have a recorded time (the E2B
+    # input's 75 h for P6.1.7), names the inputs with no recorded time, skips prompted inputs,
+    # and never adds GPU-hours to CPU hours.
+    assert (
+        '"P4.2-e2b-cpu": { cpuSeconds: 75.0 * 3600, detail: "31 fits; Apple M2 Max, 8 threads", '
+        'name: "Gemma 4 E2B input" },' in page
+    )
+    assert "if (r && r.llm) continue; // a prompted input does not train" in page
+    assert "+ combiner search ${hoursText(combiner)}`);" in page
+    assert "`${hoursText(combiner)} on a CPU (combiner search)`" in page
+    assert '(missing.length ? `; ${listed(missing)} not recorded` : "")' in page
+    assert "inputs trained in their own runs" not in page
     # The chart is 10% taller than it was (450 / 540).
     assert "const height = narrow ? 495 : 594;" in page
     assert "#tip.exploratory { border-left: 4px solid var(--explore); }" in page

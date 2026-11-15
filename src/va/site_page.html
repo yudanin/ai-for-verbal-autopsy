@@ -1181,33 +1181,70 @@ function computeOf(run) {
 // "Training time" in a chart point's tip, only where the store records it (empty otherwise; the
 // row is then left out). Conventional algorithms: the engine's time over all fits. Fine-tuned
 // models: GPU-hours of every job behind the run, from each job's own wall time (the jobs a rerun
-// reused from the cache included, as va/cli_finetune.py's _job_hours counts them). Fusions: the
-// combiner search only; their inputs were trained in their own runs. Prompted pipelines do not
-// train, and P3 and P4.1 recorded no time. RUN_TRAINING covers runs trained outside the harness.
-const RUN_TRAINING = { "P4.2-e2b-cpu": "75.0 h on a CPU (31 fits; Apple M2 Max, 8 threads)" };
+// reused from the cache included, as va/cli_finetune.py's _job_hours counts them). Prompted
+// pipelines do not train, and P3 and P4.1 recorded no time. A fusion adds its inputs, as Compute
+// used does: the combiner search plus every input that trains and has a recorded time, broken
+// down; inputs with no recorded time are named; GPU-hours and CPU hours are never added together.
+// RUN_TRAINING covers runs trained outside the harness.
+const RUN_TRAINING = {
+  "P4.2-e2b-cpu": { cpuSeconds: 75.0 * 3600, detail: "31 fits; Apple M2 Max, 8 threads", name: "Gemma 4 E2B input" },
+};
 function hoursText(seconds) {
   if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min`;
   return `${(seconds / 3600).toFixed(1)} h`;
 }
-function trainingOf(run) {
-  if (RUN_TRAINING[run.model_id]) return RUN_TRAINING[run.model_id];
-  if (run.llm) return "";
+// One run's own training, as numbers: { cpu: seconds } or { gpu: seconds, gpuName, jobs, fits };
+// null when the run does not train (a prompted pipeline) or recorded nothing.
+function ownTraining(run) {
+  const extra = RUN_TRAINING[run.model_id];
+  if (extra) return { cpu: extra.cpuSeconds, detail: extra.detail };
+  if (run.llm) return null;
   const engine = run.engine || {};
-  if (engine.seconds != null) return `${hoursText(engine.seconds)} on a CPU (${engine.fits} fits)`;
+  if (engine.seconds != null) return { cpu: engine.seconds, detail: `${engine.fits} fits` };
   if (run.finetune) {
     const fits = run.finetune.fits || [];
     const jobs = fits.flatMap((f) => [...(f.search || []).map((s) => s.job || {}), f.final || {}, ...(f.out_of_fold || [])]);
     const seconds = jobs.reduce((total, job) => total + Number(job.wall_seconds || 0), 0);
-    if (!seconds) return "";
+    if (!seconds) return null;
     const gpu = (((fits[0] || {}).final || {}).gpu || "").match(/H100|H200|A100|L40S|A10G/);
-    return `${(seconds / 3600).toFixed(1)} ${gpu ? gpu[0] : "GPU"} GPU-hours (${jobs.filter((j) => j.wall_seconds).length} jobs)`;
+    return { gpu: seconds, gpuName: gpu ? gpu[0] : "GPU", detail: `${jobs.filter((j) => j.wall_seconds).length} jobs` };
   }
+  return null;
+}
+function trainingOf(run) {
+  const inputs = (run.config || {}).inputs || [];
   const searches = (run.fits || []).map((f) => f.seconds).filter((t) => t && typeof t === "object");
-  if (/^P6\.1|^P7/.test(run.model_id) && searches.length) {
-    const seconds = searches.reduce((total, t) => total + Number(t.selection || 0) + Number(t.refit || 0), 0);
-    return `${hoursText(seconds)} on a CPU for the combiner search (${searches.length} fits); inputs trained in their own runs`;
+  if (!(/^P6\.1|^P7/.test(run.model_id) && inputs.length && searches.length)) {
+    const own = ownTraining(run);
+    if (!own) return "";
+    return own.gpu != null ? `${(own.gpu / 3600).toFixed(1)} ${own.gpuName} GPU-hours (${own.detail})`
+      : `${hoursText(own.cpu)} on a CPU (${own.detail})`;
   }
-  return "";
+  const combiner = searches.reduce((total, t) => total + Number(t.selection || 0) + Number(t.refit || 0), 0);
+  const cpuInputs = [], gpuInputs = [], missing = [];
+  let gpuName = "GPU";
+  for (const i of inputs) {
+    const r = DATA.runs.find((x) => x.model_id === i.model_id && x.config_hash === i.config_hash)
+      || DATA.runs.find((x) => x.model_id === i.model_id);
+    if (r && r.llm) continue; // a prompted input does not train
+    const own = r ? ownTraining(r) : null;
+    const name = (RUN_TRAINING[i.model_id] || {}).name || `${inputShort(i.model_id)} input`;
+    if (!own) missing.push(inputShort(i.model_id));
+    else if (own.gpu != null) { gpuInputs.push({ name, seconds: own.gpu }); gpuName = own.gpuName; }
+    else cpuInputs.push({ name, seconds: own.cpu });
+  }
+  const parts = [];
+  if (gpuInputs.length) {
+    const gpu = gpuInputs.reduce((total, x) => total + x.seconds, 0);
+    parts.push(`${(gpu / 3600).toFixed(1)} ${gpuName} GPU-hours (${listed(gpuInputs.map((x) => x.name))})`);
+  }
+  if (cpuInputs.length) {
+    const cpu = cpuInputs.reduce((total, x) => total + x.seconds, 0) + combiner;
+    parts.push(`${hoursText(cpu)} on a CPU: ${cpuInputs.map((x) => `${x.name} ${hoursText(x.seconds)}`).join(" + ")} + combiner search ${hoursText(combiner)}`);
+  } else {
+    parts.push(`${hoursText(combiner)} on a CPU (combiner search)`);
+  }
+  return parts.join(" + ") + (missing.length ? `; ${listed(missing)} not recorded` : "");
 }
 // What a P6.1 / P7 combiner search or a P3.2 / P6.2 rule pick chose, as tooltip parts: the final
 // model's pick, the five scored (outer-fold) fits' picks, and the A6 rule as a link whose hover box
