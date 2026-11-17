@@ -39,6 +39,37 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `interpretability-no-shap` – SHAP is not used; the fusion gain is explained from stored predictions, and an LLM's use of its input only by interventions
+
+**2026-11-16.** Michael's decision, to be justified in the final report. PHMRC only for now.
+
+Why SHAP, and post-hoc attribution of a black box in general, is not used:
+
+1. It describes a fitted model's input–output behaviour on one data set, not how the model works.
+   For an LLM read as a black box it finds what behaves similarly in our case, with no evidence
+   that this is the model's mechanism or that the same correlates would recur on another fit or
+   data set. Rudin (2019) makes this argument for high-stakes uses.
+2. With correlated inputs the split of credit is a convention, not a property of the model (Kumar
+   et al. 2020); the perturbed inputs it scores are off the data's distribution, more so for text
+   with words masked out (Hooker et al. 2021); and an attribution can be gamed (Slack et al. 2020).
+3. It needs the fitted models; the harness stored predictions, not the P3, P4.1 or combiner
+   models. Chu (2025) used SHAP only for its information-sufficiency models, not for cause
+   assignment; LA-VA (Chen et al. 2025) used no feature attribution.
+
+Used instead:
+
+- **Why fusion beats P3**, from stored outer-fold predictions, treating each input (LLM arms
+  included) as one unit: the exact per-cause decomposition of the change in agreement and in CSMF
+  accuracy; net flips (deaths gained minus deaths lost, by cause and by which input agreed); the
+  split between recalibration and new information against P6.1.0-trained; the gain by narrative
+  length, site and confidence.
+- **What P3 leaned on**: its grouped permutation importance (`va/explain.py`), reported with its
+  stability across the five outer folds, as a description of that model on PHMRC only.
+- **Global surrogates**, if reported at all, as fidelity-labelled descriptions, never as the
+  reason for a prediction.
+- **How an LLM uses its input**: only by interventions on realistic inputs, against
+  random-deletion and repeat controls (`claude-p3-2-interpretability`).
+
 ### `p6-1-7-e2b-cpu` – P6.1.7, learned fusion of P3, P4.1 and Gemma 4 E2B fine-tuned on a CPU
 
 **2026-11-14.** Run at Michael's request as a second CPU-only option for RHSP's on-premises tool
