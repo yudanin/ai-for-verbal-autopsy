@@ -1,145 +1,683 @@
 # Interpretability analysis plan (PHMRC)
 
-**Status:** draft, 2026-11-16, for Michael's approval. Nothing in it has been run.
+**Status:** draft, 2026-11-16, revised 2026-11-21. Nothing in it has been run.
 **Decisions it rests on:** `interpretability-no-shap` (2026-11-16), `claude-p3-2-interpretability`
-(2026-11-05), `h2-h4-tests` (P6.1.0-trained as the recalibration control), `p6-1-6-cpu-option`,
-`p6-1-7-e2b-cpu`.
+(2026-11-05), `h1-h5-result` (2026-10-26), `h2-h4-tests` and `h2-h4-result` (2026-11-04).
 
 ## 1. Questions
 
-1. **Why does fusion beat P3?** Where do the gains in agreement and CSMF accuracy come from, by
-   cause and by death, and how much is recalibration rather than new information?
-2. **What does each component rely on?** P3 on the questionnaire; the narrative arms on the
-   narrative.
-3. **How does the combiner use its inputs?** Which input it follows when they disagree, and how
-   much each input carries.
-4. **Link between the levels:** in the deaths where fusion changed the outcome, what did the
-   narrative input rely on?
+1. **Why does learned fusion beat P3, and why does prompted fusion not?** P6.1.4 is 6.5 points
+   of agreement above P3, and P6.2.1 is 2.5 points below it. Which causes and which cases make
+   up each difference, and how much of P6.1.4's gain is only a better calibration of P3's own
+   probabilities rather than new information from the narrative?
+2. **What does each component's answer depend on?** For P3, which questions; for the narrative
+   inputs, which parts of the narrative and the coded answers.
+3. **How does P6.1.4's combiner use its three inputs?** Which input it follows when their top
+   causes differ, and how much of its agreement each input carries.
+4. **The link between questions 1 and 2:** in the cases P6.1.4 gets right and P3 gets wrong,
+   and where P6.2.1 gave the fusion's answer, what did P6.2.1's answer depend on?
+5. **Where is a fusion no better than its parts?** Which cases and causes an input of P6.1.4
+   got right and the fusion did not, whether recalibrating P3 alone changes the cause shares
+   without picking better causes, and why P6.2.1, which reads the same questionnaire as P3 and
+   the narrative as well, falls below P3.
+6. **When can a prediction be trusted?** How agreement rises when a pipeline's least confident
+   cases are sent to a physician instead.
 
-## 2. Rules for every method
+**How they serve the paper's research questions.** The paper answers RQ2 descriptively, and this
+plan is that answer; it also explains the results behind RQ1, RQ3 and RQ4.
 
-- **PHMRC only**, pooled outer folds (4,519 deaths). The confirmation set (holdout) is never read.
-- **No SHAP and no other post-hoc attribution of a black box** (`interpretability-no-shap`). A
-  fusion's components are treated as units; how an LLM uses its input is shown only by
-  interventions on realistic inputs (M8).
-- **Descriptive, not hypothesis tests.** Uncertainty is shown with a paired bootstrap over deaths
-  (10,000 resamples, seed 0) where a figure is a difference.
-- **Associations, not clinical claims.** Any statement that reads as clinical meaning cites a
-  source or is labelled unsourced.
-- **Exploratory pipelines stay labelled** (P6.1.6, P6.1.7, P4.2-e2b-cpu: outside H1–H5).
-- **Fixed before running:** samples, seeds, matching rules and the sentence splitter for M8 are
-  written into this plan (appendix) before any model call.
+| Paper | Plan questions | Main methods |
+|---|---|---|
+| RQ1: does adding the narrative improve agreement? (H1, H4) | 1, 3, 5 | M2, M3, M4, M12, M13 |
+| RQ2: which parts of the narrative drive any improvement? | 2, 4 | M8, M9 |
+| RQ3: which causes gain most from the narrative? (H2, H3) | 1 | M2 (by cause), M6 (by cause group) |
+| RQ4: beat InterVA and InSilicoVA without losing CSMF accuracy? (H1, H5) | 1 | M2 and M3 (CSMF accuracy) |
+| The abstention rule (top probability below 0.4 flagged) | 6 | M11 |
+
+## 2. Scope
+
+### 2.1 Data
+
+- **PHMRC adult data only** (the 34-cause label space `phmrc_adult_gs34`). The Rakai data is set
+  aside for now.
+- **Two stages, the same analysis.**
+  1. **The pooled outer-fold predictions** of the runs H1–H5 were decided on: 4,519 cases, each
+     scored by a model that did not train on it, in the no-cutoff run (every case answered).
+  2. **The holdout** (1,131 cases), scored by the final models trained on all 4,519 development
+     cases. It is opened once, after the fold analysis is frozen, together with the paper's
+     holdout validation of H1–H5, and the analysis is repeated on it without change (§7).
+
+### 2.2 Pipelines in scope
+
+Only the pipelines that H1–H5 use.
+
+| Pipeline | Role in H1–H5 |
+|---|---|
+| **P3** | The comparator: picked in all five outer folds from the comparator pool. Also an input to P6.1.4 |
+| **P6.1.4** | H1's learned fusion (superior to P3), the pipeline tested in H2–H4, and H5's learned fusion. Its inputs are P3, P4.2 and P6.2.1 Gemma 4 v1 |
+| **P6.2.1 Gemma 4 v1** | H1's prompted fusion (ruled out) and H5's prompted fusion. Also an input to P6.1.4 |
+| **P4.2** | An input to P6.1.4: Gemma 4 26B-A4B LoRA-tuned on the narrative |
+| **P6.1.0-trained** | H4's control: the same combiner search as P6.1.4 over P3 alone |
+| **P1, P2, P3.2** (Gemma 4, MedGemma 27B, Ministral 3 14B, Claude Opus 5.5) | The rest of the comparator pool, never picked. P3.2 Gemma 4 is also P6.2.1's questionnaire-only counterpart in M13 |
 
 ## 3. Methods
 
-| ID | Method | What it answers | Data | New run? | Cost, time |
-|---|---|---|---|---|---|
-| **M1** | **Uniform light layer**: McFadden's pseudo-R², per-cause sensitivity and precision, input-shuffle importance for fusions, the chosen combiner or rule per fit (all already stored) | A comparable first look at every pipeline | Stored | No | $0; minutes; shown in the viewer |
-| **M2** | **Gain decomposition against P3**: the change in agreement split exactly into per-cause terms (deaths of a cause × change in its sensitivity ÷ N); the change in CSMF accuracy split into per-cause terms (change in \|predicted share − true share\|; exact for natural CSMF, per draw then averaged for resampled CSMF); **net flips** (deaths P3 got wrong and fusion right, minus the reverse), each flip labelled by which input agreed with the fusion | Q1 | Stored predictions | No | $0; minutes |
-| **M3** | **Recalibration vs information**: P6.1.0-trained (the same combiner search over P3 alone, H4's control) − P3 = recalibration; fusion − P6.1.0-trained = information from the other inputs; for agreement, CSMF accuracy and ECE. P6.1.0 (with soft voting) as a sensitivity check | Q1 | Stored | No | $0; minutes |
-| **M4** | **Combiner behaviour**: on deaths where the inputs' top causes differ, the share of times the fusion follows each input, and its agreement when it does; stored input-shuffle importance per fold; the combiner chosen per fold and for the final model | Q3 | Stored | No | $0; minutes |
-| **M4b** | **Combiner internals** (optional): refit the chosen combiner (`va run p6.1 --jobs 8`), check that it reproduces the stored probabilities exactly, then read its coefficients (logistic) or splits (trees) | Q3, in depth | Stored inputs | Yes: combiner refit only | $0; ~10 min per pipeline |
-| **M5** | **Stratified gain**: the fusion − P3 gain by narrative length quintile, by site, by P3's confidence band, and by cause group (WHO 2022 categories, Chu Level 3; `va/cause_groups.py`) | Q1: when it helps | Stored | No | $0; minutes |
-| **M6** | **P3's grouped permutation importance with fold stability**: the stored top-20 questions per outer fold; rank stability across the five folds; reported as what this model leaned on in PHMRC | Q2 (P3) | Stored (`explanations`) | No | $0; minutes |
-| **M7** | **Narrative lens** (descriptive): word stems over-represented in the deaths fusion rescued, per cause, from PHMRC's 679 `word_*` columns (used by no arm), with the base rate in all deaths of that cause | Q4, descriptive | Stored + data | No | $0; minutes |
-| **M8a** | **Deletion test, Gemma 4 E2B** (P4.2-e2b-cpu): each death scored by the saved outer-fold model that did not train on it; (i) leave one sentence out, every sentence; (ii) delete pre-specified symptom sentences; control: random sentences of matched length from the same narrative. The model is deterministic, so no repeat control. Measures: change in the top cause, change in the probability of the original top cause and of the true cause | Q2, Q4 (E2B) | Saved E2B models (`~/work/e2b-fold0`, `~/work/e2b-5fold`) | Yes: inference only, local | $0; about 0.35 s per death per condition; well under an hour for the sample |
-| **M8b** | **Deletion test, Claude** (P5, P6.2.2; P3.2 as in `claude-p3-2-interpretability`): delete what the stored rationale cites; controls: the same amount deleted at random, and the unchanged prompt asked again (Claude kept the same top cause on 86–90% of identical calls). Optional: sufficiency (keep only what is cited). For P6.2.2, narrative and questionnaire deleted separately. Measured on probabilities as well as the top cause (Siegel et al. 2024) | Q2, Q4 (Claude) | Stored answers + new calls | Yes: API calls | See §5; needs Michael's go-ahead; public PHMRC only |
-| **M8c** | **Deletion test, open prompted models** (optional; Gemma 4 P6.2.1 v1, the H1 input; P5): as M8b, with a repeat control (Gemma P5 kept its top cause on only about 73% of repeats) | Q2 for the H1 input | New calls on a pod | Yes: pod | Pod time; Michael starts the pod |
-| **M9** | **Global surrogate** (Claude P3.2 only, as decided): ridge multinomial regression on the coded answers, cross-fitted; reported with its fidelity as a description, never as the reason for a prediction | Q2 (P3.2), description | Stored predictions | No | $0; minutes |
-| **M10** | **Referral curve**: agreement on the deaths kept when the least confident X% go to a physician; by pipeline | When to trust a prediction (slide 20's question to physicians) | Stored probabilities | No | $0; minutes |
+### Approach, and why not SHAP
 
-**Sample for M8:** 200 deaths from the outer folds, seed 0: 100 drawn from the deaths P6.1.7 (for
-M8a) or P6.1.3 (for M8b) rescued from P3's errors, 100 drawn at random from all deaths. This
-connects the component tests to the fusion gain (Q4) while keeping a general baseline.
+**What SHAP does.** SHAP [1] explains one prediction by dividing the difference between
+the model's output for that case and its average output among the inputs, using Shapley values
+from game theory. To compute the division it replaces inputs with values taken from other cases
+and records how the output changes. LIME and other post-hoc attribution methods work the same
+way in principle: they probe a fitted model from the outside and fit an explanation to its
+responses.
+
+**Why it is not used** (decision `interpretability-no-shap`):
+
+1. **It describes behaviour, not mechanism.** It reports which inputs move a fitted model's
+   output on our data. For a language model read as a black box, this finds what goes together
+   with the answer in our cases. It gives no evidence that the model uses those inputs to decide,
+   or that the same inputs would come out on another fit or another data set. For high-stakes
+   uses, Rudin [2] argues that post-hoc explanations of black boxes can mislead, and that
+   interpretable models or direct tests should be used instead.
+2. **Correlated inputs make the division arbitrary.** When two inputs carry the same
+   information, how the credit is divided between them is a convention of the method, not a
+   property of the model [3]. Verbal autopsy answers are strongly correlated: symptom
+   clusters, and skip logic that makes one answer depend on another.
+3. **The probed inputs do not occur in reality.** Replacing an input with another case's value
+   makes combinations no real case has (for example "no fever" with "fever for two weeks"). The
+   model's response to them says little about real cases [4]. For a narrative, masking
+   words makes text unlike any real narrative.
+4. **It can be gamed.** A model can be built to show harmless-looking attributions while it
+   relies on something else [5], so a plausible attribution is not evidence by itself.
+5. **It needs the fitted model, and we do not have it.** The harness stored predictions, not
+   P3's or the combiners' fitted models, and P4.2's weights were not kept. For a prompted model,
+   SHAP would need thousands of calls for every case explained.
+
+In verbal autopsy work, Chu [6] used SHAP only in the dissertation's models of how much information a
+questionnaire carries, not for cause assignment; LA-VA [7] used no feature attribution; and
+Mapundu et al. [8] applied LIME to narratives, the approach this plan does not take.
+
+**What is used instead,** in this order of preference:
+
+- **Exact decompositions of stored predictions** (M2, M3, M4, M6, M12, M13). Each fusion input is
+  treated as one unit. The figures need no fitted model and no artificial inputs, and their terms
+  add up exactly to the difference being explained.
+- **Interventions on realistic inputs, against controls** (M9). To learn what a language model's
+  answer depends on, the real input is changed (whole sentences or answers deleted) and the real
+  model is asked again; random deletions of the same size and an unchanged repeat show how much
+  change to expect anyway.
+- **Reading an interpretable model directly** (M5): the combiner's own weights, when the refit
+  reproduces it exactly.
+- **Descriptions, labelled as such** (M7, M8, M10): P3's permutation importance with its fold
+  stability, the words in the rescued cases' narratives, and a surrogate of Claude's answers
+  with its fidelity. None of them is reported as the reason for a prediction.
+
+### M1: Standard profile of each pipeline
+
+- **Questions:** background for questions 1–6.
+- **What it answers:** how each pipeline in scope behaves, using the same metrics for every
+  pipeline, so that the later methods start from a common view. It shows how far the pipeline's
+  probabilities are from a model that knows only the cause shares, which causes it gets right,
+  which causes its answers are trustworthy for, and, for a fusion, which of its inputs it cannot
+  do without.
+- **Why this method:** later differences must not come from measuring pipelines in different
+  ways. Per-cause figures are how verbal autopsy studies report a method's strengths (Chu
+  [6] uses confusion matrices, LA-VA [7] per-cause accuracy), and the pseudo-R² uses the
+  whole probability vector, not only the top cause.
+- **How:**
+  - *McFadden's pseudo-R²* [9]: 1 − (log-likelihood of the pipeline's probabilities for
+    the true causes) ÷ (log-likelihood of the training folds' cause shares). 0 means no better
+    than guessing from the cause shares; higher is better.
+  - *Per-cause sensitivity* (of the cases with cause *c*, the share the pipeline assigns to *c*)
+    and *per-cause precision* (of the cases the pipeline assigns to *c*, the share that have
+    cause *c*), for the 34 causes.
+  - *Input-shuffle importance*, fusions only (already stored for P6.1.4 and P6.1.0-trained): in
+    each outer fold's test cases, one input's probability vectors are shuffled across cases and
+    the fall in agreement is recorded [10].
+  - *Combiner per fit*, fusions only (already stored): the family and setting the selection rule chose
+    in each outer fold and for the final model.
+- **Data:** stored outer-fold probabilities and run records.
+- **New run?** No.
+- **Cost, time:** $0; minutes. Shown in the viewer.
+
+### M2: Gain decomposition against P3
+
+- **Questions:** 1; the labels on the flips also serve question 3.
+- **What it answers:** which causes, and how many cases, make up the difference between a
+  pipeline and P3: P6.1.4's +6.5 points of agreement and +4.8 points of CSMF accuracy, and
+  P6.2.1's −2.5 and +2.7. It also says, for each case a fusion changed, which input gave the
+  fusion's new answer.
+- **Why this method:** the split is exact. Its terms add up to the whole difference, it needs no
+  fitted model and no artificial inputs, and it makes no assumption about how the inputs
+  interact, which is where SHAP's division is arbitrary. It uses the same predictions H1 and H5
+  were decided on.
+- **How:**
+  - *Agreement* splits exactly by cause: the difference = Σ over causes of (cases with cause *c*
+    ÷ 4,519) × (pipeline's sensitivity for *c* − P3's sensitivity for *c*). Each term is one
+    cause's contribution.
+  - *CSMF accuracy* [11] splits by cause the same way: each cause contributes the change
+    in |predicted share − true share|, divided by the formula's denominator. This is exact for
+    the test cases' own cause mix; for the resampled figure (500 random cause mixes, the H5
+    figure) it is computed per mix and averaged.
+  - *Net flips:* cases P3 got wrong and the pipeline got right ("rescued") minus cases P3 got
+    right and the pipeline got wrong ("lost"). Rescued minus lost, divided by 4,519, equals the
+    agreement difference. For P6.1.4 each flip is labelled by which input's top cause matches the
+    fusion's answer (P3, P4.2, P6.2.1, several, or none).
+  - *Uncertainty:* every difference gets a 95% interval from a paired bootstrap over cases
+    [12] (10,000 resamples, seed 0, cases sorted by id, as for H1–H5). The figures are
+    descriptive; no hypothesis is tested. A per-cause term describes these models on PHMRC and
+    is not a clinical claim; any statement that reads as clinical meaning cites a source or is
+    labelled unsourced.
+- **Data:** stored outer-fold probabilities of P3, P6.1.4, P4.2 and P6.2.1.
+- **New run?** No.
+- **Cost, time:** $0; minutes.
+
+### M3: Recalibration against new information
+
+- **Questions:** 1 and 5.
+- **What it answers:** how much of P6.1.4's gain over P3 a trained combiner gives from P3's
+  probabilities alone, and how much needs the narrative inputs. Fusion can gain by reshaping
+  P3's probabilities, which needs no narrative, or by using what the narrative inputs add.
+- **Why this method:** the only way to separate the two without new runs is a control that has
+  the same combiner search and no narrative. P6.1.0-trained is exactly that, already run as H4's
+  control on the same folds.
+- **How:**
+  - *Two parts:* (P6.1.0-trained − P3) is the part from recalibration, and (P6.1.4 −
+    P6.1.0-trained) is the part from the narrative inputs. Both are computed for agreement,
+    resampled CSMF accuracy and ECE [13], and both are split by cause as in M2.
+  - *Cause shares:* P6.1.0-trained is 0.3 points below P3 on agreement but 1.4 points above it
+    on resampled CSMF accuracy: it reshapes P3's cause shares without picking better causes. For
+    each cause, how far P6.1.0-trained moves the predicted share from P3's, and how much of
+    P6.1.4's CSMF term for that cause (M2) P6.1.0-trained already has. This shows whether
+    P6.1.4's CSMF gain comes from the narrative or from the same reshaping.
+  - *Uncertainty:* paired bootstrap intervals as in M2; descriptive.
+- **Data:** stored outer-fold probabilities of P3, P6.1.0-trained and P6.1.4.
+- **New run?** No.
+- **Cost, time:** $0; minutes.
+
+### M4: Combiner behaviour
+
+- **Questions:** 3.
+- **What it answers:** which of its three inputs P6.1.4 follows when their top causes differ,
+  and how often it is right when it follows each.
+- **Why this method:** it counts what the combiner actually did on real cases, rather than
+  modelling it. The cases where the inputs disagree are the only ones where combining makes a
+  difference.
+- **How:** on the cases where the top causes of P3, P4.2 and P6.2.1 are not all the same, a
+  table of how often the fusion's top cause is each input's (or none of them), with the fusion's
+  agreement in each cell, by pattern of disagreement (for example P3 alone against the two
+  narrative inputs). Read beside M1's input-shuffle importance and the combiner chosen per fold.
+  Agreement in each cell gets a paired bootstrap interval as in M2.
+- **Data:** stored outer-fold probabilities of P6.1.4 and its inputs; stored importance and
+  selection logs.
+- **New run?** No.
+- **Cost, time:** $0; minutes.
+
+### M5: Combiner internals (optional)
+
+- **Questions:** 3.
+- **What it answers:** how P6.1.4's combiner weighs each input for each cause. For example, a
+  logistic combiner may put more weight on P6.2.1 for some causes and on P3 for others.
+- **Why this method:** the combiner is a small model whose parameters can be read directly,
+  which is the kind of explanation Rudin [2] recommends over post-hoc attribution. It is
+  optional because M4 shows the combiner's behaviour without a refit.
+- **How:** the combiners were not saved, so they are refitted from the stored inputs with the
+  stored settings (`va run p6.1 --jobs 8`, identical to `--jobs 1`). The refit is accepted only
+  if it reproduces the stored outer-fold probabilities exactly; otherwise it would be a
+  different model. Then its coefficients (logistic family) or its splits and gain per input
+  (tree families) are read, per fold, and kept where they agree across folds.
+- **Data:** stored input probabilities and selection logs.
+- **New run?** Yes: the combiner refit only, local CPU.
+- **Cost, time:** $0; about 10 minutes per fold, under an hour.
+
+### M6: Stratified gain
+
+- **Questions:** 1.
+- **What it answers:** for which kinds of cases fusion helps (P6.1.4) or hurts (P6.2.1), and
+  whether the gain sits where the narrative is longest or where P3 is least sure.
+- **Why this method:** a gain averaged over all cases can hide where it sits. The groups are
+  fixed here, from earlier work and from the hypotheses, so that no search for a striking
+  subgroup takes place.
+- **How:** the M2 agreement difference against P3 computed within groups of cases, with paired
+  bootstrap intervals as in M2:
+  - narrative length in words, in quintiles (LA-VA [7] reports accuracy by narrative
+    length);
+  - the six PHMRC sites;
+  - P3's top probability, in quintiles;
+  - cause group: Chu's Level 3 [6] (`va/cause_groups.py`), the grouping H2 and H3 use.
+- **Data:** stored outer-fold probabilities; the data file for length and site.
+- **New run?** No.
+- **Cost, time:** $0; minutes.
+
+### M7: P3's question importance with fold stability
+
+- **Questions:** 2.
+- **What it answers:** which questionnaire questions P3's predictions depend on most in PHMRC,
+  and whether the same questions come out in every fold. A question that ranks high in one fold
+  only is not a finding.
+- **Why this method:** P3's inputs have names, and the importance is already stored for every
+  fold, measured on test cases rather than training cases [10], [14]. Shuffling a
+  question has the same weakness as SHAP's probing, inputs that do not occur in reality
+  [4], so it is kept only as a description, with its fold stability, and not as an
+  explanation of any prediction.
+- **How:** on each outer fold's test cases all columns of one question are shuffled together,
+  and the fall in agreement is that question's importance. Reported: the top 20 per fold, the
+  number of folds in which each question is in the top 20, and the mean fall. Described as "what
+  this P3 fit depended on in PHMRC", with the known limits: two questions carrying the same
+  information share it, a shuffle breaks the skip logic, and agreement moves in steps of about
+  one point per fold. A question's rank is not a clinical claim about the symptom.
+- **Data:** stored importance tables (`importance.json`).
+- **New run?** No.
+- **Cost, time:** $0; minutes.
+
+### M8: Narrative word lens
+
+- **Questions:** 4, descriptive only.
+- **What it answers:** which words occur more often in the narratives of the cases P6.1.4
+  rescued than in all cases of the same cause. This describes the rescued cases; it is not
+  evidence that any model used those words.
+- **Why this method:** the word columns are independent of every pipeline, so they describe what
+  the rescued narratives contain without attributing anything to a model. M9 then tests what the
+  model used.
+- **How:** PHMRC's 679 `word_*` columns (stemmed word indicators in the released PHMRC data
+  [15]; no pipeline uses them). For each cause with at least 10 rescued cases: the
+  share of rescued cases whose narrative has the word, against the share in all cases of that
+  cause, with a paired bootstrap interval for the difference as in M2. A word that stands out is
+  an association, not a clinical sign; any clinical reading cites a source or is labelled
+  unsourced. The paper excludes these columns from the questionnaire because they can carry a
+  diagnosis the family heard during earlier care; such words (for example a named disease) are
+  reported as such, not as symptoms.
+- **Data:** M2's rescued cases; the data file.
+- **New run?** No.
+- **Cost, time:** $0; minutes.
+
+### M9: Deletion test
+
+- **Questions:** 2 and 4; condition 5 serves question 5 (through M13).
+- **What it answers:** whether a language model's answer depends on the parts of its input that
+  its own rationale cites. A rationale is faithful to the extent that deleting what it cites
+  changes the answer more than deleting other parts of the same size [16]. On the rescued
+  cases this answers question 4.
+- **Why this method:** a model's rationale is not evidence of how it decided [17]; changing
+  the real input and asking the real model again tests the dependence directly. Erasing parts of
+  the input is an established test [18]–[20], and it has been applied to
+  language models' own explanations [21]–[24]. Deleting whole
+  sentences or answers keeps the input closer to a real narrative than masking words. The two
+  controls separate a cited deletion from any deletion and from the model's own variation. We
+  found no verbal autopsy study that uses such a test.
+- **How:** each sampled case is asked again with the run's model revision, prompt, verbalisation
+  rule and decoding, under these conditions:
+  1. the narrative sentences the stored rationale cites, deleted;
+  2. the coded answers it cites, deleted (P6.2.1 only; P3.2 sees no narrative);
+  3. for each of 1 and 2, the same number of other sentences or answers of the same case deleted
+     at random (control for removing any text [25]);
+  4. the unchanged prompt asked again (control for the model's own variation);
+  5. the whole narrative deleted (M9a only): P6.2.1's own prompt with the questionnaire alone,
+     the clean counterpart M13 needs.
+
+  Measured for each condition: the share of cases whose top cause changes, and the change in
+  the probability of the original top cause and of the true cause, since the top cause alone
+  hides smaller shifts [26]; for condition 5 also whether the answer is right. Cases with
+  no stored rationale, or a rationale that cites nothing that can be matched, are counted and
+  left out of conditions 1 and 2. Shares get paired bootstrap intervals as in M2.
+  - **M9a, P6.2.1 Gemma 4 v1:** both H1's prompted fusion and an input to P6.1.4. Sample: 200
+    cases from the outer folds, seed 0: 100 from the cases P6.1.4 rescued where P6.2.1's top
+    cause is the fusion's answer, and 100 at random from all cases.
+  - **M9b, P3.2 Claude Opus 5.5:** a comparator candidate; as already decided in
+    `claude-p3-2-interpretability`, on the coded answers only. Sample: 200 cases at random.
+  - **Fixed before running:** the sentence splitter, the rule that matches a rationale to
+    sentences and answers, the samples and their seeds are written into the appendix and
+    approved before any model call, so that no choice is made after seeing results.
+- **Data:** stored answers and rationales (the answer cache), the data file, the prompt files.
+- **New run?** Yes. M9a: calls to Gemma 4 on a pod that Michael starts. M9b: calls to the Claude
+  API. Public PHMRC data only.
+- **Cost, time:** see §5. Each needs Michael's go-ahead; each starts with a 20-case pilot.
+
+### M10: Global surrogate for P3.2 Claude
+
+- **Questions:** 2.
+- **What it answers:** whether Claude's answers on the coded questionnaire can be described as a
+  linear function of the answers it saw, and if so, which answers go with which cause. A
+  description only, never the reason for a given answer.
+- **Why this method:** the hosted model gives no weights and no token probabilities, so a
+  surrogate fitted to its stored answers is the only global description that needs no calls
+  [27]. Reporting its fidelity first shows how far the description can be trusted.
+- **How:** as decided in `claude-p3-2-interpretability`: a ridge multinomial regression fitted
+  to Claude's stored P3.2 top causes from the coded answers, cross-fitted over the five outer
+  folds (fitted on four, scored on the fifth). Reported first: its *fidelity*, the share of
+  held-out cases where it picks Claude's cause. Coefficients only where their sign agrees in
+  all five folds. Low fidelity is itself the finding. A coefficient is not a clinical claim.
+- **Data:** stored P3.2 Claude predictions; the data file.
+- **New run?** No (a local fit, not a pipeline run).
+- **Cost, time:** $0; minutes.
+
+### M11: Referral curve
+
+- **Questions:** 6.
+- **What it answers:** how agreement on the cases a pipeline keeps rises as more of its least
+  confident cases are sent to a physician. It shows when a prediction can be trusted, which is
+  slide 20's question to the physicians.
+- **Why this method:** it uses only each pipeline's own confidence and answers the physicians'
+  question in their terms; it is the standard way to show a classifier that may abstain
+  [28].
+- **How:** cases sorted by the pipeline's top probability; for each share *x* from 0% to 50% the
+  least confident *x* are removed and agreement on the rest is computed. One curve per
+  pipeline, with paired bootstrap bands as in M2. Each curve marks the point where the paper's
+  abstention rule (top probability below 0.4) would place it, so the curve and the rule can be
+  read together.
+- **Data:** stored outer-fold probabilities.
+- **New run?** No.
+- **Cost, time:** $0; minutes.
+
+### M12: What P6.1.4 keeps, creates and drops
+
+- **Questions:** 5 and 3.
+- **What it answers:** where P6.1.4 is worse than one of its parts. Overall it beats each of its
+  inputs, but in some cases and causes an input may be right where the fusion is not. It
+  also says how much a better combiner could still gain at most, and why an input that is weak
+  alone (P4.2, 0.404) can still add to P3.
+- **Why this method:** a fusion that beats each input overall can still drop correct answers its
+  inputs had; only a case-by-case count shows it. The oracle rate and the diversity measures are
+  the standard ways to describe what an ensemble's members offer [29].
+- **How:**
+  - *Four groups of cases:* **selected** (at least one input right, the fusion right),
+    **dropped** (at least one input right, the fusion wrong), **created** (no input right, the
+    fusion right) and **none** (all wrong). Counted overall, by cause and by which inputs were
+    right.
+  - *Oracle rate:* the share of cases at least one input gets right. It is a ceiling that needs
+    knowing in advance which input is right; the gap between it and P6.1.4's agreement is the
+    most a better combiner could gain.
+  - *Causes where an input beats the fusion:* for each cause, P6.1.4's sensitivity and its CSMF
+    term (as in M2) against each input's, not only P3's. The causes where an input is ahead are
+    listed.
+  - *How differently the inputs err:* for each pair of inputs, the share of cases both get wrong
+    (double fault) and the share where exactly one is right (disagreement). Inputs that are
+    wrong on different cases leave the combiner something to gain.
+  - *Uncertainty:* paired bootstrap intervals as in M2.
+- **Data:** stored outer-fold probabilities of P6.1.4, P3, P4.2 and P6.2.1.
+- **New run?** No.
+- **Cost, time:** $0; minutes.
+
+### M13: Why prompted fusion falls below P3
+
+- **Questions:** 1 and 5.
+- **What it answers:** why P6.2.1, which reads the same coded questionnaire as P3 and the
+  narrative as well, is 2.5 points of agreement below P3. It splits the loss into what the
+  language model loses by reading the questionnaire worse than P3, and what the narrative adds
+  inside the language model; and it shows in which cases the narrative seems to pull the model
+  away from a correct answer.
+- **Why this method:** P3.2 Gemma 4 is the same language model reading the questionnaire alone,
+  so it isolates how well the model reads the questionnaire. M9a's condition 5 removes the one
+  difference that remains, the prompt.
+- **How:**
+  - *Two-part split:* P6.2.1 − P3 = (P3.2 Gemma 4 − P3) + (P6.2.1 − P3.2 Gemma 4). The first
+    part is the language model reading the questionnaire alone against P3 (0.299 against 0.487:
+    −18.8 points); the second is what adding the narrative gives inside the language model (0.462
+    against 0.299: +16.3 points). Each part is split by cause as in M2, with paired bootstrap
+    intervals.
+  - *The cases P3 gets right and P6.2.1 gets wrong,* split by whether P3.2 Gemma 4 gets them
+    right. Wrong suggests the language model cannot read those answers well enough; right
+    suggests the narrative pulled it away from a correct answer.
+  - *The clean version:* P3.2 uses a different prompt from P6.2.1, so the split above is
+    approximate. M9a's condition 5 asks P6.2.1, with its own prompt, the questionnaire alone,
+    and the split is repeated on M9a's 200 cases.
+  - Read beside M12: learned fusion keeps P3's reading of the questionnaire and adds the
+    narrative to it; prompted fusion asks the language model to do both.
+- **Data:** stored outer-fold probabilities of P3, P3.2 Gemma 4 and P6.2.1; M9a's condition 5.
+- **New run?** No, apart from M9a's condition 5 (see M9).
+- **Cost, time:** $0; minutes. Condition 5 is counted in M9a's cost.
 
 ## 4. Methods by pipeline
 
-● = planned; ○ = optional; c = used as the control or comparator; – = not applicable or not
-possible. "In depth" pipelines are the H1 model, RHSP's two CPU options and one Claude reference;
-every other pipeline gets M1 only.
+● = planned; ○ = optional; c = used as the comparator or control; – = not applicable or not
+possible. Hover over a column heading for the method's name; click it to go to the method.
 
-| Pipeline | Role | M1 | M2 | M3 | M4 | M4b | M5 | M6 | M7 | M8 | M9 | M10 | Why |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| **P3** | Structured comparator | ● | c | c | – | – | c | ● | – | – | – | ● | The baseline every gain is measured against; what it leans on |
-| **P6.1.4** | H1 model (P3 + P4.2 + P6.2.1 Gemma) | ● | ● | ● | ● | ○ | ● | – | ● | – | – | ● | The paper's main claim |
-| **P6.1.6** | RHSP CPU option 1, exploratory (P3 + P4.1) | ● | ● | ● | ● | ○ | ● | – | ● | – | – | ● | A deployment candidate |
-| **P6.1.7** | RHSP CPU option 2, exploratory (P3 + P4.1 + E2B) | ● | ● | ● | ● | ○ | ● | – | ● | via E2B | – | ● | A deployment candidate; its E2B input can be tested locally |
-| **P6.1.3** | Claude reference (P3 + P4.1 + P6.2.2 Claude) | ● | ● | ● | ● | ○ | ● | – | ○ | via P6.2.2 | – | ○ | Upper reference for the paper |
-| **P6.1.0-trained** | H4's control (combiner over P3 alone) | ● | – | c | – | – | – | – | – | – | – | – | Separates recalibration from information |
-| **P4.2-e2b-cpu** | Input to P6.1.7, exploratory | ● | – | – | – | – | – | – | – | **M8a** | – | – | Saved, deterministic, local: interventional evidence at $0 |
-| **P4.1** | Input to P6.1.3, P6.1.6, P6.1.7 | ● | – | – | – | – | – | – | – | – | – | – | Model not saved; no interpretable features (embeddings) |
-| **P4.2** | Input to P6.1.4 | ● | – | – | – | – | – | – | – | – | – | – | Weights not kept: outputs only |
-| **P6.2.1 Gemma v1** | Input to P6.1.4 | ● | – | – | – | – | – | – | – | ○ M8c | – | – | Needs a pod |
-| **P6.2.2 Claude** | Input to P6.1.3 | ● | – | – | – | – | – | – | – | **M8b** | – | – | Narrative and questionnaire deleted separately |
-| **P5 Claude** | Narrative-only reference | ● | – | – | – | – | – | – | – | **M8b** | – | – | The purest narrative arm |
-| **P3.2 Claude** | Questionnaire-only LLM | ● | – | – | – | – | – | – | – | **M8b** | ● | – | Already decided (`claude-p3-2-interpretability`) |
-| P1, P2 | Conventional algorithms | ● | – | – | – | – | – | – | – | – | – | ○ | M1 only |
-| P6.1.1, P6.1.2, P6.1.5, P7.1–P7.4, P6.1.x single-family rows | Other fusions and variants | ● | – | – | – | – | – | – | – | – | – | – | M1 only: not chosen, not deployed |
-| P3.3, P6.3 | Fine-tuned (weights not kept) | ● | – | – | – | – | – | – | – | – | – | – | M1 only |
-| P5, P3.2, P6.2 on Gemma, MedGemma, Ministral; prompt and thinking variants | Prompted variants | ● | – | – | – | – | – | – | – | – | – | – | M1 only |
-| Null models | Must lose | – | – | – | – | – | – | – | – | – | – | – | – |
+| Pipeline | [M1](#m1-standard-profile-of-each-pipeline "M1: Standard profile of each pipeline") | [M2](#m2-gain-decomposition-against-p3 "M2: Gain decomposition against P3") | [M3](#m3-recalibration-against-new-information "M3: Recalibration against new information") | [M4](#m4-combiner-behaviour "M4: Combiner behaviour") | [M5](#m5-combiner-internals-optional "M5: Combiner internals (optional)") | [M6](#m6-stratified-gain "M6: Stratified gain") | [M7](#m7-p3s-question-importance-with-fold-stability "M7: P3's question importance with fold stability") | [M8](#m8-narrative-word-lens "M8: Narrative word lens") | [M9](#m9-deletion-test "M9: Deletion test") | [M10](#m10-global-surrogate-for-p32-claude "M10: Global surrogate for P3.2 Claude") | [M11](#m11-referral-curve "M11: Referral curve") | [M12](#m12-what-p614-keeps-creates-and-drops "M12: What P6.1.4 keeps, creates and drops") | [M13](#m13-why-prompted-fusion-falls-below-p3 "M13: Why prompted fusion falls below P3") | Why |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **P3** | ● | c | c | – | – | c | ● | – | – | – | ● | c | c | The comparator every difference is measured against; M7 shows which questions its predictions depend on most |
+| **P6.1.4** | ● | ● | ● | ● | ○ | ● | – | ● | via P6.2.1 | – | ● | ● | – | H1's supported pipeline and the one H2–H4 test: its gain is the main result to explain, and M12 shows where it is still worse than an input |
+| **P6.2.1 Gemma 4 v1** | ● | ● | – | – | – | ● | – | – | ● M9a | – | ● | c | ● | H1's ruled-out pipeline (M13: why it falls below P3), and the input of P6.1.4 that can be tested by deletion |
+| **P4.2** | ● | – | – | c | – | – | – | – | – | – | – | c | – | Input to P6.1.4; its weights were not kept, so only its outputs can be analysed |
+| **P6.1.0-trained** | ● | – | c | – | – | – | – | – | – | – | – | – | – | H4's control: separates recalibration from new information, and shows a fusion no better than its input on agreement |
+| **P3.2 Claude** | ● | – | – | – | – | – | – | – | ● M9b | ● | – | – | – | Comparator candidate; both methods already decided (`claude-p3-2-interpretability`) |
+| **P3.2 Gemma 4** | ● | – | – | – | – | – | – | – | – | – | – | – | c | Comparator candidate never picked; P6.2.1's questionnaire-only counterpart |
+| **P1, P2, P3.2 MedGemma, Ministral** | ● | – | – | – | – | – | – | – | – | – | – | – | – | Comparator candidates never picked |
 
-## 5. Cost of the model calls (M8b)
+## 5. Cost of the model calls (M9)
 
-Per call, measured on our Claude runs with the batch discount: P5 $0.005, P3.2 $0.010, P6.2.1
-$0.010, P6.2.2 $0.014. 200 deaths per arm.
-
-| Arm | Conditions per death | Calls | Cost |
+| Test | Conditions per case | Calls | Cost, time |
 |---|---|---|---|
-| Pilot (20 deaths, P5 and P6.2.2) | as below | ~160 | ~$2 |
-| P5 | cited deletion, random control, repeat | 600 | ~$3 |
-| P6.2.2 | cited narrative, cited answers, a random control for each, repeat | 1,000 | ~$14 |
-| P3.2 (already decided) | cited deletion, random control, repeat | 600 | ~$6 |
-| **Total** | | **~2,360** | **~$25** |
+| M9a pilot (20 cases) | 1, 2, a random control for each, repeat, whole narrative deleted | 120 | Pod time, minutes |
+| M9a, P6.2.1 Gemma 4 v1 (200 outer-fold cases) | as above | 1,200 | Pod time: the run recorded 98,109 backend seconds for 8,134 calls (about 12 s a call, summed over concurrent requests), so at most about 4 hours, less with concurrent requests; the pilot measures it |
+| M9a on the holdout (100 cases, §7) | as above | 600 | Pod time, at most about 2 hours |
+| M9b pilot (20 cases) | 1, random control, repeat | 60 | ~$0.60 |
+| M9b, P3.2 Claude (200 outer-fold cases) | as above | 600 | ~$6 at the measured $0.010 a call with the batch discount |
 
-Adding the sufficiency condition adds one call per death (~+$6); 400 deaths per arm doubles the
-cost. Without the batch discount, double everything. No call is made without Michael's go-ahead.
+No call is made without Michael's go-ahead, and Michael starts and stops the pod.
 
 ## 6. Order of work
 
 | Phase | Methods | Needs |
 |---|---|---|
-| A | M1–M7, M9, M10 on stored data | Nothing new; CPU minutes |
-| B | M4b (optional), M8a on E2B | Local CPU; short |
-| C | M8b: pilot, then P5, P6.2.2, P3.2 | Michael's go-ahead for the calls (~$25) |
-| D | M8c (optional) | A pod, started by Michael |
+| A | M1–M4, M6–M8, M10–M13 on the outer folds (M13's clean version waits for M9a) | Nothing new; CPU minutes |
+| B | M5 (optional) | Local CPU; under an hour |
+| C | M9a on the outer folds: pilot, then the full sample | Michael's go-ahead and a pod |
+| D | M9b: pilot, then the full sample | Michael's go-ahead for the calls (~$7) |
+| E | Freeze (§7.1): the plan, code, fold outputs and a summary of the fold results committed and recorded as a decision | Before the holdout is opened |
+| F | The holdout, opened once with the H1–H5 holdout validation: every method of §7.2, then M9a's holdout sample | A pod for M9a; Michael's go-ahead |
+| G | The paper (§9): tables, figures and numbers regenerated from the outputs of both stages | |
 
-## 7. Outputs
+## 7. Replication on the holdout
 
-- One table or figure per method and pipeline, with the numbers in a JSON file beside it.
-- A "why fusion gains" summary for P6.1.4 and P6.1.7 (M2, M3, M5): the per-cause contributions,
-  the recalibration and information shares, and where the gain is concentrated.
-- A section for the final report, including the justification for not using SHAP
-  (`interpretability-no-shap`).
-- Viewer: M1 for every pipeline; the M2/M3 summary on the in-depth pipelines' run pages (to be
-  agreed).
+### 7.1 Freeze point
 
-## 8. Limits
+- Before the holdout is opened: the appendix is filled in and approved, Phases A–D are done, and
+  the plan, the analysis code, the fold outputs and a written summary of the fold results are
+  committed. The commit is recorded as a decision (`interpretability-plan-frozen`) and its hash
+  goes into the paper. The paper itself is written later.
+- The analysis command refuses to read the holdout until that decision exists.
+- The holdout is opened once, for this plan and the paper's holdout validation of H1–H5 together.
+- Between the two stages only the record set changes: every script takes it as a parameter
+  (`--set outer` or `--set holdout`), with the same settings and seeds. No method, threshold,
+  sample rule or criterion below changes after the freeze; any change goes into the deviation
+  log (§11).
 
-- Component analyses do not add up to an explanation of a fusion: the combiner reweights inputs
-  death by death. M8's sample over-includes the deaths fusion rescued for that reason.
-- The deletion test shows what a model's answer depends on in realistic inputs; it does not show
-  the mechanism inside the model. Deleting sentences still shortens the narrative; the matched
-  random control accounts for length.
-- A rationale-deletion result can reflect self-consistency rather than faithfulness (Parcalabescu
-  and Frank 2024).
-- P4.2, P3.3, P6.3 (weights not kept), P4.1 and the combiners (models not saved) can be analysed
-  only through their stored outputs, except by refitting (M4b).
+### 7.2 What runs on the holdout
+
+The holdout predictions of every pipeline in scope are stored. They come from the final models,
+trained on all 4,519 development cases, so the holdout describes the models as they would be
+deployed rather than the fold models.
+
+| Method | On the holdout | Note |
+|---|---|---|
+| M1 | Yes | Input-shuffle importance is stored for the outer folds only: on the holdout it needs the final P6.1.4 and P6.1.0-trained combiners refitted, accepted only if they reproduce the stored holdout probabilities exactly |
+| M2, M3, M4 | Yes | |
+| M5 | Yes, if run | The final combiner, refitted on the same condition as in M1 |
+| M6 | Descriptive only | Many strata have fewer than 30 holdout cases |
+| M7 | Yes | Needs P3's final model refitted, accepted only if it reproduces the stored holdout probabilities exactly |
+| M8 | Descriptive only | Few causes will have 10 rescued holdout cases |
+| M9a | Yes, on 100 holdout cases drawn at random (seed 0), all five conditions | The holdout has too few rescued cases for the rescued half; condition 5 gives M13's clean split on the holdout |
+| M9b | No | A comparator candidate never picked; the folds suffice |
+| M10 | Yes | The surrogate fitted on the outer folds is scored on the holdout: a clean test of its fidelity |
+| M11, M12, M13 | Yes | |
+
+### 7.3 What counts as holding on the holdout
+
+Fixed now, before either stage. Each figure is reported as **consistent**, **not consistent** or
+**too few cases** (when it rests on fewer than 30 holdout cases). These are descriptive
+judgements, not hypothesis tests, and a figure that is not consistent is reported as it is.
+
+| Method | Consistent when |
+|---|---|
+| M2 | The overall differences in agreement and CSMF accuracy have the same sign as on the folds and their holdout intervals contain the fold estimates; of the five causes with the largest fold contributions, at least four have the same sign on the holdout |
+| M3 | The narrative part (P6.1.4 − P6.1.0-trained) of the agreement gain has a holdout interval above zero, and the recalibration part has the fold sign |
+| M4 | In each disagreement pattern with at least 30 holdout cases, the input the fusion follows most often is the same as on the folds |
+| M7 | At least half of the fold-stable questions (in the top 20 in all five folds) are in the final model's holdout top 20 |
+| M9a | On the random half, deleting the cited sentences changes the top cause more often than the random control, as on the folds; condition 5 moves agreement in the same direction as on the folds |
+| M10 | The holdout fidelity's interval overlaps the fold fidelity's |
+| M11 | The holdout curve stays inside the fold curve's 95% band at 10%, 20% and 30% referred |
+| M12 | The holdout intervals of the four group shares and of the oracle rate contain the fold estimates |
+| M13 | Both parts of the split have the fold signs |
+
+M1, M5, M6 and M8 have no criterion and are reported descriptively on both stages.
+
+### 7.4 Size
+
+1,131 cases over 34 causes leave many causes with fewer than 20 holdout cases. The figures in
+§7.3 are the replication test; per-cause holdout figures are reported as descriptive only. With
+34 causes and 95% intervals, about two per-cause intervals will exclude zero by chance alone, on
+either stage.
+
+## 8. Outputs
+
+- One table or figure per method, pipeline and stage, with the numbers in a JSON file beside it.
+- A summary of why P6.1.4 beats P3 (M2, M3, M4, M6, M12) and why P6.2.1 does not (M2, M6,
+  M13): the per-cause contributions, the recalibration and information shares, where the gain
+  or loss is concentrated, and where a fusion is still no better than one of its parts.
+- A replication table: each §7.3 figure on the folds and on the holdout, with its verdict.
+- The paper's tables, figures and number macros, generated from the JSON (§9.2).
+- Viewer: M1 for every pipeline in scope; the M2 and M3 summary on P6.1.4's and P6.2.1's run
+  pages (to be agreed).
+
+## 9. From plan to paper
+
+### 9.1 Where each part goes
+
+| Plan | Paper (`main.tex`) |
+|---|---|
+| §1 and the RQ table | Introduction: RQ2, which the paper now answers "descriptively", points to this analysis |
+| §2 and §3, without the internal items (go-aheads, the pod, costs, the viewer) | Methods: a new subsection "Interpretability analysis", with a short paragraph on why SHAP is not used |
+| §7.1 | Methods: one paragraph stating that the plan was fixed before the holdout was opened, with the commit hash |
+| M2, M3, M12, M13 results | Results: they replace and extend the current "Sources of the fusion gain" subsection |
+| M8, M9 results | Results: a new subsection answering RQ2 |
+| M11 | Results, beside the abstention rule |
+| §7.3 replication table | Results: a subsection "Replication on the holdout" |
+| The reasons for not using SHAP | Discussion |
+| §10 | Limitations |
+| §11, if not empty | Appendix: deviations from the plan |
+
+Main text: the M2 per-cause figure for P6.1.4 against P3, the M3 split, the M12 four-group
+table, the M13 split, the M9a results, the M11 curves and the replication table. Appendix: M1,
+M4, M6, M7, M8, M10 and every per-cause holdout table.
+
+### 9.2 How numbers reach the paper
+
+- The analysis writes LaTeX tables (`booktabs`, as the paper uses), PDF figures and two macro
+  files, `interp-numbers-outer.tex` and `interp-numbers-holdout.tex` (for example
+  `\InterpGainAgreementPsixonefour`), from the same JSON as everything else. The paper inputs
+  them; no number is typed by hand. The holdout stage fills the second file.
+- The files are copied into the Overleaf project's `figures/` and a new `interp/` folder.
+
+### 9.3 References and terms
+
+- **References:** the paper uses natbib with `IEEEtranN`. Six of this plan's references are
+  already in its `references.bib` under these keys: `chen2025lava`, `chu2025`,
+  `murray2011design`, `murray2011metrics`, `guo2017` and `efron1979`. The other 24 go in as new
+  BibTeX entries.
+- **Terms:** "deaths" for the people and their causes, "cases" for the data and the metrics
+  (as Chen et al. [7] do; decided 2026-11-21). The draft paper says "record" in Data and
+  Methods; the final paper uses "case" there. The plan uses the paper's "holdout" and "selection
+  rule" and its pipeline labels.
+- **Figures:** the plan quotes differences from the stored results, unrounded before
+  subtraction. P6.1.4's CSMF accuracy is 4.84 points above P3's (the H5 estimate), so 4.8; the
+  draft's "4.9" is the difference of the rounded figures (0.699 − 0.650). P6.2.1's is 2.71, so
+  2.7.
+
+## 10. Limits
+
+- The component analyses do not add up to an explanation of P6.1.4: the combiner reweights its
+  inputs case by case. M9a's sample over-includes the cases P6.1.4 rescued for that reason.
+- The deletion test shows what an answer depends on in realistic inputs; it does not show the
+  mechanism inside the model. Deleting sentences also shortens the input; the random control of
+  the same size accounts for that, and a deleted sentence's information may remain in another
+  sentence, so reliance can be understated [25].
+- A rationale-deletion result can reflect the model's self-consistency rather than the
+  faithfulness of its rationale [30].
+- M13's split with P3.2 Gemma 4 compares two prompts, not one prompt with and without the
+  narrative; only M9a's condition 5 gives the clean comparison, and only on 200 outer-fold and
+  100 holdout cases.
+- M12's oracle rate is a ceiling no real combiner reaches: it knows which input is right.
+- P4.2 (weights not kept) and the combiners (not saved) can be analysed only through their stored
+  outputs, except by refitting (M5, and the holdout refits in §7.2).
+- The fold stage describes the fold models and the holdout stage the final models; they are
+  related but not the same models.
 - Everything describes models fitted on PHMRC.
+
+## 11. Deviation log
+
+Every change to this plan after the freeze point (§7.1), and every change after the fold results
+are seen, is recorded here, with its reason. None yet.
+
+| Date | Change | After the fold results? | After the holdout results? | Reason |
+|---|---|---|---|---|
+
 
 ## References
 
-Method sources (PDFs in `Capstone/Papers`): Li, Monroe and Jurafsky 2016; DeYoung et al. 2020
-(ERASER); Hooker et al. 2019 (ROAR); Jacovi and Goldberg 2020; Atanasova et al. 2023; Lanham et al.
-2023; Turpin et al. 2023; Chaturvedi et al. 2024; Parcalabescu and Frank 2024; Madsen et al. 2024;
-Siegel et al. 2024; Matton et al. 2025; Fisher, Rudin and Dominici 2019; Breiman 2001 (not saved).
-For the SHAP decision: Lundberg and Lee 2017; Rudin 2019; Slack et al. 2020; Kumar et al. 2020;
-Hooker, Mentch and Zhou 2021. Verbal autopsy context: Chu 2025; Chen et al. 2025 (LA-VA); Mapundu
-et al. 2023 (LIME on narratives); Wen et al. 2025.
+[1] S. M. Lundberg and S.-I. Lee, "A unified approach to interpreting model predictions," in *Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)*, 2017, pp. 4765–4774.
 
-## Appendix: fixed before Phase B/C (to be filled in and approved)
+[2] C. Rudin, "Stop explaining black box machine learning models for high stakes decisions and use interpretable models instead," *Nature Mach. Intell.*, vol. 1, no. 5, pp. 206–215, 2019.
+
+[3] I. E. Kumar, S. Venkatasubramanian, C. Scheidegger, and S. Friedler, "Problems with Shapley-value-based explanations as feature importance measures," in *Proc. 37th Int. Conf. Mach. Learn. (ICML)*, 2020, pp. 5491–5500.
+
+[4] G. Hooker, L. Mentch, and S. Zhou, "Unrestricted permutation forces extrapolation: Variable importance requires at least one more model, or there is no free variable importance," *Statist. Comput.*, vol. 31, no. 6, Art. no. 82, 2021.
+
+[5] D. Slack, S. Hilgard, E. Jia, S. Singh, and H. Lakkaraju, "Fooling LIME and SHAP: Adversarial attacks on post hoc explanation methods," in *Proc. AAAI/ACM Conf. AI, Ethics, Soc. (AIES)*, 2020, pp. 180–186.
+
+[6] Y. Chu, "Leveraging language models and machine learning in verbal autopsy analysis," Ph.D. dissertation, Dept. Sociol., The Ohio State Univ., Columbus, OH, USA, 2025. arXiv:2508.19274.
+
+[7] Y. T. Chen, T. H. McCormick, L. Liu, and A. Datta, "LAVA: Language model assisted verbal autopsy for cause-of-death determination," arXiv:2509.09602, 2025.
+
+[8] M. T. Mapundu, C. W. Kabudula, E. Musenge, V. Olago, and T. Celik, "Explainable stacked ensemble deep learning (SEDL) framework to determine cause of death from verbal autopsies," *Mach. Learn. Knowl. Extr.*, vol. 5, no. 4, 2023, doi: 10.3390/make5040079.
+
+[9] D. McFadden, "Conditional logit analysis of qualitative choice behavior," in *Frontiers in Econometrics*, P. Zarembka, Ed. New York, NY, USA: Academic Press, 1974, pp. 105–142.
+
+[10] L. Breiman, "Random forests," *Mach. Learn.*, vol. 45, no. 1, pp. 5–32, 2001.
+
+[11] C. J. L. Murray, R. Lozano, A. D. Flaxman, A. Vahdatpour, and A. D. Lopez, "Robust metrics for assessing the performance of different verbal autopsy cause assignment methods in validation studies," *Popul. Health Metr.*, vol. 9, Art. no. 28, 2011.
+
+[12] B. Efron, "Bootstrap methods: Another look at the jackknife," *Ann. Statist.*, vol. 7, no. 1, pp. 1–26, 1979.
+
+[13] C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger, "On calibration of modern neural networks," in *Proc. 34th Int. Conf. Mach. Learn. (ICML)*, 2017, pp. 1321–1330.
+
+[14] A. Fisher, C. Rudin, and F. Dominici, "All models are wrong, but many are useful: Learning a variable's importance by studying an entire class of prediction models simultaneously," *J. Mach. Learn. Res.*, vol. 20, no. 177, pp. 1–81, 2019.
+
+[15] C. J. L. Murray *et al.*, "Population Health Metrics Research Consortium gold standard verbal autopsy validation study: Design, implementation, and development of analysis datasets," *Popul. Health Metr.*, vol. 9, Art. no. 27, 2011.
+
+[16] A. Jacovi and Y. Goldberg, "Towards faithfully interpretable NLP systems: How should we define and evaluate faithfulness?" in *Proc. 58th Annu. Meeting Assoc. Comput. Linguist. (ACL)*, 2020, pp. 4198–4205.
+
+[17] M. Turpin, J. Michael, E. Perez, and S. R. Bowman, "Language models don't always say what they think: Unfaithful explanations in chain-of-thought prompting," in *Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)*, 2023.
+
+[18] J. Li, W. Monroe, and D. Jurafsky, "Understanding neural networks through representation erasure," arXiv:1612.08220, 2016.
+
+[19] J. DeYoung *et al.*, "ERASER: A benchmark to evaluate rationalized NLP models," in *Proc. 58th Annu. Meeting Assoc. Comput. Linguist. (ACL)*, 2020, pp. 4443–4458.
+
+[20] A. Chaturvedi, S. Bhar, S. Saha, U. Garain, and N. Asher, "Analyzing semantic faithfulness of language models via input intervention on question answering," *Comput. Linguist.*, vol. 50, no. 1, 2024.
+
+[21] P. Atanasova, O.-M. Camburu, C. Lioma, T. Lukasiewicz, J. G. Simonsen, and I. Augenstein, "Faithfulness tests for natural language explanations," in *Proc. 61st Annu. Meeting Assoc. Comput. Linguist. (ACL)*, 2023.
+
+[22] T. Lanham *et al.*, "Measuring faithfulness in chain-of-thought reasoning," arXiv:2307.13702, 2023.
+
+[23] A. Madsen, S. Chandar, and S. Reddy, "Are self-explanations from large language models faithful?" in *Findings Assoc. Comput. Linguist.: ACL 2024*, 2024.
+
+[24] K. Matton, R. O. Ness, J. Guttag, and E. Kıcıman, "Walk the talk? Measuring the faithfulness of large language model explanations," in *Proc. Int. Conf. Learn. Represent. (ICLR)*, 2025.
+
+[25] S. Hooker, D. Erhan, P.-J. Kindermans, and B. Kim, "A benchmark for interpretability methods in deep neural networks," in *Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)*, 2019.
+
+[26] N. Y. Siegel, O.-M. Camburu, N. Heess, and M. Perez-Ortiz, "The probabilities also matter: A more faithful metric for faithfulness of free-text explanations in large language models," in *Proc. 62nd Annu. Meeting Assoc. Comput. Linguist. (ACL)*, 2024.
+
+[27] M. W. Craven and J. W. Shavlik, "Extracting tree-structured representations of trained networks," in *Proc. Adv. Neural Inf. Process. Syst. (NIPS)*, 1996, pp. 24–30.
+
+[28] Y. Geifman and R. El-Yaniv, "Selective classification for deep neural networks," in *Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)*, 2017, pp. 4878–4887.
+
+[29] L. I. Kuncheva and C. J. Whitaker, "Measures of diversity in classifier ensembles and their relationship with the ensemble accuracy," *Mach. Learn.*, vol. 51, no. 2, pp. 181–207, 2003.
+
+[30] L. Parcalabescu and A. Frank, "On measuring faithfulness or self-consistency of natural language explanations," in *Proc. 62nd Annu. Meeting Assoc. Comput. Linguist. (ACL)*, 2024.
+
+PDFs of [1]–[7], [14], [16]–[26] and [30] are in `Capstone/Papers`.
+
+## Appendix: fixed before Phases C and D (to be filled in and approved)
 
 - Sentence splitter for PHMRC narratives.
-- Symptom sentence sets for M8a (ii): how P3's top questions map to sentences.
-- Rule for matching a rationale to sentences and to questionnaire answers (M8b).
-- Sample draw: seeds and the exact rescued-death definition.
+- Rule for matching a rationale to narrative sentences and to coded answers.
+- Sample draws: seeds and the exact definition of a rescued case.
