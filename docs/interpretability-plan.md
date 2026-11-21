@@ -676,8 +676,71 @@ are seen, is recorded here, with its reason. None yet.
 
 PDFs of [1]–[7], [14], [16]–[26] and [30] are in `Capstone/Papers`.
 
-## Appendix: fixed before Phases C and D (to be filled in and approved)
+## Appendix: fixed before Phases C and D
 
-- Sentence splitter for PHMRC narratives.
-- Rule for matching a rationale to narrative sentences and to coded answers.
-- Sample draws: seeds and the exact definition of a rescued case.
+**Status:** drafted 2026-11-21, for approval. Drafted from the stored outer-fold answers of
+P6.2.1 Gemma 4 v1 and P3.2 Claude (the checks are quoted below). No model call has been made and
+the holdout was not read. Once approved, the code that applies these rules is committed and its
+hash recorded here before any call.
+
+### A.1 Sentence splitter
+
+- The narrative is the text the run sent.
+- It is split after ".", "!", "?" or ";" followed by a space. Each piece is trimmed; empty pieces
+  are dropped. A piece of fewer than 3 words is joined to the sentence before it. Redaction
+  marks such as "[HOSPITAL]" stay as words.
+- Outer-fold narratives have a median of 6 sentences (mean 6.7).
+- After a deletion, the remaining sentences are joined in their original order with one space.
+  If every sentence is deleted, the narrative is given as the run gives a case with no narrative.
+
+### A.2 Matching a rationale to sentences and answers
+
+- **Words.** Lowercase alphabetic words of 3 or more letters. A fixed stop list is removed:
+  function words, and words that name the person, the setting or the reasoning rather than a
+  finding (for example deceased, patient, hospital, doctor, told, died, cause, suggests,
+  points, consistent, history, known). One suffix is stripped from a fixed list (-ations,
+  -ation, -ings, -ing, -edly, -ed, -ies, -es, -s, -ly, -ness, -ment, -ive, -al, -ic, -ous)
+  when at least 4 letters remain.
+- **A narrative sentence is cited** when it shares at least one word, so reduced, with the
+  rationale.
+- **An answer is cited** when its line is a "yes" answer ("…: yes") and shares at least one word
+  with the rationale. Deleting an answer removes its line and the lines right after it that
+  describe the same finding (lines that begin "the …", for example "the fever lasted 8.8 days or
+  less"). "No" and "not known" answers are never deleted, so a deletion never states a new
+  answer.
+- **How often it matches** (P6.2.1, outer folds): at least one cited sentence in 73% of cases
+  (3,307 of 4,519), 25% of all sentences; at least one cited "yes" answer in 89% of cases
+  (4,015), a median of 2 of 13.
+- **Known weakness.** A word-level rule misses paraphrase ("uterine rupture" for "the womb had
+  ruptured") and can match a word used in another sense. It is chosen because it is fixed,
+  transparent and the same for every case. Cases with nothing cited are counted and left out of
+  conditions 1 and 2 (M9).
+
+### A.3 Random controls
+
+- For each case and each of conditions 1 and 2, the same number of uncited sentences (or uncited
+  "yes" answers) is deleted at random. The seed is the first 8 hexadecimal digits of
+  SHA-256 of "<record id>|<condition>".
+- If fewer uncited items exist than cited ones, every uncited item is deleted and the shortfall
+  recorded; if none exist, the control is missing for that case and counted.
+
+### A.4 Samples
+
+- **Rescued case** (M9a): an outer-fold case P6.1.4 gets right, P3 gets wrong, and whose
+  P6.2.1 top cause is P6.1.4's answer. 425 of the 589 rescued cases qualify.
+- **M9a, outer folds:** 100 rescued cases drawn without replacement from the qualifying record
+  ids in sorted order with NumPy's `default_rng(0)`; 100 cases drawn the same way with
+  `default_rng(1)` from the other outer-fold cases. Pilot: the first 10 of each draw.
+- **M9a, holdout** (Phase F): 100 holdout cases with `default_rng(2)` over the sorted holdout
+  record ids, which the fold file lists without any outcome.
+- **M9b:** 200 outer-fold cases with `default_rng(3)`. Pilot: the first 20.
+- Each draw is written to the records folder, and its hash recorded, before any call.
+
+### A.5 How each call is made
+
+- The stored run's model revision, prompt file and hash, answer schema, decoding, verbalisation
+  rule (V3 in every fit of both runs), answer parser and retry rule. The hosted model also keeps
+  the run's effort level and batch mode.
+- The answers are cached under their own key, so they never mix with the run's answers.
+- Condition 4 sends the unchanged message. A served model at the pinned decoding may return the
+  same reply every time; that is reported as it is.
