@@ -19,14 +19,26 @@ from pathlib import Path
 from va.cv import RunError, check_fold_file
 from va.folds import read_folds
 from va.ingest import load_dataset
-from va.interpret import m1, m2, m3, m4, m6, m11, m12, m13, output
+from va.interpret import m1, m2, m3, m4, m6, m7, m8, m10, m11, m12, m13, output
 from va.interpret.data import SETS, InterpretError, load_bundle
 from va.interpret.scope import SCOPE
 from va.labels import get_label_space
 from va.paths import InsideRepositoryError
 
 #: Method -> its module. Each module has ``analyse`` (or ``decompose`` for M2) and ``summary``.
-MODULES = {"M1": m1, "M2": m2, "M3": m3, "M4": m4, "M6": m6, "M11": m11, "M12": m12, "M13": m13}
+MODULES = {
+    "M1": m1,
+    "M2": m2,
+    "M3": m3,
+    "M4": m4,
+    "M6": m6,
+    "M7": m7,
+    "M8": m8,
+    "M10": m10,
+    "M11": m11,
+    "M12": m12,
+    "M13": m13,
+}
 METHODS = (*MODULES, "all")
 
 
@@ -39,7 +51,13 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--label-space", required=True, help="label space id")
     p.add_argument("--folds", required=True, help="the fold file the runs were produced under")
     p.add_argument("--results", required=True, help="the result store's root folder")
-    p.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    p.add_argument(
+        "--codebook", help="the data file's codebook: checks its columns; M7 takes question texts"
+    )
+    p.add_argument(
+        "--words",
+        help="M8: the IHME adult release with the word_* columns (IHME_PHMRC_VA_DATA_ADULT_...csv)",
+    )
     p.add_argument(
         "--set",
         required=True,
@@ -84,7 +102,10 @@ def run(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
             progress(
                 f"{method} on the {args.record_set} set, {args.bootstrap} bootstrap replicates"
             )
-            results, records = _run_method(method, bundle, args)
+            if method == "M8" and not args.words:
+                progress("M8 skipped: it needs --words")
+                continue
+            results, records = _run_method(method, bundle, dataset, args)
             for line in MODULES[method].summary(results):
                 print(line)
             paths.append(output.write(out, method, bundle, results, records))
@@ -96,7 +117,7 @@ def run(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
     return 0
 
 
-def _run_method(method: str, bundle, args: argparse.Namespace) -> tuple[dict, dict]:
+def _run_method(method: str, bundle, dataset, args: argparse.Namespace) -> tuple[dict, dict]:
     """Run one method; returns (results, record lists)."""
     n = args.bootstrap
     if method == "M2":
@@ -107,6 +128,12 @@ def _run_method(method: str, bundle, args: argparse.Namespace) -> tuple[dict, di
         return results, records
     if method == "M1":
         done = m1.analyse(bundle, args.results)
+    elif method == "M7":
+        done = m7.analyse(bundle, args.results, args.codebook)
+    elif method == "M8":
+        done = m8.analyse(bundle, args.words, n_bootstrap=n)
+    elif method == "M10":
+        done = m10.analyse(bundle, dataset, n_bootstrap=n)
     else:
         done = MODULES[method].analyse(bundle, n_bootstrap=n)
     return done["result"], done.get("records") or {}

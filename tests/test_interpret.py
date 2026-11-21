@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import csv
+import json
+
 import numpy as np
 import pytest
 
 from va.explain import mcfadden_r2
-from va.interpret import m1, m2, m3, m4, m6, m11, m12, m13, output, stats
+from va.interpret import m1, m2, m3, m4, m6, m7, m8, m10, m11, m12, m13, output, stats
 from va.interpret.data import (
     FREEZE_DECISION,
     HOLDOUT,
@@ -222,3 +225,83 @@ def test_m1_pseudo_r2_matches_the_harness_when_every_case_shares_one_prior(bundl
     harness = mcfadden_r2(bundle.probs["P3"], bundle.truth, bundle.prior[0]).value
     assert result["P3"]["pseudo_r2"] == pytest.approx(harness)
     assert result["P3"]["agreement"] == pytest.approx(bundle.hits("P3").mean())
+
+
+def _store_run(root, role, scheme, files):
+    from va.interpret.scope import SCOPE as _SCOPE
+
+    run = _SCOPE[role]
+    directory = root / run.model_id / run.config_hash / scheme
+    directory.mkdir(parents=True)
+    (directory / "run.json").write_text("{}")
+    for name, content in files.items():
+        (directory / name).write_text(json.dumps(content))
+
+
+def test_m7_counts_the_folds_that_list_each_question_and_marks_the_stable_ones(bundle, tmp_path):
+    folds = [
+        {
+            "fold_id": f"outer-{f}",
+            "baseline": 0.5,
+            "groups": [{"group": "q_always", "mean": 0.04}]
+            + ([{"group": "q_once", "mean": 0.09}] if f == 0 else []),
+        }
+        for f in range(5)
+    ]
+    _store_run(tmp_path, "P3", "test", {"importance.json": {"folds": folds}})
+    result = m7.analyse(bundle, tmp_path)["result"]
+    by_q = {q["question"]: q for q in result["questions"]}
+    assert by_q["q_always"]["fold_stable"] and by_q["q_always"]["folds_listing"] == 5
+    assert not by_q["q_once"]["fold_stable"] and by_q["q_once"]["folds_listing"] == 1
+    assert result["questions"][0]["question"] == "q_always"  # stability ranks first
+
+
+def test_m8_compares_word_shares_in_the_rescued_cases_with_their_cause(
+    bundle, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(m8, "MIN_RESCUED", 2)  # the fixture has about 18 cases per cause
+    rescued = bundle.hits("P6.1.4") & ~bundle.hits("P3")
+    path = tmp_path / "words.csv"
+    with open(path, "w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["newid", "word_marker", "word_other"])
+        for i, r in enumerate(bundle.record_ids):
+            writer.writerow([r, int(rescued[i]), i % 2])
+    result = m8.analyse(bundle, path, n_bootstrap=50)["result"]
+    assert result["by_cause"], "the fixture should have a cause with two rescued cases"
+    for row in result["by_cause"]:
+        top = row["words"][0]
+        assert top["word"] == "marker" and top["share_rescued"] == pytest.approx(1.0)
+        assert top["difference"]["estimate"] == pytest.approx(1.0 - top["share_cause"])
+
+
+def test_m10_surrogate_reaches_full_fidelity_on_a_rule_it_can_express():
+    from va.ingest import Dataset, Record
+
+    rng = np.random.default_rng(3)
+    n, questions = 400, ("q1", "q2", "q3")
+    answers = rng.choice(["yes", "no"], size=(n, 3))
+    label = np.where(answers[:, 0] == "yes", 0, np.where(answers[:, 1] == "yes", 1, 2))
+    ids = tuple(f"r{i:04d}" for i in range(n))
+    records = tuple(
+        Record(ids[i], "AP", "male", 40.0, True, SPACE.causes[label[i]], tuple(answers[i]), "x")
+        for i in range(n)
+    )
+    dataset = Dataset(SPACE, questions, records)
+    probs = np.eye(K)[label]
+    b = Bundle(
+        set_name=OUTER,
+        label_space=SPACE,
+        fold_scheme_hash="test",
+        record_ids=ids,
+        truth=label,
+        probs={"P3.2-claude": probs},
+        runs={"P3.2-claude": SCOPE["P3.2-claude"]},
+        sites=("AP",) * n,
+        narrative_words=np.full(n, 10),
+        outer_fold=np.arange(n) % 5,
+    )
+    result = m10.analyse(b, dataset, n_bootstrap=50)["result"]
+    assert result["fidelity"]["estimate"] == pytest.approx(1.0)
+    first = next(r for r in result["by_cause"] if r["cause"] == SPACE.causes[0])
+    assert first["largest"][0]["column"].startswith("q1=")
