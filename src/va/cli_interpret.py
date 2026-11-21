@@ -19,7 +19,7 @@ from pathlib import Path
 from va.cv import RunError, check_fold_file
 from va.folds import read_folds
 from va.ingest import load_dataset
-from va.interpret import m1, m2, m3, m4, m5, m6, m7, m8, m10, m11, m12, m13, output
+from va.interpret import m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, output
 from va.interpret.data import SETS, InterpretError, load_bundle
 from va.interpret.scope import SCOPE
 from va.labels import get_label_space
@@ -142,3 +142,135 @@ def _run_method(method: str, bundle, dataset, args: argparse.Namespace) -> tuple
     else:
         done = MODULES[method].analyse(bundle, n_bootstrap=n)
     return done["result"], done.get("records") or {}
+
+
+# -- va deletion --------------------------------------------------------------------------------
+
+
+def add_deletion_parsers(sub: argparse._SubParsersAction) -> None:
+    p = sub.add_parser(
+        "deletion", help="M9, the deletion test: draw the samples, then run (plan appendix)"
+    )
+    steps = p.add_subparsers(dest="deletion_command", required=True)
+    for name, text in (
+        ("draw", "draw the outer-fold samples once (appendix A.4)"),
+        ("run", "ask the model under each condition; --dry-run checks and builds, asks nothing"),
+    ):
+        step = steps.add_parser(name, help=text)
+        step.add_argument("--data", required=True)
+        step.add_argument("--label-space", required=True)
+        step.add_argument("--folds", required=True)
+        step.add_argument("--results", required=True)
+        step.add_argument("--codebook", required=True, help="the codebook (question texts)")
+        step.add_argument("--out", help="default: <results>/../interp")
+        if name == "run":
+            step.add_argument("--test", required=True, choices=sorted(m9.TESTS))
+            step.add_argument("--pilot", action="store_true", help="the pilot cases only")
+            step.add_argument("--dry-run", action="store_true", help="check and build; no call")
+            step.add_argument("--cache", default=str(m9.DEFAULT_CACHE), help="deletion answers")
+            step.add_argument("--concurrency", type=int, default=16)
+
+
+def dispatch_deletion(args: argparse.Namespace, progress: Callable[[str], None]) -> int | None:
+    if args.command != "deletion":
+        return None
+    out = Path(args.out) if args.out else Path(args.results).resolve().parent / "interp"
+    try:
+        space = get_label_space(args.label_space)
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        bundle = load_bundle(
+            args.results,
+            assignment.hash,
+            dataset,
+            "outer",
+            ["P3", "P6.1.4", "P6.2.1", "P3.2-claude"],
+            assignment=assignment,
+        )
+        if args.deletion_command == "draw":
+            samples = m9.draw_samples(bundle)
+            path = m9.write_samples(out, samples)
+            print(
+                f"{samples['eligible_rescued']} rescued cases qualify; drew "
+                + ", ".join(f"{k} {len(v)}" for k, v in samples.items() if isinstance(v, list))
+                + f"; wrote {path}"
+            )
+            return 0
+        return _deletion_run(args, out, dataset, bundle, assignment.hash, progress)
+    except (InterpretError, RunError, InsideRepositoryError, ValueError, OSError) as exc:
+        print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+
+
+def _deletion_run(args, out, dataset, bundle, scheme, progress) -> int:
+    import json
+
+    from va.llm import (
+        AnswerCache,
+        CacheOnlyBackend,
+        anthropic_backend_from_env,
+        backend_from_env,
+    )
+
+    role, conditions, sample_names = m9.TESTS[args.test]
+    record = m9.read_samples(out)
+    groups = {}
+    for name in sample_names:
+        ids = record["samples"][name]
+        groups.update(dict.fromkeys(ids[: m9.PILOT[name]] if args.pilot else ids, name))
+    config = m9.stored_config(args.results, role, scheme)
+    cache = AnswerCache(args.cache)
+    if args.dry_run:
+        backend = CacheOnlyBackend([config["model"]])
+    elif role.startswith("P3.2-claude"):
+        backend = anthropic_backend_from_env(
+            label_space=dataset.label_space,
+            batch=True,
+            notify=lambda line: print(line, file=sys.stderr, flush=True),
+            journal=Path(args.cache) / "anthropic-batches.jsonl",
+        )
+    else:
+        backend = backend_from_env()
+    arm = m9.make_arm(
+        role, config, dataset, args.codebook, backend, cache, concurrency=args.concurrency
+    )
+    asks, cases = m9.prepare(arm, dataset, list(groups), conditions, AnswerCache())
+    built = {
+        c: sum(case["conditions"].get(c, False) for case in cases.values()) for c in conditions
+    }
+    label = f"{args.test}{'-pilot' if args.pilot else ''}"
+    print(
+        f"{label}: {len(groups)} cases, {len(asks)} calls; built per condition: {built}; "
+        f"samples {record['hash']}; {role} config {arm.config_hash} matches the stored run"
+    )
+    if args.dry_run:
+        print("dry run: nothing sent")
+        return 0
+    arm.check_backend()
+    answers = m9.ask_all(arm, asks, progress)
+    payload = {
+        "test": args.test,
+        "pilot": args.pilot,
+        "role": role,
+        "samples_hash": record["hash"],
+        "conditions": list(conditions),
+        "stats": arm.stats.as_dict(),
+        "cases": {
+            rid: {
+                "group": groups[rid],
+                "counts": cases[rid]["counts"],
+                "built": cases[rid]["conditions"],
+                "answers": {c: answers.get(f"{rid}#{c}") for c in conditions},
+            }
+            for rid in groups
+        },
+    }
+    base = Path(out).resolve() / "outer" / "records"
+    base.mkdir(parents=True, exist_ok=True)
+    (base / f"{label}-answers.json").write_text(json.dumps(payload, indent=2) + "\n")
+    result = m9.analyse(payload, bundle, role)
+    for line in m9.summary(result):
+        print(line)
+    print(f"wrote {output.write(out, label.upper(), bundle, result)}")
+    return 0

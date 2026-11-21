@@ -569,6 +569,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     cli_finetune.add_parsers(run_sub, sub)
     cli_probe.add_parsers(sub)
     cli_interpret.add_parsers(sub)
+    cli_interpret.add_deletion_parsers(sub)
 
     site = sub.add_parser("site", help="the run viewer: stored runs in a site locked with a code")
     site_sub = site.add_subparsers(dest="site_command", required=True)
@@ -647,6 +648,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if handled is not None:
         return handled
     handled = cli_interpret.dispatch(args, _progress)
+    if handled is not None:
+        return handled
+    handled = cli_interpret.dispatch_deletion(args, _progress)
     if handled is not None:
         return handled
 
