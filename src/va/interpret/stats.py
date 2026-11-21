@@ -113,3 +113,19 @@ def csmf_natural_terms(
     true /= true.sum()
     predicted = (probs * weights[:, None]).sum(axis=0) / weights.sum()
     return np.abs(predicted - true) / (2.0 * (1.0 - true.min()))
+
+
+def ece(probs: np.ndarray, truth: np.ndarray, weights: np.ndarray, n_bins: int = 10) -> float:
+    """Expected calibration error with each case counted ``weights[i]`` times: the harness's
+    top-label ECE (:func:`va.metrics.calibration.reliability_curve`, right-closed equal-width
+    bins, the first also closed on the left)."""
+    confidence = probs.max(axis=1)
+    hit = (np.argmax(probs, axis=1) == truth).astype(np.float64)
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    index = np.clip(np.digitize(confidence, edges[1:-1], right=True), 0, n_bins - 1)
+    count = np.bincount(index, weights=weights, minlength=n_bins)
+    conf_sum = np.bincount(index, weights=weights * confidence, minlength=n_bins)
+    hit_sum = np.bincount(index, weights=weights * hit, minlength=n_bins)
+    filled = count > 0
+    gaps = np.abs(conf_sum[filled] - hit_sum[filled])
+    return float(gaps.sum() / weights.sum())

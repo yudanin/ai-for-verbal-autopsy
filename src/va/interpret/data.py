@@ -21,6 +21,7 @@ import numpy as np
 
 from va.contract import PredictionSet
 from va.cv import pool_outer
+from va.folds import FoldAssignment
 from va.ingest import Dataset
 from va.interpret.scope import SCOPE, PinnedRun
 from va.labels import LabelSpace
@@ -71,6 +72,11 @@ class Bundle:
     sites: tuple[str, ...]
     #: Words in each case's narrative (0 for none).
     narrative_words: np.ndarray
+    #: Each case's outer fold (-1 on the holdout).
+    outer_fold: np.ndarray | None = None
+    #: The cause shares of the cases each case's model trained on (the null of McFadden's
+    #: pseudo-R²): its outer fold's training part, or every development case for the holdout.
+    prior: np.ndarray | None = None
 
     @property
     def n(self) -> int:
@@ -125,9 +131,14 @@ def load_bundle(
     set_name: str,
     roles: Iterable[str],
     *,
+    assignment: FoldAssignment | None = None,
     decisions: str | Path | None = None,
 ) -> Bundle:
-    """Read the stored sets of ``roles`` (names in :data:`SCOPE`) for ``set_name``."""
+    """Read the stored sets of ``roles`` (names in :data:`SCOPE`) for ``set_name``.
+
+    With ``assignment`` (the fold file), the bundle also carries each case's outer fold and the
+    cause shares its model trained on.
+    """
     if set_name not in SETS:
         raise InterpretError(f"unknown record set {set_name!r}; use {OUTER!r} or {HOLDOUT!r}")
     if set_name == HOLDOUT:
@@ -157,6 +168,22 @@ def load_bundle(
         position = {r: i for i, r in enumerate(predictions.record_ids)}
         probs[role] = predictions.probs[[position[r] for r in ids]]
     records = {r.record_id: r for r in dataset.records}
+    outer_fold = prior = None
+    if assignment is not None:
+        fold_of = {row.record_id: (-1 if row.holdout else row.outer) for row in assignment.rows}
+        outer_fold = np.array([fold_of[r] for r in ids], dtype=np.int64)
+        development = [
+            (fold_of[r], space.index(truth[r])) for r in fold_of if fold_of[r] >= 0 and r in truth
+        ]
+        folds = np.array([f for f, _ in development])
+        causes = np.array([c for _, c in development])
+        k = len(space)
+        shares = {}
+        for f in sorted(set(outer_fold.tolist())):
+            train = causes if f < 0 else causes[folds != f]
+            counts = np.bincount(train, minlength=k).astype(np.float64)
+            shares[f] = counts / counts.sum()
+        prior = np.vstack([shares[f] for f in outer_fold])
     return Bundle(
         set_name=set_name,
         label_space=space,
@@ -169,4 +196,14 @@ def load_bundle(
         narrative_words=np.array(
             [len((records[r].narrative or "").split()) for r in ids], dtype=np.int64
         ),
+        outer_fold=outer_fold,
+        prior=prior,
     )
+
+
+def run_file(results: str | Path, role: str, fold_scheme_hash: str, name: str) -> dict | None:
+    """A stored run's JSON side file (``selection.json``, ``importance.json``), or ``None``."""
+    path = run_directory(results, SCOPE[role], fold_scheme_hash) / name
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))

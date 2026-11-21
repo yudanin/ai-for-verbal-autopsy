@@ -5,7 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from va.interpret import m2, output, stats
+from va.explain import mcfadden_r2
+from va.interpret import m1, m2, m3, m4, m6, m11, m12, m13, output, stats
 from va.interpret.data import (
     FREEZE_DECISION,
     HOLDOUT,
@@ -17,6 +18,7 @@ from va.interpret.data import (
 )
 from va.interpret.scope import SCOPE
 from va.labels import get_label_space
+from va.metrics.calibration import reliability_curve
 from va.metrics.csmf import csmf_accuracy, csmf_accuracy_resampled
 from va.metrics.inference import paired_bootstrap
 from va.paths import InsideRepositoryError
@@ -43,6 +45,10 @@ def bundle():
         "P6.2.1": _probs(rng, truth, 1.2),
     }
     probs["P6.1.4"] = (probs["P3"] + probs["P4.2"] + probs["P6.2.1"]) / 3
+    probs["P6.1.0-trained"] = 0.5 * probs["P3"] + 0.5 / K
+    probs["P3.2-gemma"] = _probs(rng, truth, 0.6)
+    shares = np.bincount(truth, minlength=K) / n
+    sites = ("AP", "Bohol", "Dar", "Mexico", "Pemba", "UP")
     return Bundle(
         set_name=OUTER,
         label_space=SPACE,
@@ -51,8 +57,10 @@ def bundle():
         truth=truth,
         probs=probs,
         runs={role: SCOPE[role] for role in probs},
-        sites=tuple("AP" for _ in range(n)),
-        narrative_words=np.full(n, 50),
+        sites=tuple(sites[i % 6] for i in range(n)),
+        narrative_words=rng.integers(5, 300, size=n),
+        outer_fold=np.arange(n) % 5,
+        prior=np.tile(shares, (n, 1)),
     )
 
 
@@ -129,3 +137,88 @@ def test_results_and_record_lists_are_written_apart(bundle, tmp_path):
     assert back["results"] == {"x": 1} and back["set"] == OUTER and back["cases"] == bundle.n
     assert "records" not in back
     assert output.read(tmp_path, OUTER, "M2", records=True)["records"] == {"rescued": ["r0001"]}
+
+
+def _parts_add_up(result, key, names=("recalibration", "information", "total")):
+    a, b, total = (result[key][n]["estimate"] for n in names)
+    assert a + b == pytest.approx(total, abs=1e-12)
+
+
+def test_weighted_ece_equals_the_harness_ece(bundle):
+    probs, y = bundle.probs["P3"], bundle.truth
+    harness = reliability_curve(probs.max(axis=1), np.argmax(probs, axis=1) == y).ece
+    assert stats.ece(probs, y, np.ones(bundle.n)) == pytest.approx(harness, abs=1e-12)
+    doubled = np.concatenate([probs, probs[:10]]), np.concatenate([y, y[:10]])
+    weights = np.ones(bundle.n)
+    weights[:10] = 2
+    assert stats.ece(probs, y, weights) == pytest.approx(
+        reliability_curve(doubled[0].max(axis=1), np.argmax(doubled[0], axis=1) == doubled[1]).ece
+    )
+
+
+def test_m3_recalibration_and_information_add_up_to_the_total(bundle):
+    result = m3.analyse(bundle, n_bootstrap=50)["result"]
+    _parts_add_up(result, "agreement")
+    _parts_add_up(result, "csmf_accuracy_resampled")
+    _parts_add_up(result, "ece_improvement")
+    total = result["agreement"]["total"]["estimate"]
+    assert total == pytest.approx(bundle.hits("P6.1.4").mean() - bundle.hits("P3").mean())
+
+
+def test_m12_groups_partition_the_cases_and_the_oracle_is_selected_plus_dropped(bundle):
+    result = m12.analyse(bundle, n_bootstrap=50)["result"]
+    g = {name: v["estimate"] for name, v in result["group_shares"].items()}
+    assert sum(g.values()) == pytest.approx(1.0)
+    assert g["selected"] + g["created"] == pytest.approx(result["fusion_agreement"])
+    assert g["selected"] + g["dropped"] == pytest.approx(result["oracle_rate"]["estimate"])
+    assert sum(p["cases"] for p in result["patterns"]) == bundle.n
+    none = next(p for p in result["patterns"] if p["inputs_right"] == ["none"])
+    assert none["fusion_right"] == round(g["created"] * bundle.n)
+
+
+def test_m13_parts_add_up_and_the_lost_cases_split_in_two(bundle):
+    result = m13.analyse(bundle, n_bootstrap=50)["result"]
+    _parts_add_up(result, "agreement", ("questionnaire_reading", "narrative_added", "total"))
+    _parts_add_up(
+        result, "csmf_accuracy_resampled", ("questionnaire_reading", "narrative_added", "total")
+    )
+    lost = result["p3_right_p621_wrong"]
+    assert lost["p32_gemma_right"]["estimate"] + lost["p32_gemma_wrong"]["estimate"] == (
+        pytest.approx(1.0)
+    )
+    assert lost["cases"] == int((bundle.hits("P3") & ~bundle.hits("P6.2.1")).sum())
+
+
+def test_m4_patterns_cover_every_case_and_each_pattern_splits_by_who_was_followed(bundle):
+    result = m4.analyse(bundle, n_bootstrap=50)["result"]
+    assert sum(p["cases"] for p in result["patterns"].values()) == bundle.n
+    for entry in result["patterns"].values():
+        assert sum(o["cases"] for o in entry["options"].values()) == entry["cases"]
+
+
+def test_m6_each_stratification_covers_every_case(bundle):
+    result = m6.analyse(bundle, n_bootstrap=50)["result"]
+    for rows in result.values():
+        assert sum(r["cases"] for r in rows) == bundle.n
+    sites = {r["group"]: r for r in result["site"]}
+    mask = np.array([s == "Pemba" for s in bundle.sites])
+    diff = (bundle.hits("P6.1.4").astype(float) - bundle.hits("P3"))[mask].mean()
+    assert sites["Pemba"]["P6.1.4_minus_p3"]["estimate"] == pytest.approx(diff)
+
+
+def test_m11_referral_curve_starts_at_agreement_and_refers_the_least_confident_first():
+    confidence = np.array([0.9, 0.1, 0.8, 0.2, 0.7, 0.3, 0.6, 0.4, 0.5, 0.05])
+    hit = np.array([1, 0, 1, 0, 1, 1, 1, 0, 0, 0], dtype=float)
+    curve = m11.curve(confidence, hit, np.ones(10))
+    assert curve[0] == pytest.approx(hit.mean())
+    # Referring 10% drops the least confident case (0.05, a miss): 5 hits of 9 kept.
+    assert curve[list(m11.SHARES).index(0.1)] == pytest.approx(5 / 9)
+    # Referring 50% keeps the five most confident cases: 0.9, 0.8, 0.7, 0.6, 0.5 -> 4 hits.
+    assert curve[-1] == pytest.approx(4 / 5)
+
+
+def test_m1_pseudo_r2_matches_the_harness_when_every_case_shares_one_prior(bundle):
+    result = m1.analyse(bundle)["result"]
+    harness = mcfadden_r2(bundle.probs["P3"], bundle.truth, bundle.prior[0]).value
+    assert result["P3"]["pseudo_r2"] == pytest.approx(harness)
+    assert result["P3"]["agreement"] == pytest.approx(bundle.hits("P3").mean())

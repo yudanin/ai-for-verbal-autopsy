@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from va.interpret import stats
+from va.interpret import split, stats
 from va.interpret.data import Bundle
 from va.interpret.scope import COMPARATOR, FUSION_INPUTS
 
@@ -45,31 +45,11 @@ def decompose(bundle: Bundle, pipeline: str, *, n_bootstrap: int = stats.N_BOOTS
     y = bundle.truth
     hit_a = bundle.hits(pipeline).astype(np.float64)
     hit_b = bundle.hits(COMPARATOR).astype(np.float64)
-    onehot = np.eye(k)[y]
-
-    # Agreement: per-case contributions to each cause's term, plus the total.
-    per_case = onehot * (hit_a - hit_b)[:, None]
-    agreement = stats.mean_intervals(
-        np.column_stack([per_case, hit_a - hit_b]), n_bootstrap=n_bootstrap
+    agreement = split.agreement(bundle, pipeline, COMPARATOR, n_bootstrap=n_bootstrap)
+    csmf_natural = split.csmf(bundle, pipeline, COMPARATOR, split.NATURAL, n_bootstrap=n_bootstrap)
+    csmf_resampled = split.csmf(
+        bundle, pipeline, COMPARATOR, split.RESAMPLED, n_bootstrap=n_bootstrap
     )
-
-    # CSMF accuracy: per-cause fall in error (positive = the pipeline is closer than P3).
-    probs_a, probs_b = bundle.probs[pipeline], bundle.probs[COMPARATOR]
-
-    def natural(weights: np.ndarray) -> np.ndarray:
-        gain = stats.csmf_natural_terms(probs_b, y, k, weights) - stats.csmf_natural_terms(
-            probs_a, y, k, weights
-        )
-        return np.append(gain, gain.sum())
-
-    def resampled(weights: np.ndarray) -> np.ndarray:
-        gain = stats.csmf_resampled_terms(probs_b, y, k, weights) - stats.csmf_resampled_terms(
-            probs_a, y, k, weights
-        )
-        return np.append(gain, gain.sum())
-
-    csmf_natural = stats.statistic_intervals(natural, bundle.n, n_bootstrap=n_bootstrap)
-    csmf_resampled = stats.statistic_intervals(resampled, bundle.n, n_bootstrap=n_bootstrap)
 
     rescued = np.flatnonzero((hit_a == 1) & (hit_b == 0))
     lost = np.flatnonzero((hit_a == 0) & (hit_b == 1))
@@ -125,8 +105,11 @@ def decompose(bundle: Bundle, pipeline: str, *, n_bootstrap: int = stats.N_BOOTS
     return {"result": result, "records": records}
 
 
-def summary(result: dict) -> list[str]:
-    """A few lines for the terminal."""
+def summary(results: dict) -> list[str]:
+    """A few lines for the terminal, for each pipeline M2 ran on."""
+    if "pipeline" not in results:
+        return [line for r in results.values() for line in summary(r)]
+    result = results
     a = result["agreement"]["difference"]
     cr = result["csmf_accuracy_resampled_difference"]
     f = result["flips"]

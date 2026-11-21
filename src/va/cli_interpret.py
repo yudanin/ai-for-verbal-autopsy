@@ -19,12 +19,15 @@ from pathlib import Path
 from va.cv import RunError, check_fold_file
 from va.folds import read_folds
 from va.ingest import load_dataset
-from va.interpret import m2, output
+from va.interpret import m1, m2, m3, m4, m6, m11, m12, m13, output
 from va.interpret.data import SETS, InterpretError, load_bundle
+from va.interpret.scope import SCOPE
 from va.labels import get_label_space
 from va.paths import InsideRepositoryError
 
-METHODS = ("M2",)
+#: Method -> its module. Each module has ``analyse`` (or ``decompose`` for M2) and ``summary``.
+MODULES = {"M1": m1, "M2": m2, "M3": m3, "M4": m4, "M6": m6, "M11": m11, "M12": m12, "M13": m13}
+METHODS = (*MODULES, "all")
 
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:
@@ -67,25 +70,43 @@ def run(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
         dataset = load_dataset(args.data, space, codebook=args.codebook)
         assignment = read_folds(args.folds)
         check_fold_file(assignment, dataset)
-        if args.method == "M2":
-            results, records = {}, {}
-            bundle = load_bundle(
-                args.results,
-                assignment.hash,
-                dataset,
-                args.record_set,
-                ["P3", "P6.1.4", "P4.2", "P6.2.1"],
+        bundle = load_bundle(
+            args.results,
+            assignment.hash,
+            dataset,
+            args.record_set,
+            SCOPE,
+            assignment=assignment,
+        )
+        methods = list(MODULES) if args.method == "all" else [args.method]
+        paths = []
+        for method in methods:
+            progress(
+                f"{method} on the {args.record_set} set, {args.bootstrap} bootstrap replicates"
             )
-            for pipeline in ("P6.1.4", "P6.2.1"):
-                progress(f"M2: {pipeline} against P3, {args.bootstrap} bootstrap replicates")
-                done = m2.decompose(bundle, pipeline, n_bootstrap=args.bootstrap)
-                results[pipeline] = done["result"]
-                records[pipeline] = done["records"]
-                for line in m2.summary(done["result"]):
-                    print(line)
-            path = output.write(out, "M2", bundle, results, records)
+            results, records = _run_method(method, bundle, args)
+            for line in MODULES[method].summary(results):
+                print(line)
+            paths.append(output.write(out, method, bundle, results, records))
     except (InterpretError, RunError, InsideRepositoryError, ValueError, OSError) as exc:
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
-    print(f"{args.method} on the {args.record_set} set ({bundle.n} cases): wrote {path}")
+    for path in paths:
+        print(f"wrote {path}")
     return 0
+
+
+def _run_method(method: str, bundle, args: argparse.Namespace) -> tuple[dict, dict]:
+    """Run one method; returns (results, record lists)."""
+    n = args.bootstrap
+    if method == "M2":
+        results, records = {}, {}
+        for pipeline in ("P6.1.4", "P6.2.1"):
+            done = m2.decompose(bundle, pipeline, n_bootstrap=n)
+            results[pipeline], records[pipeline] = done["result"], done["records"]
+        return results, records
+    if method == "M1":
+        done = m1.analyse(bundle, args.results)
+    else:
+        done = MODULES[method].analyse(bundle, n_bootstrap=n)
+    return done["result"], done.get("records") or {}
