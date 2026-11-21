@@ -19,7 +19,7 @@ from pathlib import Path
 from va.cv import RunError, check_fold_file
 from va.folds import read_folds
 from va.ingest import load_dataset
-from va.interpret import m1, m2, m3, m4, m6, m7, m8, m10, m11, m12, m13, output
+from va.interpret import m1, m2, m3, m4, m5, m6, m7, m8, m10, m11, m12, m13, output
 from va.interpret.data import SETS, InterpretError, load_bundle
 from va.interpret.scope import SCOPE
 from va.labels import get_label_space
@@ -31,6 +31,7 @@ MODULES = {
     "M2": m2,
     "M3": m3,
     "M4": m4,
+    "M5": m5,
     "M6": m6,
     "M7": m7,
     "M8": m8,
@@ -128,6 +129,10 @@ def _run_method(method: str, bundle, dataset, args: argparse.Namespace) -> tuple
         return results, records
     if method == "M1":
         done = m1.analyse(bundle, args.results)
+    elif method == "M5":
+        if bundle.set_name != "outer":
+            return {"status": "the holdout model's refit comes in Phase F (plan §7.2)"}, {}
+        done = m5.analyse(args.results, bundle.fold_scheme_hash, dataset.truth, bundle.label_space)
     elif method == "M7":
         done = m7.analyse(bundle, args.results, args.codebook)
     elif method == "M8":

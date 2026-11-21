@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from va.explain import mcfadden_r2
-from va.interpret import m1, m2, m3, m4, m6, m7, m8, m10, m11, m12, m13, output, stats
+from va.interpret import m1, m2, m3, m4, m5, m6, m7, m8, m10, m11, m12, m13, output, stats
 from va.interpret.data import (
     FREEZE_DECISION,
     HOLDOUT,
@@ -305,3 +305,23 @@ def test_m10_surrogate_reaches_full_fidelity_on_a_rule_it_can_express():
     assert result["fidelity"]["estimate"] == pytest.approx(1.0)
     first = next(r for r in result["by_cause"] if r["cause"] == SPACE.causes[0])
     assert first["largest"][0]["column"].startswith("q1=")
+
+
+def test_m5_reads_each_inputs_own_cause_coefficient_from_a_logistic_combiner():
+    from va.classifiers import draw_candidates, fit_model
+
+    rng = np.random.default_rng(5)
+    n = 900
+    truth = rng.integers(0, K, size=n)
+    blocks = [_probs(rng, truth, s) for s in (2.0, 0.0, 0.5)]  # P3 informative, P4.2 noise
+    candidate = next(c for c in draw_candidates() if c.family == "logistic")
+    model = fit_model(
+        candidate, np.hstack(blocks), [SPACE.causes[t] for t in truth], SPACE.causes, 0
+    )
+    reading = m5.read_model(model, SPACE)
+    share = reading["block_norm_share"]
+    assert sum(share.values()) == pytest.approx(1.0)
+    assert share["P3"] > share["P4.2"]
+    own = reading["own_cause_coefficient"]
+    positive = sum(own[c]["P3"] > 0 for c in own)
+    assert positive >= 0.9 * len(own)  # P3's belief in a cause raises that cause's score
