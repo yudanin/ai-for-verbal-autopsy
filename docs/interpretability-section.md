@@ -2,8 +2,8 @@
 
 *Draft for the final paper, 2026-11-21. Markdown for editing; to be converted to LaTeX for
 Overleaf. Citations are BibTeX keys: `[@key]`; the keys already in the paper's `references.bib`
-are reused, and the others are listed at the end. Figures marked [Figure …] are still to be
-generated from the analysis outputs. All results are from the outer folds; the holdout has not
+are reused, and the others are listed at the end. Figures are generated from the analysis
+outputs by `scripts/interp_figures.py`. All results are from the outer folds; the holdout has not
 been read (Section 2.1).*
 
 This section asks why the pipelines score as they do: where fusion's gain over the
@@ -203,11 +203,15 @@ ECE: positive means better calibrated).
 | Information (P6.1.4 − P6.1.0-trained) | +6.8 (+5.6 to +8.1) | +3.44 (+2.91 to +3.95) | +1.28 (−0.26 to +2.59) |
 | Total (P6.1.4 − P3) | +6.5 (+5.2 to +7.8) | +4.84 (+4.32 to +5.32) | +6.07 (+4.16 to +7.37) |
 
-**By cause** [Figure I1: per-cause contributions to the agreement difference, P6.1.4 and P6.2.1].
-P6.1.4's largest contributions come from Other non-communicable diseases (+1.95 points), renal
+**By cause** (Figure I1). P6.1.4's largest contributions come from Other non-communicable diseases (+1.95 points), renal
 failure (+1.31), other infectious diseases (+0.64) and colorectal cancer (+0.46); 13 causes
 contribute more than zero. Two contribute less: diabetes (−0.69; sensitivity 0.55 against P3's
 0.68) and fires. P6.1.4 rescues 589 cases and loses 294 (net 295).
+
+**Figure I1** (`figures/interp_cause_contributions.pdf`). Each cause's contribution to the
+agreement difference from P3, in points, with 95% intervals; the contributions add up to the
+difference in the panel title. Causes in order of their contribution to P6.1.4's gain; the number
+of cases of each cause in brackets. Pooled outer folds, 4,519 cases.
 
 **By group** (Table I3). The gain grows with the length of the narrative, from +1.8 points in the
 shortest fifth to +16.0 in the longest, and it is largest where P3 is least sure: +15.4 in P3's
@@ -310,11 +314,16 @@ language model to do both, and it reads the questionnaire worse than P3.
 
 ### 4.6 When a prediction can be trusted (question 6)
 
-[Figure I2: referral curves for P3, P6.1.4 and P6.2.1, with the 0.4 rule marked.] Sending the least
+Sending the least
 confident 20% of cases to a physician raises agreement on the rest from 0.487 to 0.555 for P3,
 from 0.552 to 0.631 for P6.1.4 and from 0.462 to 0.539 for P6.2.1. The abstention rule (top
 probability below 0.4) would refer 62% of P3's cases (agreement 0.742 on the rest), 39% of
 P6.1.4's (0.713) and 9% of P6.2.1's (0.502): the prompted pipeline is confident where it is wrong.
+
+**Figure I2** (`figures/interp_referral_curves.pdf`). Agreement on the cases kept when the least
+confident share of cases goes to a physician, with 95% bands, for 0% to 50% referred. Open
+circles: where the abstention rule (top probability below 0.4) falls; for P3 it refers 62% of
+cases, beyond the curves. Pooled outer folds, 4,519 cases.
 
 ## 5. Discussion and limitations
 
