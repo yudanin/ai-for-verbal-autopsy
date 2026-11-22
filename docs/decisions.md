@@ -408,6 +408,11 @@ in `holdout-confirmation-set`. The viewer hides it (`SHOW_CONFIRMATION_SET = fal
 `src/va/site_page.html`: no Records picker, no confirmation-set rows in a run's results, no
 confirmation-set records in the records table); setting the switch to `true` shows it again.
 
+**2026-11-21, after `interpretability-plan-frozen`:** the switch is `true` again, so the viewer
+shows the confirmation set (the Records picker, each run's confirmation-set rows, the records
+tables' holdout rows), and the hypothesis section shows H1's and H5's figures on it (`va hypotheses
+--confirmation`). It still decides nothing.
+
 ### `p6-1-viewer-rows` — the viewer shows each P6.1 option by its best combiner on agreement and on CSMF accuracy
 
 **2026-10-11.** Michael's decision, after a per-combiner breakdown of the four options on the
