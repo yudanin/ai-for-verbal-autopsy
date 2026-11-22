@@ -3,8 +3,8 @@
 *Draft for the final paper, 2026-11-21. Markdown for editing; to be converted to LaTeX for
 Overleaf. Citations are BibTeX keys: `[@key]`; the keys already in the paper's `references.bib`
 are reused, and the others are listed at the end. Figures are generated from the analysis
-outputs by `scripts/interp_figures.py`. All results are from the outer folds; the holdout has not
-been read (Section 2.1).*
+outputs by `scripts/interp_figures.py`. Results are from the outer folds, with their replication
+on the holdout in Section 4.7.*
 
 This section asks why the pipelines score as they do: where fusion's gain over the
 questionnaire classifier comes from, what each component's answer depends on, and when a
@@ -49,8 +49,8 @@ first on the pooled outer-fold predictions the hypotheses were decided on (4,519
 scored by a model that did not train on it), then on the holdout (1,131 cases, scored by the
 final models), which is opened once, together with the holdout validation of H1–H5. Before the
 holdout is opened, the plan, the code and the outer-fold results are committed, and the criteria
-for calling a holdout result consistent with the outer-fold one are fixed. This section reports
-the outer-fold stage.
+for calling a holdout result consistent with the outer-fold one are fixed. Sections 4.1 to 4.6
+report the outer-fold stage, and Section 4.7 its replication on the holdout.
 
 ### 2.2 Pipelines in scope
 
@@ -211,7 +211,8 @@ contribute more than zero. Two contribute less: diabetes (−0.69; sensitivity 0
 **Figure I1** (`figures/interp_cause_contributions.pdf`). Each cause's contribution to the
 agreement difference from P3, in points, with 95% intervals; the contributions add up to the
 difference in the panel title. Causes in order of their contribution to P6.1.4's gain; the number
-of cases of each cause in brackets. Pooled outer folds, 4,519 cases.
+of cases of each cause in brackets. Bars: pooled outer folds, 4,519 cases. Diamonds: the holdout
+estimate (1,131 cases; per-cause holdout figures are descriptive).
 
 **By group** (Table I3). The gain grows with the length of the narrative, from +1.8 points in the
 shortest fifth to +16.0 in the longest, and it is largest where P3 is least sure: +15.4 in P3's
@@ -323,7 +324,47 @@ P6.1.4's (0.713) and 9% of P6.2.1's (0.502): the prompted pipeline is confident 
 **Figure I2** (`figures/interp_referral_curves.pdf`). Agreement on the cases kept when the least
 confident share of cases goes to a physician, with 95% bands, for 0% to 50% referred. Open
 circles: where the abstention rule (top probability below 0.4) falls; for P3 it refers 62% of
-cases, beyond the curves. Pooled outer folds, 4,519 cases.
+cases, beyond the curves. Left: pooled outer folds, 4,519 cases. Right: the holdout, 1,131
+cases.
+
+### 4.7 Replication on the holdout
+
+After the outer-fold results were written and committed, every method was run once on the holdout
+(1,131 cases, scored by the final models), with the same code and settings. Fitted models the
+store did not keep (P3's final model and the final combiners) were refitted exactly as the runs
+fitted them; all reproduce the stored holdout predictions exactly. The criteria for calling a
+holdout result consistent with the outer-fold one were fixed before the holdout was opened.
+
+**22 of 26 criteria are consistent** (Table I6). P6.1.4 beats P3 by 4.3 points of agreement
+(+1.9 to +6.7), and the narrative inputs still carry the gain (+4.0; +1.6 to +6.5). The gain sits
+in the same places: it grows with narrative length (−3.5 points in the shortest fifth, +11.4 in
+the longest) and is largest where P3 is least sure (+13.3). The combiner follows the same input as
+on the folds in every disagreement pattern; P3 leans on the same questions (12 of the 13
+fold-stable questions are in the final model's top 20); and deleting the narrative sentences
+P6.2.1's rationale cites changes its answer more often than deleting other sentences (+24 points;
++10 to +37).
+
+**Four are not.** P6.1.4's CSMF gain is smaller (+3.47 against +4.84 points), and on the holdout
+it comes mostly from recalibration (+3.09) rather than from the narrative inputs (+0.39; −1.05 to
++1.74). P6.2.1 falls further below P3 (−5.9 against −2.5 points), and its referral curve lies
+below its outer-fold band accordingly. The recalibration part of the agreement gain changes sign
+(−0.3 to +0.4); both values are near zero, and this criterion was noted as fragile before the
+holdout was opened.
+
+**Table I6.** Replication on the holdout: selected criteria (all 26 in the supplementary material).
+
+| Criterion | Outer folds | Holdout | Verdict |
+|---|---|---|---|
+| P6.1.4 − P3, agreement | +6.5 (+5.2 to +7.8) | +4.3 (+1.9 to +6.7) | consistent |
+| P6.1.4 − P3, CSMF accuracy | +4.84 (+4.32 to +5.32) | +3.47 (+2.58 to +4.31) | not consistent |
+| Narrative part of the agreement gain | +6.8 (+5.6 to +8.1) | +4.0 (+1.6 to +6.5) | consistent |
+| Recalibration part, same sign | −0.3 (−1.1 to +0.5) | +0.4 (−1.4 to +2.0) | not consistent |
+| P6.2.1 − P3, agreement | −2.5 (−4.0 to −0.9) | −5.9 (−9.0 to −2.9) | not consistent |
+| Prompted fusion: reading the questionnaire / adding the narrative | −18.8 / +16.3 | −22.7 / +16.8 | consistent |
+| Deletion test: cited minus random sentences | +37 (+23 to +52) | +24 (+10 to +37) | consistent |
+| Fold-stable P3 questions in the holdout top 20 | 13 | 12 | consistent |
+| Oracle rate | 68.1% | 67.6% | consistent |
+| Referral curve inside the outer-fold band: P3 / P6.1.4 / P6.2.1 | – | yes / yes / no | 2 of 3 |
 
 ## 5. Discussion and limitations
 
@@ -334,8 +375,10 @@ the gain rests on a few narrative sentences, and in the examples we read these a
 in which the family repeats a diagnosis or test result from a doctor, or states the event that
 caused the death; the over-represented words point the same way. This reading is informal: it was
 not coded. For RQ3, the gain is concentrated in non-communicable causes, where H2 found it, and in
-long narratives. For RQ4, most of fusion's CSMF gain also comes from the narrative inputs, with a
-smaller part from recalibration.
+long narratives. For RQ4, fusion keeps CSMF accuracy above the questionnaire classifier's on both
+stages, but where that gain comes from is less settled: on the outer folds mostly from the
+narrative inputs, on the holdout mostly from recalibration. The narrative's contribution to
+agreement replicates; its contribution to CSMF accuracy beyond recalibration does not.
 
 **Learned and prompted fusion.** The two fusions read the same inputs. The learned one keeps the
 questionnaire classifier's answer and adds what the narrative contributes; the prompted one hands
@@ -359,8 +402,9 @@ rationale's faithfulness [@parcalabescu2024].
 
 **Limitations.**
 - PHMRC only, and hospital deaths; nothing here describes community deaths or RHSP.
-- The outer-fold stage describes the fold models; the holdout stage will describe the final
-  models. The holdout has not been read.
+- The outer-fold stage describes the fold models and the holdout stage the final models. The
+  holdout has 1,131 cases, so its per-cause figures are descriptive; asking the same question again
+  changed 21% of Gemma's answers on the holdout sample, against 13% on the folds.
 - The figures are descriptive, and many are reported; with 34 causes, about two per-cause
   intervals will exclude zero by chance alone.
 - The deletion test shows what an answer depends on in realistic inputs, not the mechanism inside
