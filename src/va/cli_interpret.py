@@ -225,7 +225,7 @@ def _deletion_run(args, out, dataset, bundle, scheme, progress) -> int:
         backend = CacheOnlyBackend([config["model"]])
     elif role.startswith("P3.2-claude"):
         backend = anthropic_backend_from_env(
-            label_space=dataset.label_space,
+            label_space=dataset.label_space.id,
             batch=True,
             notify=lambda line: print(line, file=sys.stderr, flush=True),
             journal=Path(args.cache) / "anthropic-batches.jsonl",
