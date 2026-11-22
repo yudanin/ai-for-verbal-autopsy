@@ -39,6 +39,17 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `interpretability-plan-frozen` – the interpretability plan, code and outer-fold results are frozen; the holdout may be read once
+
+**2026-11-21.** Michael's decision. The interpretability plan (docs/interpretability-plan.md), the
+analysis code (`src/va/interpret`, `va deletion`, `va hypotheses --confirmation`) and the outer-fold
+results with their summary (docs/interpretability-fold-summary.md; outputs in
+`runs/2026-09-27/interp/outer`) are frozen at commit `32540ba`. From now on the holdout may be read,
+once, for the plan's holdout stage (§7.2) and the confirmation figures of H1 and H5, with the same
+code and settings. Any later change to a method, threshold, sample rule or replication criterion
+goes into the plan's deviation log (§11). The confirmation set still decides nothing
+(`confirmation-set-reported-only`).
+
 ### `interpretability-no-shap` – SHAP is not used; the fusion gain is explained from stored predictions, and an LLM's use of its input only by interventions
 
 **2026-11-16.** Michael's decision, to be justified in the final report. PHMRC only for now.
