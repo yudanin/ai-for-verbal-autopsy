@@ -29,7 +29,7 @@ plan is that answer; it also explains the results behind RQ1, RQ3 and RQ4.
 | Paper | Plan questions | Main methods |
 |---|---|---|
 | RQ1: does adding the narrative improve agreement? (H1, H4) | 1, 3, 5 | M2, M3, M4, M12, M13 |
-| RQ2: which parts of the narrative drive any improvement? | 2, 4 | M8, M9, M14 |
+| RQ2: which parts of the narrative drive any improvement? | 2, 4 | M8, M9 |
 | RQ3: which causes gain most from the narrative? (H2, H3) | 1 | M2 (by cause), M6 (by cause group) |
 | RQ4: beat InterVA and InSilicoVA without losing CSMF accuracy? (H1, H5) | 1 | M2 and M3 (CSMF accuracy) |
 | The abstention rule (top probability below 0.4 flagged) | 6 | M11 |
@@ -428,76 +428,21 @@ Mapundu et al. [8] applied LIME to narratives, the approach this plan does not t
 - **New run?** No, apart from M9a's condition 5 (see M9).
 - **Cost, time:** $0; minutes. Condition 5 is counted in M9a's cost.
 
-### M14: Coding the cited sentences
-
-- **Questions:** 4.
-- **What it answers:** what kind of narrative content P6.2.1's answers depend on, above all in
-  the cases fusion rescued: a condition the family names (often a doctor's diagnosis or a test
-  result), the event that caused the death, or a clinical history that names neither; and how
-  often a named condition is already the reference cause.
-- **Why this method:** M9a shows that the rescued answers rest on the few narrative sentences the
-  rationale cites, but not what those sentences say. A fixed coding rule, applied by two coders
-  who do not see the outcome, turns that into a measure; a fixed word list repeats it on every
-  case, the holdout included. The categories were drawn from reading 40 rescued cases on the
-  outer folds, so M14 is exploratory there and the holdout is its test (deviation log, §11).
-- **How:**
-  - *Unit:* one case; its text is the narrative sentences its stored P6.2.1 rationale cites
-    (appendix A.2). Coders see the whole narrative for context and code only the cited sentences.
-  - *Cases:* the 200 M9a outer-fold cases (100 rescued, 100 random); on the holdout, the 100 M9a
-    holdout cases.
-  - *A. Content category,* the first that applies:
-    1. **named condition:** a cited sentence names a disease or an organ failure as something the
-       person had or died of ("diagnosed with breast cancer", "he had a tetanus", "blood cancer",
-       "heart attack", "kidneys are spoiled", "the liver had stopped working"). A symptom or sign
-       alone ("jaundice", "fever", "vomited blood"), a test without a result, or a disease the
-       person was said not to have does not count;
-    2. **fatal event:** a cited sentence states the external event that caused the death
-       (drowning, a fall, a bullet wound, a beating, poison, a burn, a road crash);
-    3. **clinical history only:** symptoms, signs, course, treatment or risk factors (alcohol,
-       smoking), with no named condition and no fatal event;
-    4. **no clinical content:** places, dates, the interview, care-seeking with nothing medical.
-  - *B. Source,* for categories 1 and 2: **care or record** when the sentence attributes it to a
-    doctor, a test, a hospital report, a post-mortem or records ("the doctor said", "after
-    tests", "diagnosed", "the report says"); otherwise **family**.
-  - *C. Match with the reference cause,* for category 1, in a second pass: whether the named
-    condition belongs to the same one of the 34 PHMRC causes as the reference cause (yes, no,
-    unclear), following the PHMRC cause list [15].
-  - *Coders:* two team members, independently. For A and B they see the cited sentences and the
-    narrative only: not the reference cause, not P3's or P6.2.1's answers, not whether the case is
-    rescued. Agreement is Cohen's κ [30] for A and for B; disagreements are settled by
-    discussion and the settled code is analysed. One worked example per category (cases 5973,
-    1007, 5989 and 2337) goes into the coding sheet and is left out of the agreement figure.
-  - *Word list:* a case is flagged when its cited sentences contain both a source word (doctor,
-    diagnos-, test, report, result, record, post-mortem, autopsy, x-ray, scan, biopsy, detected,
-    "told us") and a condition word (one of the 34 cause names, or a fixed list of lay terms:
-    blood cancer, sugar, heart attack, kidney, liver and others). The lay-term list is unsourced;
-    it is written down in the code and frozen with the plan. The word list runs on the 200 coded
-    cases, where it is set against the human codes, and on every rescued and every other
-    outer-fold case.
-  - *Analysis:* the share of cases in each category and source, rescued against random; M9a's
-    top-cause change when the cited sentences are deleted, by category; the share of
-    named-condition cases whose condition matches the reference cause; the word-list flag rate,
-    rescued against other cases. Paired bootstrap intervals as in M2; descriptive.
-- **Data:** the stored P6.2.1 rationales (the answer cache), the data file, M2's rescued cases and
-  M9a's answers; the two coders' sheets.
-- **New run?** No model call. Two coders, about 1 to 2 hours each for 200 cases.
-- **Cost, time:** $0; the word list takes minutes.
-
 ## 4. Methods by pipeline
 
 ● = planned; ○ = optional; c = used as the comparator or control; – = not applicable or not
 possible. Hover over a column heading for the method's name; click it to go to the method.
 
-| Pipeline | [M1](#m1-standard-profile-of-each-pipeline "M1: Standard profile of each pipeline") | [M2](#m2-gain-decomposition-against-p3 "M2: Gain decomposition against P3") | [M3](#m3-recalibration-against-new-information "M3: Recalibration against new information") | [M4](#m4-combiner-behaviour "M4: Combiner behaviour") | [M5](#m5-combiner-internals-optional "M5: Combiner internals (optional)") | [M6](#m6-stratified-gain "M6: Stratified gain") | [M7](#m7-p3s-question-importance-with-fold-stability "M7: P3's question importance with fold stability") | [M8](#m8-narrative-word-lens "M8: Narrative word lens") | [M9](#m9-deletion-test "M9: Deletion test") | [M10](#m10-global-surrogate-for-p32-claude "M10: Global surrogate for P3.2 Claude") | [M11](#m11-referral-curve "M11: Referral curve") | [M12](#m12-what-p614-keeps-creates-and-drops "M12: What P6.1.4 keeps, creates and drops") | [M13](#m13-why-prompted-fusion-falls-below-p3 "M13: Why prompted fusion falls below P3") | [M14](#m14-coding-the-cited-sentences "M14: Coding the cited sentences") | Why |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| **P3** | ● | c | c | – | – | c | ● | – | – | – | ● | c | c | – | The comparator every difference is measured against; M7 shows which questions its predictions depend on most |
-| **P6.1.4** | ● | ● | ● | ● | ○ | ● | – | ● | via P6.2.1 | – | ● | ● | – | – | H1's supported pipeline and the one H2–H4 test: its gain is the main result to explain, and M12 shows where it is still worse than an input |
-| **P6.2.1 Gemma 4 v1** | ● | ● | – | – | – | ● | – | – | ● M9a | – | ● | c | ● | ● M14 | H1's ruled-out pipeline (M13: why it falls below P3), and the input of P6.1.4 that can be tested by deletion |
-| **P4.2** | ● | – | – | c | – | – | – | – | – | – | – | c | – | – | Input to P6.1.4; its weights were not kept, so only its outputs can be analysed |
-| **P6.1.0-trained** | ● | – | c | – | – | – | – | – | – | – | – | – | – | – | H4's control: separates recalibration from new information, and shows a fusion no better than its input on agreement |
-| **P3.2 Claude** | ● | – | – | – | – | – | – | – | ● M9b | ● | – | – | – | – | Comparator candidate; both methods already decided (`claude-p3-2-interpretability`) |
-| **P3.2 Gemma 4** | ● | – | – | – | – | – | – | – | – | – | – | – | c | – | Comparator candidate never picked; P6.2.1's questionnaire-only counterpart |
-| **P1, P2, P3.2 MedGemma, Ministral** | ● | – | – | – | – | – | – | – | – | – | – | – | – | – | Comparator candidates never picked |
+| Pipeline | [M1](#m1-standard-profile-of-each-pipeline "M1: Standard profile of each pipeline") | [M2](#m2-gain-decomposition-against-p3 "M2: Gain decomposition against P3") | [M3](#m3-recalibration-against-new-information "M3: Recalibration against new information") | [M4](#m4-combiner-behaviour "M4: Combiner behaviour") | [M5](#m5-combiner-internals-optional "M5: Combiner internals (optional)") | [M6](#m6-stratified-gain "M6: Stratified gain") | [M7](#m7-p3s-question-importance-with-fold-stability "M7: P3's question importance with fold stability") | [M8](#m8-narrative-word-lens "M8: Narrative word lens") | [M9](#m9-deletion-test "M9: Deletion test") | [M10](#m10-global-surrogate-for-p32-claude "M10: Global surrogate for P3.2 Claude") | [M11](#m11-referral-curve "M11: Referral curve") | [M12](#m12-what-p614-keeps-creates-and-drops "M12: What P6.1.4 keeps, creates and drops") | [M13](#m13-why-prompted-fusion-falls-below-p3 "M13: Why prompted fusion falls below P3") | Why |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **P3** | ● | c | c | – | – | c | ● | – | – | – | ● | c | c | The comparator every difference is measured against; M7 shows which questions its predictions depend on most |
+| **P6.1.4** | ● | ● | ● | ● | ○ | ● | – | ● | via P6.2.1 | – | ● | ● | – | H1's supported pipeline and the one H2–H4 test: its gain is the main result to explain, and M12 shows where it is still worse than an input |
+| **P6.2.1 Gemma 4 v1** | ● | ● | – | – | – | ● | – | – | ● M9a | – | ● | c | ● | H1's ruled-out pipeline (M13: why it falls below P3), and the input of P6.1.4 that can be tested by deletion |
+| **P4.2** | ● | – | – | c | – | – | – | – | – | – | – | c | – | Input to P6.1.4; its weights were not kept, so only its outputs can be analysed |
+| **P6.1.0-trained** | ● | – | c | – | – | – | – | – | – | – | – | – | – | H4's control: separates recalibration from new information, and shows a fusion no better than its input on agreement |
+| **P3.2 Claude** | ● | – | – | – | – | – | – | – | ● M9b | ● | – | – | – | Comparator candidate; both methods already decided (`claude-p3-2-interpretability`) |
+| **P3.2 Gemma 4** | ● | – | – | – | – | – | – | – | – | – | – | – | c | Comparator candidate never picked; P6.2.1's questionnaire-only counterpart |
+| **P1, P2, P3.2 MedGemma, Ministral** | ● | – | – | – | – | – | – | – | – | – | – | – | – | Comparator candidates never picked |
 
 ## 5. Cost of the model calls (M9)
 
@@ -519,7 +464,6 @@ No call is made without Michael's go-ahead, and Michael starts and stops the pod
 | B | M5 (optional) | Local CPU; under an hour |
 | C | M9a on the outer folds: pilot, then the full sample | Michael's go-ahead and a pod |
 | D | M9b: pilot, then the full sample | Michael's go-ahead for the calls (~$7) |
-| D2 | M14: coding sheets for the 200 M9a cases, two coders, agreement, then the word list | Two coders' time |
 | E | Freeze (§7.1): the plan, code, fold outputs and a summary of the fold results committed and recorded as a decision | Before the holdout is opened |
 | F | The holdout, opened once with the H1–H5 holdout validation: every method of §7.2, then M9a's holdout sample | A pod for M9a; Michael's go-ahead |
 | G | The paper (§9): tables, figures and numbers regenerated from the outputs of both stages | |
@@ -557,7 +501,6 @@ deployed rather than the fold models.
 | M9b | No | A comparator candidate never picked; the folds suffice |
 | M10 | Yes | The surrogate fitted on the outer folds is scored on the holdout: a clean test of its fidelity |
 | M11, M12, M13 | Yes | |
-| M14 | Yes | The two coders code the 100 M9a holdout cases; the word list runs on every holdout case |
 
 ### 7.3 What counts as holding on the holdout
 
@@ -576,7 +519,6 @@ judgements, not hypothesis tests, and a figure that is not consistent is reporte
 | M11 | The holdout curve stays inside the fold curve's 95% band at 10%, 20% and 30% referred |
 | M12 | The holdout intervals of the four group shares and of the oracle rate contain the fold estimates |
 | M13 | Both parts of the split have the fold signs |
-| M14 | On the holdout, the word-list flag rate is higher among the cases P6.1.4 rescued than among the other cases, with the interval of the difference above zero |
 
 M1, M5, M6 and M8 have no criterion and are reported descriptively on both stages.
 
@@ -594,7 +536,6 @@ either stage.
   M13): the per-cause contributions, the recalibration and information shares, where the gain
   or loss is concentrated, and where a fusion is still no better than one of its parts.
 - A replication table: each §7.3 figure on the folds and on the holdout, with its verdict.
-- M14's coding sheets (record-level, kept with the records) and its category table.
 - The paper's tables, figures and number macros, generated from the JSON (§9.2).
 - Viewer: M1 for every pipeline in scope; the M2 and M3 summary on P6.1.4's and P6.2.1's run
   pages (to be agreed).
@@ -630,10 +571,10 @@ M4, M6, M7, M8, M10 and every per-cause holdout table.
 
 ### 9.3 References and terms
 
-- **References:** the paper uses natbib with `IEEEtranN`. Seven of this plan's references are
+- **References:** the paper uses natbib with `IEEEtranN`. Six of this plan's references are
   already in its `references.bib` under these keys: `chen2025lava`, `chu2025`,
-  `murray2011design`, `murray2011metrics`, `guo2017`, `efron1979` and `cohen1960`. The other 24
-  go in as new BibTeX entries.
+  `murray2011design`, `murray2011metrics`, `guo2017` and `efron1979`. The other 24 go in as new
+  BibTeX entries.
 - **Terms:** "deaths" for the people and their causes, "cases" for the data and the metrics
   (as Chen et al. [7] do; decided 2026-11-21). The draft paper says "record" in Data and
   Methods; the final paper uses "case" there. The plan uses the paper's "holdout" and "selection
@@ -652,13 +593,11 @@ M4, M6, M7, M8, M10 and every per-cause holdout table.
   the same size accounts for that, and a deleted sentence's information may remain in another
   sentence, so reliance can be understated [25].
 - A rationale-deletion result can reflect the model's self-consistency rather than the
-  faithfulness of its rationale [31].
+  faithfulness of its rationale [30].
 - M13's split with P3.2 Gemma 4 compares two prompts, not one prompt with and without the
   narrative; only M9a's condition 5 gives the clean comparison, and only on 200 outer-fold and
   100 holdout cases.
 - M12's oracle rate is a ceiling no real combiner reaches: it knows which input is right.
-- M14's categories were drawn from reading 40 rescued outer-fold cases, so its fold figures are
-  exploratory; the holdout is its test. A cited set is incomplete where the rationale paraphrases.
 - P4.2 (weights not kept) and the combiners (not saved) can be analysed only through their stored
   outputs, except by refitting (M5, and the holdout refits in §7.2).
 - The fold stage describes the fold models and the holdout stage the final models; they are
@@ -672,7 +611,6 @@ are seen, is recorded here, with its reason. None yet.
 
 | Date | Change | After the fold results? | After the holdout results? | Reason |
 |---|---|---|---|---|
-| 2026-11-21 | M14 added: coding the sentences P6.2.1's rationales cite (two coders, blind to the outcome; a fixed word list), with its holdout criterion (§7.3) | Yes: after Phase A and M9a on the outer folds | No | M9a showed that the rescued answers rest on the cited sentences; reading 40 of them suggested many name a condition the family heard from a doctor. M14 measures this with a fixed rule; exploratory on the outer folds, tested on the holdout |
 | 2026-11-21 | M9, condition 2: wording corrected to "both tests; condition 1 is P6.2.1 only" | Yes | No | The earlier wording put the P3.2 note on the wrong condition; the code always ran condition 2 on both |
 
 
@@ -736,11 +674,9 @@ are seen, is recorded here, with its reason. None yet.
 
 [29] L. I. Kuncheva and C. J. Whitaker, "Measures of diversity in classifier ensembles and their relationship with the ensemble accuracy," *Mach. Learn.*, vol. 51, no. 2, pp. 181–207, 2003.
 
-[30] J. Cohen, "A coefficient of agreement for nominal scales," *Educ. Psychol. Meas.*, vol. 20, no. 1, pp. 37–46, 1960.
+[30] L. Parcalabescu and A. Frank, "On measuring faithfulness or self-consistency of natural language explanations," in *Proc. 62nd Annu. Meeting Assoc. Comput. Linguist. (ACL)*, 2024.
 
-[31] L. Parcalabescu and A. Frank, "On measuring faithfulness or self-consistency of natural language explanations," in *Proc. 62nd Annu. Meeting Assoc. Comput. Linguist. (ACL)*, 2024.
-
-PDFs of [1]–[7], [14], [16]–[26] and [31] are in `Capstone/Papers`.
+PDFs of [1]–[7], [14], [16]–[26] and [30] are in `Capstone/Papers`.
 
 ## Appendix: fixed before Phases C and D
 
