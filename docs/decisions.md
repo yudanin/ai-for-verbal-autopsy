@@ -39,6 +39,44 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `interpretability-result` – fusion's agreement gain is information from the narrative and replicates on the holdout; its CSMF gain beyond recalibration does not
+
+**2026-11-21.** The interpretability analysis (docs/interpretability-plan.md, M1–M13) on the pooled
+outer folds (4,519 cases) and, after `interpretability-plan-frozen`, once on the holdout (1,131
+cases). Descriptive throughout; no hypothesis is tested and nothing is chosen on it. Summaries:
+docs/interpretability-fold-summary.md and docs/interpretability-holdout-summary.md; outputs in
+`runs/2026-09-27/interp/` (outer folds: commits dab125a, eec518f, 09e1c61, c2ab752; holdout:
+0dfdd81); section draft: docs/interpretability-section.md.
+
+Main findings (outer folds, 95% intervals):
+
+- **P6.1.4's gain over P3 is information from the narrative, not recalibration.** Of +6.5 points of
+  agreement, the narrative inputs bring +6.8 (+5.6 to +8.1) and recalibrating P3 alone (P6.1.0-trained)
+  −0.3. The gain grows with narrative length (+1.8 to +16.0 points from the shortest to the longest
+  fifth) and is largest where P3 is least sure (+15.4).
+- **Rationales point to what the answers depend on.** Deleting the narrative sentences P6.2.1's
+  rationale cites changes its top cause in 61% of cases, against 11% for other sentences and 13%
+  for asking again; for P3.2 Claude, deleting the cited answers changes it in 70%, against 21% and
+  6%. In the cases P6.1.4 rescued, P6.2.1's answer rests on the cited narrative sentences (71%
+  changed; true-cause probability −0.49), not on the questionnaire.
+- **Prompted fusion falls below P3 because the language model reads the questionnaire worse**:
+  Gemma 4 on the questionnaire alone is 18.8 points below P3; the narrative adds 16.3 back.
+- **P3 leans most on diagnoses reported before the final illness** (AIDS, diabetes, cancer, heart
+  disease); the rescued narratives are rich in words such as "doctor", "told", "kidney",
+  "dialysis". That much of the gain may come from families reporting what clinicians told them is
+  an informal reading, not a coded result.
+
+**Holdout:** 22 of 26 replication criteria (plan §7.3) are consistent. P6.1.4 − P3 is +4.3 points
+of agreement (+1.9 to +6.7; H1's 97.5% interval +1.6 to +7.2), carried by the narrative (+4.0). The
+holdout confirms H1's direction, not its 3-point margin; H1 stands on the outer folds
+(`confirmation-set-reported-only`). Not consistent: P6.1.4's CSMF gain is smaller (+3.47 against
++4.84) and comes mostly from recalibration on the holdout (+3.09; narrative +0.39, −1.05 to +1.74);
+P6.2.1 falls further below P3 (−5.9 against −2.5) and its referral curve below its fold band; the
+near-zero recalibration part of the agreement gain changes sign. The narrative's contribution to
+agreement replicates; its contribution to CSMF accuracy beyond recalibration does not.
+
+Cost: about $10.70 of Claude calls (M9b) and about 30 minutes of A100 time (M9a, both stages).
+
 ### `interpretability-plan-frozen` – the interpretability plan, code and outer-fold results are frozen; the holdout may be read once
 
 **2026-11-21.** Michael's decision. The interpretability plan (docs/interpretability-plan.md), the

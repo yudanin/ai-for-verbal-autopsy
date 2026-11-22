@@ -1,6 +1,9 @@
 # Interpretability analysis plan (PHMRC)
 
-**Status:** draft, 2026-11-16, revised 2026-11-21. Nothing in it has been run.
+**Status:** completed, 2026-11-21. Drafted 2026-11-16, frozen at `32540ba` (decision
+`interpretability-plan-frozen`), run on the outer folds and then once on the holdout. Results:
+decision `interpretability-result`, docs/interpretability-fold-summary.md and
+docs/interpretability-holdout-summary.md.
 **Decisions it rests on:** `interpretability-no-shap` (2026-11-16), `claude-p3-2-interpretability`
 (2026-11-05), `h1-h5-result` (2026-10-26), `h2-h4-tests` and `h2-h4-result` (2026-11-04).
 
@@ -612,6 +615,7 @@ are seen, is recorded here, with its reason. None yet.
 | Date | Change | After the fold results? | After the holdout results? | Reason |
 |---|---|---|---|---|
 | 2026-11-21 | M9, condition 2: wording corrected to "both tests; condition 1 is P6.2.1 only" | Yes | No | The earlier wording put the P3.2 note on the wrong condition; the code always ran condition 2 on both |
+| 2026-11-21 | The figure script (`scripts/interp_figures.py`) gained the holdout: each cause's holdout estimate on Figure I1, a holdout panel on Figure I2 | Yes | Yes | Presentation only, after the freeze; no method, threshold, sample rule or criterion changed |
 
 
 ## References
