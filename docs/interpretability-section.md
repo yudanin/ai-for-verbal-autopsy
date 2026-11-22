@@ -336,7 +336,11 @@ fitted them; all reproduce the stored holdout predictions exactly. The criteria 
 holdout result consistent with the outer-fold one were fixed before the holdout was opened.
 
 **22 of 26 criteria are consistent** (Table I6). P6.1.4 beats P3 by 4.3 points of agreement
-(+1.9 to +6.7), and the narrative inputs still carry the gain (+4.0; +1.6 to +6.5). The gain sits
+(+1.9 to +6.7), and the narrative inputs still carry the gain (+4.0; +1.6 to +6.5). The holdout
+confirms the direction of H1, not its margin: at H1's 97.5% level the difference is +1.6 to +7.2
+points, so the estimate is above the 3-point margin but the lower bound is not, and judged on the
+holdout alone the verdict would be inconclusive. H1 is decided on the outer folds; the holdout
+decides nothing. The gain sits
 in the same places: it grows with narrative length (−3.5 points in the shortest fifth, +11.4 in
 the longest) and is largest where P3 is least sure (+13.3). The combiner follows the same input as
 on the folds in every disagreement pattern; P3 leans on the same questions (12 of the 13
