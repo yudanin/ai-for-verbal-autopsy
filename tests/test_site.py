@@ -789,3 +789,11 @@ def test_the_page_scores_at_a_cause_grouping_and_shows_each_runs_levels(summary)
 
 def test_a_summary_without_saved_tests_carries_none(summary):
     assert summary["hypothesis_tests"] is None
+
+
+def test_the_confirmation_table_shows_only_with_the_switch_and_saved_figures():
+    page = PAGE.read_text(encoding="utf-8")
+    assert "function confirmationTable(record)" in page
+    assert "if (!SHOW_CONFIRMATION_SET || !conf) return null;" in page
+    assert "    confirmationTable(record)," in page
+    assert "decides nothing, and the verdicts above stand on the pooled outer folds." in page

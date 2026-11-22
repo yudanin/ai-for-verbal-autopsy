@@ -22,7 +22,7 @@ import numpy as np
 
 from va.ingest import Dataset
 from va.interpret import deletion, stats
-from va.interpret.data import OUTER, Bundle, InterpretError, run_directory
+from va.interpret.data import OUTER, Bundle, InterpretError, require_freeze, run_directory
 from va.interpret.scope import COMPARATOR, SCOPE
 from va.llm import AnswerCache, CacheKey, Decoding, load_prompt, schema_hash
 from va.paths import refuse_inside_repository
@@ -39,7 +39,9 @@ TESTS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "m9a": ("P6.2.1", deletion.CONDITIONS, ("m9a_rescued", "m9a_random")),
     "m9b": ("P3.2-claude", deletion.QUESTIONNAIRE_ONLY, ("m9b",)),
 }
-PILOT = {"m9a_rescued": 10, "m9a_random": 10, "m9b": 20, "m9a_holdout": 0}
+PILOT = {"m9a_rescued": 10, "m9a_random": 10, "m9b": 20, "m9a_holdout": 10}
+#: The holdout sample (appendix A.4): 100 holdout cases, default_rng(2), drawn in Phase F.
+HOLDOUT_SAMPLE = "m9a_holdout"
 
 
 # -- draw ---------------------------------------------------------------------------------------
@@ -62,9 +64,15 @@ def draw_samples(bundle: Bundle) -> dict[str, list[str]]:
     }
 
 
-def write_samples(out: str | Path, samples: Mapping[str, Any]) -> Path:
+def draw_holdout_sample(holdout_ids: Sequence[str]) -> dict[str, list[str]]:
+    """The holdout sample of appendix A.4: 100 holdout cases with ``default_rng(2)``."""
+    require_freeze()
+    return {HOLDOUT_SAMPLE: deletion.draw(list(holdout_ids), 100, 2)}
+
+
+def write_samples(out: str | Path, samples: Mapping[str, Any], set_name: str = OUTER) -> Path:
     """Write the samples once; refuse to replace a different draw."""
-    base = refuse_inside_repository(out, "A deletion sample") / OUTER / "records"
+    base = refuse_inside_repository(out, "A deletion sample") / set_name / "records"
     base.mkdir(parents=True, exist_ok=True)
     path = base / f"{SAMPLES}.json"
     record = {"samples": dict(samples), "hash": deletion.sample_hash(dict(samples))}
@@ -77,8 +85,8 @@ def write_samples(out: str | Path, samples: Mapping[str, Any]) -> Path:
     return path
 
 
-def read_samples(out: str | Path) -> dict[str, Any]:
-    path = Path(out) / OUTER / "records" / f"{SAMPLES}.json"
+def read_samples(out: str | Path, set_name: str = OUTER) -> dict[str, Any]:
+    path = Path(out) / set_name / "records" / f"{SAMPLES}.json"
     record = json.loads(path.read_text(encoding="utf-8"))
     if deletion.sample_hash(record["samples"]) != record["hash"]:
         raise InterpretError(f"{path}: the samples do not match their hash")

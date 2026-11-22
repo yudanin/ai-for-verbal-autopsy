@@ -316,6 +316,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="write the verdicts to <results>/hypothesis_tests.json for the run viewer",
     )
+    hyp.add_argument(
+        "--confirmation",
+        action="store_true",
+        help="also H1's and H5's figures on the confirmation set (holdout), descriptive; only "
+        "after the decision interpretability-plan-frozen",
+    )
 
     embed = sub.add_parser("embed", help="the frozen narrative embedder P4.1 uses")
     embed_sub = embed.add_subparsers(dest="embed_command", required=True)
@@ -1282,10 +1288,19 @@ def _hypotheses(args: argparse.Namespace) -> int:
             secondary=secondary or None,
             pairs=pairs or None,  # type: ignore[arg-type]
         )
+        if args.confirmation:
+            record["confirmation"] = hypotheses.confirmation(runs, family, dataset.truth, space)
     except (ValueError, RunError, OSError) as exc:
         print(f"{type(exc).__name__}: {exc}" if str(exc) else repr(exc), file=sys.stderr)
         return 1
-    print(f"fold scheme {assignment.hash}; nothing re-run, holdout not read")
+    print(
+        f"fold scheme {assignment.hash}; nothing re-run; "
+        + (
+            "holdout read for the confirmation figures only"
+            if args.confirmation
+            else "holdout not read"
+        )
+    )
     for line in hypotheses.describe(record):
         print(line)
     if args.save:

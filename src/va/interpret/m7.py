@@ -27,9 +27,23 @@ def question_labels(codebook: str | Path | None) -> dict[str, str]:
         return {row["variable"]: row["question"] for row in csv.DictReader(handle)}
 
 
-def analyse(bundle: Bundle, results: str | Path, codebook: str | Path | None = None) -> dict:
+def analyse(
+    bundle: Bundle,
+    results: str | Path,
+    codebook: str | Path | None = None,
+    final_importance: dict | None = None,
+) -> dict:
+    """On the holdout, ``final_importance`` is P3's final model's question importance on the
+    holdout cases (:func:`va.interpret.final.importance`)."""
     if bundle.set_name != OUTER:
-        return {"result": {"status": "needs P3's final model refitted (plan §7.2)"}}
+        if final_importance is None:
+            return {"result": {"status": "needs P3's final model refitted (plan §7.2)"}}
+        labels = question_labels(codebook)
+        top = [
+            {"question": g["group"], "text": labels.get(g["group"], ""), "fall": g["mean"]}
+            for g in final_importance["groups"]
+        ]
+        return {"result": {"final_model": {**final_importance, "groups": top}}}
     stored = run_file(results, ROLE, bundle.fold_scheme_hash, "importance.json") or {}
     folds = stored.get("folds", [])
     labels = question_labels(codebook)
@@ -64,6 +78,9 @@ def analyse(bundle: Bundle, results: str | Path, codebook: str | Path | None = N
 
 
 def summary(result: dict) -> list[str]:
+    if "final_model" in result:
+        top = result["final_model"]["groups"]
+        return ["final model, holdout top questions: " + ", ".join(g["question"] for g in top)]
     if "questions" not in result:
         return [result.get("status", "")]
     stable = [q for q in result["questions"] if q["fold_stable"]]

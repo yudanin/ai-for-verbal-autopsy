@@ -325,3 +325,70 @@ def test_m5_reads_each_inputs_own_cause_coefficient_from_a_logistic_combiner():
     own = reading["own_cause_coefficient"]
     positive = sum(own[c]["P3"] > 0 for c in own)
     assert positive >= 0.9 * len(own)  # P3's belief in a cause raises that cause's score
+
+
+def _iv(est, low, high):
+    return {"estimate": est, "low": low, "high": high}
+
+
+def test_replication_verdicts_follow_the_fixed_criteria():
+    from va.interpret import replication as rep
+
+    fold = {
+        "agreement": {
+            "information": _iv(0.068, 0.056, 0.081),
+            "recalibration": _iv(-0.003, -0.011, 0.005),
+        }
+    }
+    held = {
+        "agreement": {
+            "information": _iv(0.05, 0.01, 0.09),
+            "recalibration": _iv(0.002, -0.01, 0.014),
+        }
+    }
+    rows = rep.m3(fold, held)
+    assert [r["verdict"] for r in rows] == [rep.CONSISTENT, rep.NOT_CONSISTENT]
+    shares = {g: _iv(0.25, 0.24, 0.26) for g in ("selected", "dropped", "created", "none")}
+    fold12 = {"group_shares": shares, "oracle_rate": _iv(0.68, 0.67, 0.69)}
+    held12 = {
+        "group_shares": {**shares, "dropped": _iv(0.3, 0.27, 0.33)},
+        "oracle_rate": _iv(0.66, 0.62, 0.70),
+    }
+    verdicts = {r["figure"]: r["verdict"] for r in rep.m12(fold12, held12)}
+    assert verdicts["dropped share"] == rep.NOT_CONSISTENT
+    assert verdicts["oracle rate"] == rep.CONSISTENT
+    fold4 = {
+        "patterns": {
+            "P3 alone": {
+                "cases": 600,
+                "options": {
+                    "follows P3": {"cases": 100},
+                    "follows P4.2 and P6.2.1": {"cases": 480},
+                },
+            }
+        }
+    }
+    held4 = {
+        "patterns": {
+            "P3 alone": {
+                "cases": 20,
+                "options": {"follows P3": {"cases": 15}, "follows P4.2 and P6.2.1": {"cases": 5}},
+            }
+        }
+    }
+    assert rep.m4(fold4, held4)[0]["verdict"] == rep.TOO_FEW
+
+
+def test_final_models_and_the_hypothesis_confirmation_refuse_the_holdout_before_the_freeze(
+    monkeypatch, tmp_path
+):
+    from va import hypotheses
+    from va.interpret import data, final
+
+    decisions = tmp_path / "decisions.md"
+    decisions.write_text("### `something-else`\n")
+    monkeypatch.setattr(data, "_DECISIONS", decisions)
+    with pytest.raises(InterpretError, match="not read before the plan is frozen"):
+        final._split(None, "holdout-model")  # type: ignore[arg-type]
+    with pytest.raises(InterpretError, match="not read before the plan is frozen"):
+        hypotheses.confirmation({}, {}, {}, SPACE)

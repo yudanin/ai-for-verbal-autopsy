@@ -1045,12 +1045,34 @@ function hypothesisSection() {
       + `Computed ${record.created_at.slice(0, 10)}.`),
     table(["Hypothesis", "Verdict", "Best pipeline", "Measure", "Result (97.5% CI)", "Interval", "Bar to pass", ""],
       body, new Set([4]), HYP_TIPS),
+    confirmationTable(record),
     el("h3", { class: "tests-label" }, "How to read this"),
     el("ul", { class: "muted small hyp-notes" },
       el("li", {}, "Inconclusive is not a null: the interval includes both the bar and values below it. With 694 injury records, H3 could detect only an effect of about 7 points or more."),
       el("li", {}, "H1 and H5 were pre-registered. H2 to H4 were fixed on 4 November 2026, before their figures were computed. Every run's ECE was visible in this viewer before H4 was fixed."),
       el("li", {}, "H4 compares P6.1.4 with P6.1.0-trained, the same combiner over P3 alone, so the recalibration stacking brings by itself is not counted as the narrative's."),
       el("li", {}, "The Claude pipelines were tested separately, after the open-model results, with the same procedure; they are in Other pipelines, never in this table.")));
+}
+
+// H1's and H5's figures on the confirmation set (the holdout), when va hypotheses --confirmation
+// saved them and the confirmation set is shown: descriptive, beside the tests, deciding nothing.
+function confirmationTable(record) {
+  const conf = record.confirmation;
+  if (!SHOW_CONFIRMATION_SET || !conf) return null;
+  const rows = conf.members.map((m) => [
+    nameCell(m.model_id, "comparator"),
+    `${m.agreement.pipeline.toFixed(3)} vs ${m.agreement.comparator.toFixed(3)}`,
+    spread(m.agreement),
+    spread(m.csmf_resampled),
+  ]);
+  return el("div", {},
+    el("h3", { class: "tests-label" }, `Confirmation set (${conf.n.toLocaleString("en-US")} records)`),
+    el("p", { class: "muted small" },
+      `The same differences on the confirmation set (the harness's holdout), against ${conf.comparator}, `
+      + `the comparator every outer fold picked, with the tests' intervals. Descriptive: the confirmation set `
+      + `decides nothing, and the verdicts above stand on the pooled outer folds.`),
+    table(["Pipeline", "Agreement", "Agreement difference (97.5% CI)", "CSMF accuracy difference (97.5% CI)"],
+      rows, new Set([2, 3]), {}));
 }
 
 // The window of every pipeline used for one hypothesis: tested rows first, then hosted, then

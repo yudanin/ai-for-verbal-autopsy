@@ -223,6 +223,90 @@ def _interval(interval: Interval) -> dict[str, float]:
     }
 
 
+#: The comparator on the confirmation set: P3, the comparator every outer fold picked.
+CONFIRMATION_COMPARATOR = "P3"
+
+
+def confirmation(
+    runs: Mapping[str, ArmRun],
+    family: Mapping[str, str],
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
+) -> dict[str, Any]:
+    """H1's and H5's figures on the confirmation set (the holdout): each family member against P3,
+    in agreement and in resampled CSMF accuracy, with the tests' levels, replicates and seed.
+
+    Descriptive: the confirmation set decides nothing (docs/decisions.md,
+    ``confirmation-set-reported-only``). It is read only after the interpretability plan is frozen,
+    so the holdout is opened once (``interpretability-plan-frozen``).
+    """
+    from dataclasses import replace
+
+    import numpy as np
+
+    from va.interpret.data import require_freeze
+    from va.metrics.inference import paired_bootstrap, paired_csmf_difference
+
+    require_freeze()
+    comparator = runs[CONFIRMATION_COMPARATOR].holdout
+    if comparator is None:
+        raise ValueError(f"{CONFIRMATION_COMPARATOR} has no holdout set")
+
+    def sorted_set(predictions):
+        order = np.argsort(np.array(predictions.record_ids))
+        return replace(
+            predictions,
+            record_ids=tuple(predictions.record_ids[i] for i in order),
+            probs=predictions.probs[order],
+            abstain=predictions.abstain[order],
+        )
+
+    b = sorted_set(comparator)
+    causes = label_space.causes
+    hits_b = np.array(
+        [causes[i] == truth[r] for i, r in zip(b.probs.argmax(axis=1), b.record_ids, strict=True)],
+        dtype=float,
+    )
+    members = []
+    for name, model in family.items():
+        held = runs[model].holdout
+        if held is None:
+            raise ValueError(f"{model} has no holdout set")
+        a = sorted_set(held)
+        if a.record_ids != b.record_ids:
+            raise ValueError(f"{model} and {CONFIRMATION_COMPARATOR} differ in holdout records")
+        hits_a = np.array(
+            [
+                causes[i] == truth[r]
+                for i, r in zip(a.probs.argmax(axis=1), a.record_ids, strict=True)
+            ],
+            dtype=float,
+        )
+        agreement = paired_bootstrap(
+            hits_a, hits_b, level=H1_LEVEL, n_bootstrap=N_BOOTSTRAP, seed=BOOTSTRAP_SEED
+        )
+        csmf = paired_csmf_difference(
+            a, b, truth, label_space, level=H5_LEVEL, n_bootstrap=N_BOOTSTRAP, seed=BOOTSTRAP_SEED
+        )
+        members.append(
+            {
+                "member": name,
+                "model_id": model,
+                "agreement": {**_interval(agreement), "pipeline": float(hits_a.mean()),
+                              "comparator": float(hits_b.mean())},
+                "csmf_resampled": _interval(csmf),
+            }
+        )  # fmt: skip
+    return {
+        "set": "holdout",
+        "n": len(b.record_ids),
+        "comparator": CONFIRMATION_COMPARATOR,
+        "members": members,
+        "decides": "nothing (confirmation-set-reported-only)",
+        "created_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+    }
+
+
 def save(results: str | Path, record: Mapping[str, Any]) -> Path:
     path = Path(results) / HYPOTHESES_FILE
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -261,6 +345,13 @@ def load(
 def describe(record: Mapping[str, Any]) -> list[str]:
     """The lines ``va hypotheses`` prints: the picks and each verdict, nothing per record."""
     lines = [f"comparator picks by outer fold: {', '.join(record['comparator_picks'])}"]
+    if conf := record.get("confirmation"):
+        for m in conf["members"]:
+            lines.append(
+                f"confirmation set ({conf['n']} records), {m['member']} {m['model_id']} - "
+                f"{conf['comparator']}: agreement {_span(m['agreement'])}, resampled CSMF "
+                f"accuracy {_span(m['csmf_resampled'])} (descriptive; decides nothing)"
+            )
     for test in record["tests"]:
         lines.append(f"{test['key']}: {test['label']}")
         for m in test["members"]:

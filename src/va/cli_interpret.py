@@ -19,7 +19,7 @@ from pathlib import Path
 from va.cv import RunError, check_fold_file
 from va.folds import read_folds
 from va.ingest import load_dataset
-from va.interpret import m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, output
+from va.interpret import m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, output, replication
 from va.interpret.data import SETS, InterpretError, load_bundle
 from va.interpret.scope import SCOPE
 from va.labels import get_label_space
@@ -40,7 +40,7 @@ MODULES = {
     "M12": m12,
     "M13": m13,
 }
-METHODS = (*MODULES, "all")
+METHODS = (*MODULES, "all", "replication")
 
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:
@@ -97,6 +97,14 @@ def run(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
             SCOPE,
             assignment=assignment,
         )
+        if args.method == "replication":
+            if args.record_set != "holdout":
+                raise InterpretError("the replication table compares the holdout with the folds")
+            rows = replication.table(out)
+            for line in replication.summary(rows):
+                print(line)
+            print(f"wrote {output.write(out, 'REPLICATION', bundle, {'rows': rows})}")
+            return 0
         methods = list(MODULES) if args.method == "all" else [args.method]
         paths = []
         for method in methods:
@@ -106,7 +114,7 @@ def run(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
             if method == "M8" and not args.words:
                 progress("M8 skipped: it needs --words")
                 continue
-            results, records = _run_method(method, bundle, dataset, args)
+            results, records = _run_method(method, bundle, dataset, args, assignment)
             for line in MODULES[method].summary(results):
                 print(line)
             paths.append(output.write(out, method, bundle, results, records))
@@ -118,9 +126,17 @@ def run(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
     return 0
 
 
-def _run_method(method: str, bundle, dataset, args: argparse.Namespace) -> tuple[dict, dict]:
-    """Run one method; returns (results, record lists)."""
+def _run_method(
+    method: str, bundle, dataset, args: argparse.Namespace, assignment=None
+) -> tuple[dict, dict]:
+    """Run one method; returns (results, record lists). On the holdout, M1, M5 and M7 read the
+    final models refitted from the store (va.interpret.final), and M10 scores the surrogate
+    fitted on the outer folds."""
+    from va.interpret import final
+
     n = args.bootstrap
+    holdout = bundle.set_name == "holdout"
+    scheme = bundle.fold_scheme_hash
     if method == "M2":
         results, records = {}, {}
         for pipeline in ("P6.1.4", "P6.2.1"):
@@ -128,17 +144,50 @@ def _run_method(method: str, bundle, dataset, args: argparse.Namespace) -> tuple
             results[pipeline], records[pipeline] = done["result"], done["records"]
         return results, records
     if method == "M1":
-        done = m1.analyse(bundle, args.results)
+        refits = None
+        if holdout:
+            refits = {
+                role: final.importance(
+                    final.refit_combiner(
+                        args.results, scheme, dataset, assignment, role, "holdout-model"
+                    ),
+                    dataset,
+                )
+                for role in ("P6.1.4", "P6.1.0-trained")
+            }
+        done = m1.analyse(bundle, args.results, refits)
     elif method == "M5":
-        if bundle.set_name != "outer":
-            return {"status": "the holdout model's refit comes in Phase F (plan §7.2)"}, {}
-        done = m5.analyse(args.results, bundle.fold_scheme_hash, dataset.truth, bundle.label_space)
+        if holdout:
+            refit = final.refit_combiner(
+                args.results, scheme, dataset, assignment, "P6.1.4", "holdout-model"
+            )
+            reading = m5.read_model(refit.model, bundle.label_space) if refit.reproduced else None
+            return {
+                "fusion": "P6.1.4",
+                "final_model": {
+                    "chosen": refit.chosen,
+                    "max_difference_from_stored": refit.max_difference,
+                    "reproduced": refit.reproduced,
+                    "reading": reading,
+                },
+            }, {}
+        done = m5.analyse(args.results, scheme, dataset.truth, bundle.label_space)
     elif method == "M7":
-        done = m7.analyse(bundle, args.results, args.codebook)
+        imp = None
+        if holdout:
+            imp = final.importance(
+                final.refit_p3(args.results, scheme, dataset, assignment, "holdout-model"),
+                dataset,
+            )
+        done = m7.analyse(bundle, args.results, args.codebook, imp)
     elif method == "M8":
         done = m8.analyse(bundle, args.words, n_bootstrap=n)
     elif method == "M10":
-        done = m10.analyse(bundle, dataset, n_bootstrap=n)
+        if holdout:
+            outer = load_bundle(args.results, scheme, dataset, "outer", ["P3.2-claude"])
+            done = m10.holdout_fidelity(outer, bundle, dataset, n_bootstrap=n)
+        else:
+            done = m10.analyse(bundle, dataset, n_bootstrap=n)
     else:
         done = MODULES[method].analyse(bundle, n_bootstrap=n)
     return done["result"], done.get("records") or {}
@@ -163,6 +212,13 @@ def add_deletion_parsers(sub: argparse._SubParsersAction) -> None:
         step.add_argument("--results", required=True)
         step.add_argument("--codebook", required=True, help="the codebook (question texts)")
         step.add_argument("--out", help="default: <results>/../interp")
+        step.add_argument(
+            "--set",
+            choices=SETS,
+            default="outer",
+            dest="record_set",
+            help="outer (default), or holdout: M9a's holdout sample, only after the freeze",
+        )
         if name == "run":
             step.add_argument("--test", required=True, choices=sorted(m9.TESTS))
             step.add_argument("--pilot", action="store_true", help="the pilot cases only")
@@ -184,10 +240,15 @@ def dispatch_deletion(args: argparse.Namespace, progress: Callable[[str], None])
             args.results,
             assignment.hash,
             dataset,
-            "outer",
+            args.record_set,
             ["P3", "P6.1.4", "P6.2.1", "P3.2-claude"],
             assignment=assignment,
         )
+        if args.deletion_command == "draw" and args.record_set == "holdout":
+            samples = m9.draw_holdout_sample(assignment.holdout_ids)
+            path = m9.write_samples(out, samples, "holdout")
+            print(f"drew {m9.HOLDOUT_SAMPLE} 100 holdout cases; wrote {path}")
+            return 0
         if args.deletion_command == "draw":
             samples = m9.draw_samples(bundle)
             path = m9.write_samples(out, samples)
@@ -214,7 +275,12 @@ def _deletion_run(args, out, dataset, bundle, scheme, progress) -> int:
     )
 
     role, conditions, sample_names = m9.TESTS[args.test]
-    record = m9.read_samples(out)
+    holdout = args.record_set == "holdout"
+    if holdout:
+        if args.test != "m9a":
+            raise InterpretError("only M9a runs on the holdout (plan §7.2)")
+        sample_names = (m9.HOLDOUT_SAMPLE,)
+    record = m9.read_samples(out, args.record_set)
     groups = {}
     for name in sample_names:
         ids = record["samples"][name]
@@ -266,7 +332,7 @@ def _deletion_run(args, out, dataset, bundle, scheme, progress) -> int:
             for rid in groups
         },
     }
-    base = Path(out).resolve() / "outer" / "records"
+    base = Path(out).resolve() / args.record_set / "records"
     base.mkdir(parents=True, exist_ok=True)
     (base / f"{label}-answers.json").write_text(json.dumps(payload, indent=2) + "\n")
     result = m9.analyse(payload, bundle, role)

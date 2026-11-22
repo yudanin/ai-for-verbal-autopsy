@@ -146,6 +146,9 @@ def analyse(results: str | Path, scheme: str, truth: dict[str, str], space: Labe
 
 
 def summary(result: dict) -> list[str]:
+    if "final_model" in result:
+        f = result["final_model"]
+        return [f"final model {f['chosen']}: reproduced={f['reproduced']}"]
     if "folds" not in result:
         return [result.get("status", "")]
     lines = []

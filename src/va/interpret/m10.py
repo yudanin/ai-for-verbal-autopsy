@@ -86,6 +86,30 @@ def analyse(bundle: Bundle, dataset: Dataset, *, n_bootstrap: int = stats.N_BOOT
     }
 
 
+def holdout_fidelity(
+    outer: Bundle, holdout: Bundle, dataset: Dataset, *, n_bootstrap: int = stats.N_BOOTSTRAP
+) -> dict:
+    """The surrogate fitted on every outer-fold case, scored on the holdout (plan §7.2)."""
+    features = encode_answers(dataset)
+    row_of = {r: i for i, r in enumerate(dataset.record_ids)}
+    x_outer = features.values[[row_of[r] for r in outer.record_ids]]
+    x_holdout = features.values[[row_of[r] for r in holdout.record_ids]]
+    model = _fit(x_outer, outer.top(ROLE))
+    predicted = model.predict(x_holdout)
+    labels = holdout.top(ROLE)
+    agree = (predicted == labels).astype(np.float64)
+    return {
+        "result": {
+            "pipeline": ROLE,
+            "regularisation_C": C,
+            "fitted_on": f"{outer.n} outer-fold cases",
+            "fidelity": stats.mean_intervals(agree, n_bootstrap=n_bootstrap)[0],
+            "claude_agreement": float(holdout.hits(ROLE).mean()),
+            "surrogate_agreement_with_reference": float(np.mean(predicted == holdout.truth)),
+        }
+    }
+
+
 def summary(result: dict) -> list[str]:
     if "fidelity" not in result:
         return [result.get("status", "")]

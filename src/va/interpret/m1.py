@@ -35,7 +35,12 @@ def pseudo_r2(bundle: Bundle, role: str) -> dict:
     }
 
 
-def profile(bundle: Bundle, role: str, results: str | Path | None = None) -> dict:
+def profile(
+    bundle: Bundle,
+    role: str,
+    results: str | Path | None = None,
+    holdout_importance: dict | None = None,
+) -> dict:
     y = bundle.truth
     top = bundle.top(role)
     hit = top == y
@@ -65,12 +70,23 @@ def profile(bundle: Bundle, role: str, results: str | Path | None = None) -> dic
                 for f in (selection or {}).get("fits", [])
             ]
         else:
-            out["input_shuffle_importance"] = "not stored for the holdout (plan §7.2)"
+            refit = (holdout_importance or {}).get(role)
+            out["input_shuffle_importance"] = (
+                [refit] if refit else "not computed: needs the final combiner refitted"
+            )
     return out
 
 
-def analyse(bundle: Bundle, results: str | Path | None = None) -> dict:
-    return {"result": {role: profile(bundle, role, results) for role in bundle.probs}}
+def analyse(
+    bundle: Bundle, results: str | Path | None = None, holdout_importance: dict | None = None
+) -> dict:
+    """``holdout_importance``: on the holdout, the final combiners' input importance
+    (:func:`va.interpret.final.importance`), by role."""
+    return {
+        "result": {
+            role: profile(bundle, role, results, holdout_importance) for role in bundle.probs
+        }
+    }
 
 
 def summary(result: dict) -> list[str]:
