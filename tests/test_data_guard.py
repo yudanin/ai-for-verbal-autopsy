@@ -92,6 +92,46 @@ def _script_words(name):
     return match.group(1).split()
 
 
+BUILD_FILES = (
+    "va-csv-explainer/package.json",
+    "va-csv-explainer/package-lock.json",
+    "va-csv-explainer/tsconfig.json",
+)
+
+
+@pytest.mark.parametrize("path", BUILD_FILES)
+def test_the_web_ui_build_files_pass_at_their_exact_paths_and_the_policy_names_them(repo, path):
+    _stage(repo, path, "{}\n")
+    assert _both_modes(repo) == (0, 0)
+    assert f"`{path}`" in (ROOT / "DATA_POLICY.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "va-csv-explainer/data.json",
+        "va-csv-explainer/lib/package.json",
+        "va-csv-explainer/package.jsonl",
+        "va-csv-explainer/Package.json",
+        "va-csv-explainer/xpackage.json",
+        "va-csv-explainer/samples/example.csv",
+        "package.json",
+        "tsconfig.json",
+        "web/va-csv-explainer/package.json",
+        "va-csv-explainer/package.json va-csv-explainer/package-lock.json",
+    ],
+)
+def test_no_other_data_shaped_file_passes_because_of_the_build_files(repo, path):
+    _stage(repo, path, "{}\n")
+    assert _both_modes(repo) == (1, 1)
+
+
+@pytest.mark.parametrize("size, code", [(256 * 1024 - 1, 0), (256 * 1024, 1)])
+def test_a_build_file_passes_only_below_256_kb(repo, size, code):
+    _stage(repo, "va-csv-explainer/package-lock.json", b"x" * size)
+    assert _both_modes(repo) == (code, code)
+
+
 def test_the_allow_list_is_the_same_in_the_script_and_in_python():
     assert set(_script_words("PUBLIC_LABEL_SPACES")) == set(PUBLIC_LABEL_SPACES)
 

@@ -15,6 +15,10 @@
 #                   For fold files the allow-list is the control; the 1 MB limit only has to
 #                   admit a public dataset (a PHMRC adult fold file is about 200-350 KB,
 #                   depending on the record ids).
+#   va-csv-explainer/package.json, package-lock.json and tsconfig.json
+#                   build files of the web UI, by these exact paths, each below 256 KB, so that
+#                   `npm ci` installs the locked versions. Not a folder or a pattern: every other
+#                   .json, in that folder too, stays blocked.
 # Everything else with a data-shaped extension (EXTENSIONS) is blocked.
 #
 # What the line checks cannot check: the cell values of a fold file, the values in its meta file
@@ -39,6 +43,7 @@ EXTENSIONS='\.(csv|tsv|parquet|feather|arrow|orc|avro|xlsx|xls|ods|dta|sav|sas7b
 MAX_FIXTURE_BYTES=$((256 * 1024))
 MAX_FOLD_BYTES=$((1024 * 1024))
 MAX_META_BYTES=$((64 * 1024))
+MAX_BUILD_BYTES=$((256 * 1024))
 # Label spaces whose fold files may be committed. Must equal va.folds.PUBLIC_LABEL_SPACES;
 # tests/test_data_guard.py checks that.
 PUBLIC_LABEL_SPACES="phmrc_adult_gs34"
@@ -261,6 +266,14 @@ while IFS= read -r -d '' file; do
   # Deleted in the index: nothing of it will be committed.
   git cat-file -e ":$file" 2>/dev/null || continue
   case "$file" in
+    # Literal paths, not patterns: adding one here needs DATA_POLICY.md in the same commit.
+    va-csv-explainer/package.json | va-csv-explainer/package-lock.json | va-csv-explainer/tsconfig.json)
+      size=$(git cat-file -s ":$file")
+      if [ "$size" -ge "$MAX_BUILD_BYTES" ]; then
+        block "$file ($size bytes)" "A build file must stay below $MAX_BUILD_BYTES bytes."
+      fi
+      continue
+      ;;
     data/folds/README.md)
       continue
       ;;
