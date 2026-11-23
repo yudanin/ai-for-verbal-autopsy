@@ -180,6 +180,7 @@ def load_dataset(
     *,
     codebook: str | Path | None = None,
     columns: Columns | None = None,
+    for_inference: bool = False,
 ) -> Dataset:
     """Read a data file against a label space.
 
@@ -189,6 +190,8 @@ def load_dataset(
         codebook: the data file's codebook. If given, its ``variable`` column must list the data
             file's columns in order.
         columns: the data file's column names; the format twin's by default.
+        for_inference: ignore physician labels and allow their columns to be absent.
+            All feature, identity and population checks remain active.
     """
     path = Path(path)
     columns = columns or Columns()
@@ -200,6 +203,14 @@ def load_dataset(
     if not table:
         raise IngestError(f"{path} is empty")
     header, body = table[0], table[1:]
+    if for_inference:
+        # Prediction does not require or inspect physician labels. Preserve the same
+        # feature validation as training, supplying absent label metadata internally.
+        for name in (columns.reviewed, columns.cause):
+            if name not in header:
+                header.append(name)
+                for row in body:
+                    row.append("")
     _check_header(path, header, columns)
     if codebook is not None:
         _check_codebook(Path(codebook), path, header)
@@ -214,6 +225,9 @@ def load_dataset(
         if len(row) != len(header):
             raise IngestError(f"{path}: line {line} has {len(row)} cells for {len(header)} columns")
         values = {name: value.strip() for name, value in zip(header, row, strict=True)}
+        if for_inference:
+            values[columns.reviewed] = "0"
+            values[columns.cause] = ""
         record_id = values[columns.record_id]
         if not record_id:
             raise IngestError(f"{path}: line {line} has no record id")

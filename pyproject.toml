@@ -19,6 +19,9 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.6",
 ]
+deploy = [
+    "skops>=0.13,<1",
+]
 # Building the synthetic format twin: reads InterVA-4's probbase3.rda without R.
 synth = [
     "rdata>=1.1,<2",

@@ -17,8 +17,9 @@ jobs:
         # The classifier tests run on the real libraries. The embedder's tests use a stand-in, so
         # CI needs neither torch nor the model. `rdata` is deliberately absent here: this job is
         # also the proof that the synth and openva extras stay optional. The generator job below
-        # installs them and runs the tests that skip here.
-        run: uv sync --extra dev --extra classifiers
+        # installs them and runs the tests that skip here. `deploy` (skops) is for the saved P3
+        # model tests.
+        run: uv sync --extra dev --extra classifiers --extra deploy
       - name: Lint
         run: uv run ruff check .
       - name: Format check

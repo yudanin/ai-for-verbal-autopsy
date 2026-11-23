@@ -21,7 +21,7 @@ repository allows, and only for public data.
 | `va-csv-explainer/package.json`, `va-csv-explainer/package-lock.json`, `va-csv-explainer/tsconfig.json` | Build files of the web UI, by these exact paths, so that `npm ci` installs the locked versions. No data of any kind. | Below 256 KB per file |
 
 Everything else with a data-shaped extension is blocked: tabular and columnar files (`.csv`,
-`.parquet`, `.xlsx`, `.dta`, …), `.json`, archives, pickles and R serialised data (`.rds`,
+`.parquet`, `.xlsx`, `.dta`, …), `.json`, archives, pickles, fitted model archives (`.skops`) and R serialised data (`.rds`,
 `.RData`), databases (`.sqlite`, `.h5`, …) and arrays (`.npy`). The exact list is
 `EXTENSIONS` in `scripts/check-no-data.sh`. The three build files above are the only `.json` files
 allowed outside `data/fixtures/`; the guard matches their paths literally, so another `.json` in
