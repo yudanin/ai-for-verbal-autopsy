@@ -150,3 +150,9 @@ Prefer generating synthetic records in code (`tests/`) over committing files. A 
 file is justified only when the format itself is what is under test — a malformed header,
 an encoding quirk, an odd missingness pattern. The IMMCMC codebook is `latin-1`, not UTF-8;
 that is exactly the kind of thing worth a fixture.
+
+## Web UI runs
+
+Pipeline UI uploads, logs, fitted artifacts and predictions are saved outside the repository.
+The local UI workspace defaults to `~/va-workspace/ui-runs`; apply the same record-level
+access and retention requirements there.

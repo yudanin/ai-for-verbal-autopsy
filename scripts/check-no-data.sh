@@ -40,10 +40,10 @@ export LC_ALL=C # compare path bytes, whatever the user's locale
 
 MODE="${1:---staged}"
 EXTENSIONS='\.(csv|tsv|parquet|feather|arrow|orc|avro|xlsx|xls|ods|dta|sav|sas7bdat|json|jsonl|ndjson|zip|gz|tgz|bz2|xz|zst|7z|rar|tar|db|sqlite|sqlite3|duckdb|h5|hdf5|mdb|accdb|pkl|pickle|joblib|skops|rds|rda|rdata|npy|npz)$'
+MAX_BUILD_BYTES=$((256 * 1024))
 MAX_FIXTURE_BYTES=$((256 * 1024))
 MAX_FOLD_BYTES=$((1024 * 1024))
 MAX_META_BYTES=$((64 * 1024))
-MAX_BUILD_BYTES=$((256 * 1024))
 # Label spaces whose fold files may be committed. Must equal va.folds.PUBLIC_LABEL_SPACES;
 # tests/test_data_guard.py checks that.
 PUBLIC_LABEL_SPACES="phmrc_adult_gs34"

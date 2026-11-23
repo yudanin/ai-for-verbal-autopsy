@@ -90,3 +90,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: No data files outside data/fixtures and data/folds
         run: bash scripts/check-no-data.sh --tracked
+
+  web-ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: va-csv-explainer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: va-csv-explainer/package-lock.json
+      - run: npm ci
+      - run: npm run test:pipeline
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
