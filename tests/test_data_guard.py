@@ -631,3 +631,8 @@ def test_an_unusable_va_guard_python_is_named_when_the_venv_reads(repo):
     code, out = _guard(repo, VA_GUARD_PYTHON="/no/such/python", PYTHONPATH=str(ROOT / "src"))
     assert "VA_GUARD_PYTHON (/no/such/python) cannot import va" in out
     assert code == 1 and "read_folds refuses it" in out
+
+
+def test_fitted_model_archive_is_blocked(repo):
+    _stage(repo, "model.skops", b"synthetic model stand-in")
+    assert _both_modes(repo) == (1, 1)

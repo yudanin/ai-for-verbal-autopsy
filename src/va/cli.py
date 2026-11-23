@@ -66,6 +66,14 @@ from va.store import find_arm_runs, load_arm_run
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] in (["model"], ["predict"]):
+        from va.deployment import main as deployment_main
+
+        return deployment_main(arguments)
+    if arguments[:1] == ["workflow"]:
+        from va.workflow import main as workflow_main
+
+        return workflow_main(arguments[1:])
     if arguments[:2] == ["synth", "format-twin"]:
         # Its own argument parser; imported lazily so the rest of the CLI does not need rdata.
         from va.synth.build import main as build_format_twin
@@ -325,6 +333,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("synth", help="build a stand-in dataset: va synth format-twin --out <folder>")
 
     sub.add_parser("selfcheck", help="run the null pipelines through the contract")
+    sub.add_parser("workflow", help="plan, run, inspect, or chat with a pipeline workflow")
+    sub.add_parser("model", help="fit and export a P3 deployment model")
+    sub.add_parser("predict", help="predict new records using a saved P3 model, without refitting")
 
     args = parser.parse_args(arguments)
 

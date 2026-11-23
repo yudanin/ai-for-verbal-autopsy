@@ -20,7 +20,7 @@ repository allows, and only for public data.
 | `label_spaces/` | Cause lists. Public taxonomies only. | — |
 
 Everything else with a data-shaped extension is blocked: tabular and columnar files (`.csv`,
-`.parquet`, `.xlsx`, `.dta`, …), `.json`, archives, pickles and R serialised data (`.rds`,
+`.parquet`, `.xlsx`, `.dta`, …), `.json`, archives, pickles, fitted model archives (`.skops`) and R serialised data (`.rds`,
 `.RData`), databases (`.sqlite`, `.h5`, …) and arrays (`.npy`). The exact list is
 `EXTENSIONS` in `scripts/check-no-data.sh`.
 

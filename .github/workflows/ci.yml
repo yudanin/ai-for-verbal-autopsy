@@ -16,7 +16,7 @@ jobs:
       - name: Install
         # The classifier tests run on the real libraries. The embedder's tests use a stand-in,
         # so CI needs neither torch nor the model.
-        run: uv sync --extra dev --extra classifiers
+        run: uv sync --extra dev --extra classifiers --extra deploy
       - name: Lint
         run: uv run ruff check .
       - name: Format check
