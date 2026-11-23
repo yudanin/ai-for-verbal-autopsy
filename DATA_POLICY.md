@@ -138,3 +138,12 @@ Prefer generating synthetic records in code (`tests/`) over committing files. A 
 file is justified only when the format itself is what is under test — a malformed header,
 an encoding quirk, an odd missingness pattern. The IMMCMC codebook is `latin-1`, not UTF-8;
 that is exactly the kind of thing worth a fixture.
+
+## Web UI build metadata
+
+Only `va-csv-explainer/package.json`, `va-csv-explainer/package-lock.json`, and
+`va-csv-explainer/tsconfig.json` are exempt build-metadata paths, each below 256 KB.
+This does not permit datasets, run manifests, model metadata or other JSON in the UI folder.
+Pipeline UI uploads, logs, fitted artifacts and predictions are saved outside the repository.
+The local UI workspace defaults to `~/va-workspace/ui-runs`; apply the same record-level
+access and retention requirements there. Never place patient data in build metadata.

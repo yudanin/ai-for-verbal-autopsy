@@ -36,6 +36,7 @@ export LC_ALL=C # compare path bytes, whatever the user's locale
 
 MODE="${1:---staged}"
 EXTENSIONS='\.(csv|tsv|parquet|feather|arrow|orc|avro|xlsx|xls|ods|dta|sav|sas7bdat|json|jsonl|ndjson|zip|gz|tgz|bz2|xz|zst|7z|rar|tar|db|sqlite|sqlite3|duckdb|h5|hdf5|mdb|accdb|pkl|pickle|joblib|skops|rds|rda|rdata|npy|npz)$'
+MAX_BUILD_BYTES=$((256 * 1024))
 MAX_FIXTURE_BYTES=$((256 * 1024))
 MAX_FOLD_BYTES=$((1024 * 1024))
 MAX_META_BYTES=$((64 * 1024))
@@ -261,6 +262,14 @@ while IFS= read -r -d '' file; do
   # Deleted in the index: nothing of it will be committed.
   git cat-file -e ":$file" 2>/dev/null || continue
   case "$file" in
+    # Exact build-metadata paths only; uploaded data and other JSON stay blocked.
+    va-csv-explainer/package.json | va-csv-explainer/package-lock.json | va-csv-explainer/tsconfig.json)
+      size=$(git cat-file -s ":$file")
+      if [ "$size" -ge "$MAX_BUILD_BYTES" ]; then
+        block "$file ($size bytes)" "A build file must stay below $MAX_BUILD_BYTES bytes."
+      fi
+      continue
+      ;;
     data/folds/README.md)
       continue
       ;;

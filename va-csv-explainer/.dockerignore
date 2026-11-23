@@ -1,0 +1,21 @@
+# Only send app source and build inputs to Docker.
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!next.config.ts
+!app/
+!app/**
+!lib/
+!lib/**
+!public/
+!public/**
+!data/
+!data/dictionary.csv
+
+# Exclude local secrets and record data even under source directories.
+**/.env*
+**/*.csv
+**/*.tsv
+**/*.parquet
+!data/dictionary.csv

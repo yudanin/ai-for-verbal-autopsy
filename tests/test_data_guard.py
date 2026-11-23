@@ -636,3 +636,11 @@ def test_an_unusable_va_guard_python_is_named_when_the_venv_reads(repo):
 def test_fitted_model_archive_is_blocked(repo):
     _stage(repo, "model.skops", b"synthetic model stand-in")
     assert _both_modes(repo) == (1, 1)
+
+
+@pytest.mark.parametrize("name", ["package.json", "package-lock.json", "tsconfig.json"])
+def test_only_exact_ui_build_metadata_paths_are_allowed(repo, name):
+    _stage(repo, f"va-csv-explainer/{name}", "{}")
+    assert _both_modes(repo) == (0, 0)
+    _stage(repo, "va-csv-explainer/uploaded-records.json", "{}")
+    assert _both_modes(repo) == (1, 1)

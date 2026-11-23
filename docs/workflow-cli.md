@@ -169,3 +169,11 @@ docker run --rm --entrypoint va -v /approved/data:/data:ro -v /approved/work:/wo
 This image includes P3's classifier/deployment dependencies. It does not bundle a Docker daemon
 for openVA or the large P4.1 embedding runtime. Docker image build/run requires verification on
 the target machine; the automated Python tests do not substitute for that check.
+
+## Integrated web UI
+
+The existing React CSV explainer now includes `/pipeline`, with upload forms for P3 prediction,
+P3 model fitting and multi-arm evaluation, status polling, local logs and result downloads.
+See [the web UI setup](../va-csv-explainer/README.md#run-pipelines-in-the-web-ui) for PowerShell
+commands. It invokes the same Python commands documented here, without requiring a ReAct agent
+or API key. The web forms do not send pipeline input or logs to Claude.
