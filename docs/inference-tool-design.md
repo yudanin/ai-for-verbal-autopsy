@@ -201,6 +201,28 @@ It starts with `docker run --rm -p 127.0.0.1:3000:3000 -v <folder>:/work <image>
 holds `runs/`, `cache/` and any added `models/`. The explainer chat and `va workflow chat`, which
 call Claude, are left out of this image.
 
+## 9a. Development and manual testing without reinstalling
+
+Michael tests by hand and asks for changes, so a change must not mean a new install or a new
+download (D17).
+
+**Dev container** (`docker compose -f compose.dev.yaml up`), used while the tool is being built:
+
+| What | Where it lives | After a code change |
+|---|---|---|
+| Python code (`src/`) | the repository, mounted into the container | next run picks it up (each run is a new Python process) |
+| UI code (`va-csv-explainer/`) | the repository, mounted; Next.js dev server | the page reloads by itself |
+| Python libraries, `node_modules` | Docker volumes, built once | nothing; rebuilt only when `pyproject.toml`, `uv.lock` or `package-lock.json` change |
+| e5 weights, model packages, results | the `va-tool` work folder, mounted | nothing; kept |
+
+It runs Node 22 and the image's Python, so this Mac's Node 20 does not matter, and `node_modules`
+stays out of the Google Drive folder.
+
+**Release image**: layers ordered from least to most often changed: base system, Python
+libraries, Node libraries, model packages, then the code. A new version pulled from the registry
+downloads only the layers that changed: a code fix is a few MB, not the whole image. e5, results
+and added packages are in the user's work folder and are never downloaded again.
+
 ## 10. Acceptance tests
 
 1. The export check: each package's refit reproduces its run's stored holdout predictions.
@@ -257,6 +279,7 @@ should be sent only where its owner allows it.
 | D14 | PyTorch (CPU build) is in the image |
 | D15 | Users get the image from GitHub's container registry |
 | D16 | The start scripts `start-va-tool.command` (Mac) and `start-va-tool.bat` (Windows) are shipped |
+| D17 | Changes during testing need no reinstall or new download: a dev container with the code mounted, and a release image whose updates download only the changed layers |
 
 ## 14. What is reused from PR #16
 
