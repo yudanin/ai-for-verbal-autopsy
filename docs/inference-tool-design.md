@@ -173,10 +173,33 @@ The page binds to `127.0.0.1` only. PR #16's same-origin checks stay.
 
 ## 9. The container
 
-One image for amd64 (Windows) and arm64 (Apple Silicon): Python with the `va` package, Node with
-the UI, and the P3 and P6.1.3 packages and the e5 weights built in. No R: the tool converts nothing. It starts with
-`docker run -p 127.0.0.1:3000:3000 -v <folder>:/work`, where `/work` holds `runs/` and any added
-`models/`. The explainer chat and `va workflow chat`, which call Claude, are left out of this image.
+**A small image** (D13: everything but the e5 weights; about 1.5 GB to download, to be
+measured), published to GitHub's container registry (D15), one for amd64 (Windows) and arm64 (Apple Silicon): Python with the `va`
+package and the CPU-only builds of its libraries, Node with the built UI, and the P3 and P6.1.3
+packages (classifiers, combiner, prompt: a few MB). No R: the tool converts nothing. No CUDA: the
+standard Linux PyTorch package brings about 4 GB of GPU libraries the tool does not use.
+
+**e5 is downloaded on first use** (D13). The first P6.1.3 run fetches `intfloat/e5-large-v2` at
+the pinned revision `f169b11e22de13617baa190a028a32f3493550b6` (`model.safetensors`, 1.3 GB, plus
+its tokenizer and configuration files) into `/work/cache/`, checks every file's SHA-256 against
+the package, and refuses to run if any differs. Later runs use the cached copy, offline for this
+step. P6.1.3 needs the internet anyway, for Claude. e5 is never converted to 16-bit or ONNX: the
+embeddings would change and the package would no longer reproduce its stored holdout predictions.
+
+**Sizes** (measured where marked, otherwise estimates):
+
+| Part | Size | Where |
+|---|---|---|
+| Python base, numpy, scipy, scikit-learn, XGBoost (CPU build), `va` | about 350 MB | image |
+| Node runtime and the built UI | about 150-250 MB | image |
+| P3 and P6.1.3 packages | a few MB | image |
+| PyTorch, CPU-only build | about 0.6-0.8 GB (583 MB measured for the Mac build) | image (D14) |
+| transformers, sentence-transformers | about 120 MB | image |
+| e5-large-v2 weights | 1.3 GB (measured) | `/work/cache/`, first P6.1.3 run |
+
+It starts with `docker run --rm -p 127.0.0.1:3000:3000 -v <folder>:/work <image>`, where `/work`
+holds `runs/`, `cache/` and any added `models/`. The explainer chat and `va workflow chat`, which
+call Claude, are left out of this image.
 
 ## 10. Acceptance tests
 
@@ -228,9 +251,12 @@ should be sent only where its owner allows it.
 | D6 | P4.1 narrative evidence: sentence deletion, embedded again on the CPU |
 | D7 | Claude: live calls for small files, the batch API for large ones |
 | D8 | A failed Claude call: no result, an error message, and the error Claude returned |
-
 | D11 | A category value not seen in training: the record is refused (R1) |
 | D12 | P6.1.3 uses the shared 0.4 abstention rule |
+| D13 | A small image; e5 is downloaded on first use of P6.1.3 |
+| D14 | PyTorch (CPU build) is in the image |
+| D15 | Users get the image from GitHub's container registry |
+| D16 | The start scripts `start-va-tool.command` (Mac) and `start-va-tool.bat` (Windows) are shipped |
 
 ## 14. What is reused from PR #16
 
@@ -248,3 +274,56 @@ should be sent only where its owner allows it.
 | `implementation_sha256` (the artifact refuses to load after any change to eight source files) | kept as information; loading checks the package format and adapter versions instead, so that a later fix in `ingest.py` does not lock out every package |
 | Fit and evaluate in the UI, `va workflow`, the ReAct agent, the CSV explainer and its Claude chat | not in the tool image; they stay in the repository as developer features |
 | The data-guard exception | taken from PR #15, which has the tests; #16's copy is dropped |
+
+## 15. Facts for the install guide and the user guide
+
+Kept here so both guides can be written from one place. Each fact is to be checked on a real Mac
+and a real Windows PC before it goes into a guide (acceptance test 8).
+
+**Install guide**
+
+| Topic | Mac | Windows |
+|---|---|---|
+| Computer | macOS on Apple Silicon or Intel | Windows 10 or 11, 64-bit; virtualization on in the BIOS (usually already on) |
+| Memory and disk | 16 GB RAM; about 4 GB free disk (image, e5, results) | the same |
+| Before Docker | nothing | WSL 2: `wsl --install` in an administrator PowerShell, then restart |
+| Docker | Docker Desktop for Mac (admin rights) | Docker Desktop for Windows, WSL 2 back end (admin rights) |
+| Docker memory | Docker Desktop settings, Resources: at least 8 GB | WSL 2 takes up to half the RAM by default: enough with 16 GB |
+| Start script | `start-va-tool.command`; the first time, right-click, Open (unsigned script) | `start-va-tool.bat`; SmartScreen may ask once |
+| Results folder | `~/va-tool` | `%USERPROFILE%\va-tool` |
+| Command without the script | `docker run --rm -p 127.0.0.1:3000:3000 -v "$HOME/va-tool:/work" <image>` | PowerShell: `-v "${env:USERPROFILE}\va-tool:/work"` |
+
+- First start: the start script pulls the image from GitHub's container registry (about 1.5 GB, to
+  be measured; a sign-in is needed if the package is private). The first P6.1.3 run
+  also downloads e5 (1.3 GB) into the results folder's `cache/`; it is checked and kept.
+- Admin rights are needed only for WSL and Docker. Using, updating and adding model packages need
+  none.
+- Docker Desktop's licence: free for personal use, education, and organisations under 250 staff and
+  $10M revenue; larger organisations need a paid plan, or a free alternative that runs the same
+  image (Rancher Desktop or Podman Desktop; one of them to be tested).
+- Update: the start script pulls the newest image version from the registry. Results and the e5
+  cache stay.
+- Uninstall: remove the image in Docker Desktop; delete the `va-tool` folder to remove results.
+
+**User guide**
+
+- Start Docker Desktop, then the start script; the page opens at `http://127.0.0.1:3000`. It is
+  reachable from this computer only.
+- Choose a pipeline: P3 (offline, free) or P6.1.3 (needs a Claude key and the internet; about 2
+  cents a death with the batch API, about 4 cents without; records are sent to Anthropic after a
+  confirmation).
+- Download the template (header-only CSVs and data dictionaries) and fill one row per death in the
+  exact layout: P3 needs the main file, P6.1.3 the main file and the raw-answers file.
+- Upload, read the check report (refused files and records and the reasons), confirm, run.
+- Results: the list of runs (past runs too), a run's summary and table, each death's page with the
+  assigned cause or "Undetermined" (top probability below 0.4), the top 3 causes, and the
+  interpretation. Downloads: predictions, interpretation, report, manifest.
+- A failed Claude call: that death has no result; the page shows the error Claude returned.
+- The key is kept only while the tool runs and is never saved.
+- Adding a model package: Models page, add the folder; the tool checks it before listing it.
+- What the results are for: surveillance and research, not certifying an individual death.
+  Agreement with the PHMRC reference on the outer folds: P3 0.487, P6.1.3 0.588.
+
+**Settled for the guides:** PyTorch is in the image (D14); the image comes from GitHub's
+container registry (D15); the two start scripts are shipped (D16). Still to decide: whether the
+registry package is public or needs a sign-in.
