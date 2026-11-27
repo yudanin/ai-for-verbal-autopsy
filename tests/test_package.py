@@ -117,8 +117,22 @@ def test_the_manifest_is_never_written_over_an_existing_one(tmp_path):
 
 
 def test_a_package_is_never_written_inside_the_repository():
+    target = REPO_ROOT / "never-a-package"
     with pytest.raises(InsideRepositoryError):
-        _write(REPO_ROOT / "never-a-package")
+        write_package(
+            target,
+            name="x",
+            pipeline="P-test",
+            label_space=SPACE,
+            inputs=(MAIN,),
+            components=(Component("a", "fake", reads=("main",)),),
+            final="a",
+            abstention={"rule": "anchor-0.4", "threshold": 0.4},
+            card={},
+            requirements={"internet": False, "gpu": False},
+            provenance={},
+        )
+    assert not target.exists()
 
 
 def test_va_package_check_summarises_a_good_package_and_refuses_a_bad_one(tmp_path, capsys):

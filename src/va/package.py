@@ -509,6 +509,8 @@ def package_from_manifest(raw: Any, folder: Path | None = None) -> Package:
     _flag(requirements["gpu"], "requirements.gpu")
     if not isinstance(raw["card"], dict) or not isinstance(raw["provenance"], dict):
         raise PackageError("card and provenance must be mappings")
+    import va.adapters  # noqa: F401  (registers the tool's component kinds)
+
     unknown_kinds = sorted({c.kind for c in components} - set(ADAPTERS))
     if unknown_kinds:
         raise PackageError(f"this tool cannot run component kinds {unknown_kinds}")
