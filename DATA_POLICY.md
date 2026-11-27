@@ -18,11 +18,14 @@ repository allows, and only for public data.
 | `data/fixtures/` | Small synthetic records written for tests. No real records, ever. | Below 256 KB per file |
 | `data/folds/` | Fold files for **public label spaces only**: record id, group id, stratum code, holdout flag and fold numbers, with a `.meta.yaml` that names the label space. No symptoms, no narrative. | Below 1 MB per CSV, 64 KB per meta file — room for a full public dataset; the allow-list, not size, is the control |
 | `label_spaces/` | Cause lists. Public taxonomies only. | — |
+| `va-csv-explainer/package.json`, `va-csv-explainer/package-lock.json`, `va-csv-explainer/tsconfig.json` | Build files of the web UI, by these exact paths, so that `npm ci` installs the locked versions. No data of any kind. | Below 256 KB per file |
 
 Everything else with a data-shaped extension is blocked: tabular and columnar files (`.csv`,
 `.parquet`, `.xlsx`, `.dta`, …), `.json`, archives, pickles and R serialised data (`.rds`,
 `.RData`), databases (`.sqlite`, `.h5`, …) and arrays (`.npy`). The exact list is
-`EXTENSIONS` in `scripts/check-no-data.sh`.
+`EXTENSIONS` in `scripts/check-no-data.sh`. The three build files above are the only `.json` files
+allowed outside `data/fixtures/`; the guard matches their paths literally, so another `.json` in
+`va-csv-explainer/`, or a file of the same name anywhere else, stays blocked.
 
 ## Fold files and the stratum column
 
