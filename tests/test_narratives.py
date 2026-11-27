@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from synth_fakes import NAMES, fake_probbase
+from synth_fakes import NAMES, ROWS, fake_probbase
 from va.synth.indicators import (
     ABSENT,
     MISSING,
@@ -14,7 +14,7 @@ from va.synth.indicators import (
     draw_indicators,
     load_crosswalk,
 )
-from va.synth.inputs import Indicator
+from va.synth.inputs import Indicator, Probbase
 from va.synth.narratives import (
     build_narratives,
     cause_terms,
@@ -188,3 +188,68 @@ def test_every_indicator_sentence_reads_as_plain_english(real_probbase):
             if indicator.ask_if:
                 # Its parent sentence is suppressed when it is present, so it must stand alone.
                 assert not sentence.startswith("The "), f"{indicator.probbase_name}: {sentence}"
+
+
+def _negatable_probbase():
+    """A table whose symptoms are exactly the ten absences the narrative may state."""
+    from va.synth.narratives import NEGATABLE
+
+    rows = [r for r in ROWS if r[1] <= 12] + [
+        (name, 40 + i, f"{name} of any kind", (), None) for i, name in enumerate(sorted(NEGATABLE))
+    ]
+    indicators = tuple(
+        Indicator(pos, name.upper(), name, desc, desc, dont, ask_if)
+        for name, pos, desc, dont, ask_if in rows
+    )
+    return (
+        Probbase(
+            indicators=indicators,
+            cause_codes=("B_ONE",),
+            prior_grades={"B_ONE": "C"},
+            grades={"B_ONE": tuple("N" for _ in rows)},
+            probability_table={"B_ONE": np.zeros(len(rows))},
+        ),
+        [name for name, *_ in rows],
+    )
+
+
+def test_which_absences_are_stated_does_not_follow_the_alphabet():
+    """Only three absences are stated per narrative. Walking a fixed order meant the first names
+    took every slot, so convulsions and weight loss were almost never denied."""
+    from va.synth.narratives import MAX_NEGATIONS, NEGATABLE
+
+    probbase, names = _negatable_probbase()
+    values = tuple(PRESENT if n in ("adult", "female") else ABSENT for n in names)
+    rng = np.random.default_rng(0)
+    counts = dict.fromkeys(NEGATABLE, 0)
+    draws = 2000
+    for _ in range(draws):
+        text, _ = render_narrative(
+            _record(), IndicatorRecord("R1", "B_ONE", values, 0), probbase, rng, negation_rate=1.0
+        )
+        stated = [n for n in NEGATABLE if f"did not have {NEGATABLE[n]}." in text]
+        assert len(stated) == MAX_NEGATIONS
+        for name in stated:
+            counts[name] += 1
+    expected = draws * MAX_NEGATIONS / len(NEGATABLE)
+    assert min(counts.values()) > expected * 0.8, counts
+    assert max(counts.values()) < expected * 1.2, counts
+
+
+def test_the_number_without_a_narrative_is_the_parameters_share_exactly():
+    """A coin per record makes the share depend on the seed, and the build check that compares it
+    to the parameter then has to allow a tolerance and fails a sound build now and then."""
+    records = [
+        SkeletonRecord(f"R{i:03d}", "rakai", 2015, "female", 40, "30-49", True, "X", "X")
+        for i in range(400)
+    ]
+    ind_records = [
+        IndicatorRecord(r.record_id, "B_ONE", _values(present=("adult", "female", "fever")), 0)
+        for r in records
+    ]
+    for seed in range(6):
+        built, _ = build_narratives(records, ind_records, FAKE, seed=seed, missing_rate=0.1)
+        assert sum(n.text is None for n in built) == 40
+    # A share that does not divide the record count is rounded, not approximated.
+    built, _ = build_narratives(records, ind_records, FAKE, seed=0, missing_rate=0.077)
+    assert sum(n.text is None for n in built) == round(0.077 * 400)

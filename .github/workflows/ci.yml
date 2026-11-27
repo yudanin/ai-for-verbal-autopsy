@@ -14,8 +14,10 @@ jobs:
         with:
           enable-cache: true
       - name: Install
-        # The classifier tests run on the real libraries. The embedder's tests use a stand-in,
-        # so CI needs neither torch nor the model.
+        # The classifier tests run on the real libraries. The embedder's tests use a stand-in, so
+        # CI needs neither torch nor the model. `rdata` is deliberately absent here: this job is
+        # also the proof that the synth and openva extras stay optional. The generator job below
+        # installs them and runs the tests that skip here.
         run: uv sync --extra dev --extra classifiers
       - name: Lint
         run: uv run ruff check .
@@ -25,6 +27,40 @@ jobs:
         run: uv run pytest
       - name: Self-check
         run: uv run va selfcheck
+
+  generator:
+    # Without `rdata` and without the pinned openVA inputs, 19 tests skip in silence: every
+    # end-to-end test of the twin generator, the WHO 2016 converter's real mapping, and the
+    # questionnaire round trip. Green CI would then say nothing about them. This job installs the
+    # extras and builds once into the runner's temporary folder, which fetches and caches the
+    # pinned inputs, so those tests run here. Those inputs are GPL-licensed: the licence
+    # constrains redistribution, and nothing fetched here is committed or published.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --extra dev --extra classifiers --extra synth --extra openva
+      - name: Build the format twin, which caches the pinned inputs
+        run: uv run va synth format-twin --out "$RUNNER_TEMP/twin"
+      - name: Convert its answers to the WHO 2016 indicators P1 and P2 read
+        run: >-
+          uv run va convert who2016 --data "$RUNNER_TEMP/twin/format_twin_who2012.csv"
+          --label-space rakai_study34 --out "$RUNNER_TEMP/who2016_indicators.csv"
+      - name: Tests, against a real build
+        env:
+          VA_FORMAT_TWIN: ${{ runner.temp }}/twin
+        # -rs lists every skip. A test that skips because a package is missing, or because the
+        # inputs are not cached, is a test this job believes it ran, so either fails the build.
+        run: |
+          set -o pipefail
+          uv run pytest -rs | tee pytest.log
+          if grep -E "could not import|are not cached" pytest.log; then
+            echo "The skip(s) above are what this job exists to prevent."
+            exit 1
+          fi
 
   engine-adapter:
     # P1 and P2 run from Windows (Nilesh) and macOS (Michael). These tests replace docker with a

@@ -4,13 +4,15 @@
 # repository under its MIT licence. openVA, InterVA5 and InSilicoVA are GPL-licensed: they are
 # installed into the image from the R package repository and never copied into this repository.
 #
-# Versions are not pinned beyond the R version (documented in docs/openva-engine.md). Every run
-# records the installed versions in its engine.json.
+# Two pins make a rebuild reproducible: the base image by digest, and the package snapshot date.
+# Without them, two builds weeks apart install different package versions, and a run's numbers
+# could move for a reason no record would show. Every run still records what it actually loaded,
+# in its engine.json.
 #
 # Build with `va openva build`, which also sets VA_SCRIPT_SHA256 so a run can refuse an image
 # built from an older run_openva.R.
 
-FROM rocker/r-ver:4.5.1
+FROM rocker/r-ver:4.5.1@sha256:03b023fbf7b1b24ac1bb8b2ac5fd7e15a767e67b40ff50c155e328110981c2aa
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG VA_SCRIPT_SHA256=unset
@@ -34,6 +36,12 @@ RUN apt-get update \
         libtiff-dev \
     && R CMD javareconf \
     && rm -rf /var/lib/apt/lists/*
+
+# Dated snapshot of the package repository, read by the base image's Rprofile.site: the same date
+# gives the same package versions. This is the date the pinned base image itself carries, restated
+# here so that the pin is visible and survives a change of base image. To move forward, change the
+# date and rebuild; the run then refuses older images, because the Dockerfile is in the script hash.
+ENV CRAN=https://p3m.dev/cran/__linux__/noble/2025-10-30
 
 # rJava first, so a Java problem fails here with a clear message. InSilicoVA is installed by
 # name: dependency discovery has been seen to skip it.

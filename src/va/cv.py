@@ -215,7 +215,8 @@ def _fit(
             raise RunError(f"a selection fold of {fold_id} reaches outside its training records")
     labels = [dataset.truth[r] for r in train_ids] if pipeline.capabilities.trains else None
     context = FitContext(fold_id=fold_id, seed=seed, extras={SELECTION_FOLDS: selection})
-    return pipeline.fit(dataset.subset(train_ids), labels, context=context)
+    # The fit gets its labels as an argument, never inside the data.
+    return pipeline.fit(dataset.subset(train_ids).blind(), labels, context=context)
 
 
 def _predict(
@@ -226,7 +227,8 @@ def _predict(
     fold_id: str | None,
     scheme: str,
 ) -> PredictionSet:
-    predictions = pipeline.predict(dataset.subset(ids), stage=stage, fold_id=fold_id)
+    # Blind: an arm never receives the reference cause of a record it is about to be scored on.
+    predictions = pipeline.predict(dataset.subset(ids).blind(), stage=stage, fold_id=fold_id)
     return _stamp(predictions, dataset.label_space, ids, stage, fold_id, scheme)
 
 
@@ -281,9 +283,9 @@ def _explain(
     report: dict[str, Any] = {
         "fold_id": fold_id,
         "n": len(ids),
-        "pseudo_r2": mcfadden_r2(predictions.probs, truth_index, prior),
+        **mcfadden_r2(predictions.probs, truth_index, prior).as_dict(),
     }
-    view = pipeline.feature_view(dataset.subset(ids))
+    view = pipeline.feature_view(dataset.subset(ids).blind())
     if view is None:
         return report
 

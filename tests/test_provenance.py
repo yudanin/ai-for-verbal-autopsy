@@ -42,3 +42,13 @@ def test_manifest_round_trips_and_reports_failed_checks(tmp_path):
     assert data["all_checks_passed"] is False
     assert data["outputs"][0]["rows"] == 1564
     assert "numpy" in data["environment"] and "git" in data["environment"]
+
+
+def test_git_state_does_not_report_an_enclosing_repositorys_commit(tmp_path):
+    """git searches upward. A folder that is not itself a working tree must come back empty,
+    or a manifest would name a commit that never held the generator."""
+    from va.synth.provenance import git_state
+
+    plain = tmp_path / "not-a-repo"
+    plain.mkdir()
+    assert git_state(plain) == {"commit": None, "dirty": None}

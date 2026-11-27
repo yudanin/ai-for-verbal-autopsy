@@ -1,27 +1,46 @@
 id: phmrc_adult_gs34
-version: "0.1.0-unverified"
-verified: false
+version: "0.2.0"
+verified: true
 source: >-
-  PHMRC / IMMCMC adult gold-standard reporting list (gs_reporting, 34 causes), as used by
-  LA-VA (Chen et al. 2025) for the adult module and by the openVA toolkit paper's PHMRC
-  example (gs_text34).
+  PHMRC adult gold-standard reporting list, 34 causes, read off the distinct values of
+  gs_text34 in IHME's published adult file IHME_PHMRC_VA_DATA_ADULT_Y2013M09D11_0.csv
+  (SHA-256 e2f976b2cc27c968…, 7,841 records), not transcribed from a paper.
 
-# VERIFICATION REQUIRED BEFORE ANY CONFIRMATORY RUN.
+# VERIFIED 2026-09-27, against the data.
 #
-# This list was transcribed from the literature, not read off the data. The first ingest
-# of IHME_NHMRC_GS_VA_DB_2011_2014_Y2020M11D30.CSV must compare it against the distinct
-# values of gs_reporting for the adult module and either flip `verified: true` or record
-# the difference. Run:
+# What was checked, and against what:
 #
-#     va labels verify phmrc_adult_gs34 --data <path-to-csv> --column gs_reporting
+#   * IHME_PHMRC_VA_DATA_ADULT_Y2013M09D11_0.csv (SHA-256 e2f976b2cc27c968…), 7,841 adult
+#     records: gs_text34 takes exactly these 34 values and no others.
+#   * The joined file the arms read, phmrc_harness.csv (SHA-256 3d9420de6d856476…), 5,798
+#     rows: physician_cause takes the same 34 values, none missing and none extra.
+#
+# One correction came with that check. Version 0.1.0 listed `Other Cancers`, which no adult
+# record carries at this level, and lacked `Other Injuries`, which 103 carry. `Other Cancers`
+# is a real PHMRC category, but only in the finer lists: it is in gs_text46 (46 causes) and
+# gs_text55 (53 causes) of the same file. The 0.1.0 list was transcribed from the literature
+# across two levels of PHMRC's hierarchy, which is the failure its own header warned about.
+# Nothing else differed: 33 of its 34 names were right.
+#
+# The correction moved two positions, because the order is alphabetical and `Other Injuries`
+# sorts after `Other Infectious Diseases` where `Other Cancers` sorted before `Other
+# Cardiovascular Diseases`. No stored run was indexed against 0.1.0 and no fold file for this
+# space existed, so nothing became incomparable.
+#
+# The 0.1.0 header's open question is settled the same way: `AIDS with TB` appears in
+# gs_text46 and gs_text55 but not in gs_text34, so its absence here is correct.
+#
+# To check this file again, against this or any other release:
+#
+#     va labels verify phmrc_adult_gs34 --data <csv> --column gs_text34
+#
+# The column is `gs_text34` in the 2013 GHDx release; in the joined file it is
+# `physician_cause`, copied from it verbatim; some papers and the 2020 IMMCMC release name the
+# same field `gs_reporting`.
 #
 # A mismatch is a finding to investigate, not a typo to paper over: the ordering here is
 # what every stored probability vector is indexed against, and the hash of this list is
 # recorded in the provenance of every prediction.
-#
-# Known open question: some PHMRC releases carry "AIDS with TB" as a separate category in
-# the finer (46-cause) list only. It is deliberately absent here. If gs_reporting shows it
-# at the 34-cause level, this file is wrong.
 #
 # Order is part of the identity. Append-only is not safe either: any change to this list
 # changes its hash and therefore breaks comparability with earlier runs by design.
@@ -47,9 +66,9 @@ causes:
   - Lung Cancer
   - Malaria
   - Maternal
-  - Other Cancers
   - Other Cardiovascular Diseases
   - Other Infectious Diseases
+  - Other Injuries
   - Other Non-communicable Diseases
   - Pneumonia
   - Poisonings

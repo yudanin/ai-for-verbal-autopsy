@@ -27,7 +27,7 @@ it, for three reasons built into how it is made:
 
 ## Status
 
-Version 2.0.0 — all five stages built and tested.
+Version 2.1.0 — all five stages built and tested.
 
 | Stage | Produces | Code |
 |---|---|---|
@@ -36,6 +36,24 @@ Version 2.0.0 — all five stages built and tested.
 | 3. Narratives | One English narrative per record, or none | `src/va/synth/narratives.py` |
 | 4. WHO 2012 questionnaire | The answers to 248 WHO 2012 questions, and the indicators pyCrossVA converts them to | `src/va/synth/questionnaire.py` |
 | 5. Build | One data file laid out like IHME's gold-standard file, its codebook, 22 checks, `manifest.yaml` | `src/va/synth/build.py` |
+
+### What changed in 2.1.0
+
+Two review findings on the generator, both in stage 3. Nothing else moved, and that was checked
+against a 2.0.0 copy: `who2012_indicators.csv`, `generator_indicators.csv`, `generator_truth.csv`
+and the codebook are byte-identical, and in the data file every column except `narrative` is
+identical row for row. The narratives themselves change, so a copy built with 2.0.0 must be
+rebuilt rather than kept beside one built with 2.1.0.
+
+- **Which absences a narrative states is now drawn at random.** Only three are stated, and the
+  candidates were walked in a fixed order, so the first names took nearly every slot: over the
+  2.0.0 build, chest pain was denied 642 times and weight loss 143, ranked by the alphabet. The
+  candidates are now shuffled first, and the ten counts lie between 288 and 479, ordered by how
+  often each symptom is coded absent.
+- **The number of records without a narrative is now exact.** It was a coin per record, so the
+  realised share moved with the seed and check 13 had to allow a 3-sigma tolerance — a sound build
+  failed about three times in a thousand seeds and exited 1. The count is now
+  `round(narrative_missing_rate x records)`, and which records they are is still random.
 
 ### What changed in 2.0.0
 
@@ -89,7 +107,7 @@ person (`checked_against_pdf_by_a_person: false`).
 | `max_age` | 90 | Upper age of the open 50+ band | Assumption |
 | `indicator_missing_rate` | 0.02 | Share of absent indicators coded missing | **Placeholder** until RHSP's rate is known |
 | `max_redraws` | 20 | Redraws allowed for a record with no symptom | — |
-| `narrative_missing_rate` | 0.10 | Share of records with no narrative | **Placeholder** until RHSP's rate is known |
+| `narrative_missing_rate` | 0.10 | Share of records with no narrative, applied as an exact count | **Placeholder** until RHSP's rate is known |
 | `max_symptoms` | 10 | Most symptom sentences in one narrative | Assumption |
 | `negation_rate` | 0.5 | Chance each common absent symptom is stated as absent | Assumption |
 | crosswalk `hiv`, `malaria` | `h`, `h` | InterVA-4 prior settings used to split combined causes | High HIV and malaria prevalence, as for Uganda |
@@ -207,7 +225,8 @@ In this order:
 3. up to `max_symptoms` present symptoms, in random order, with an occasional "Later," "Then" or
    "After that," — the order carries no information;
 4. up to three common symptoms coded absent (never missing), each stated with probability
-   `negation_rate` — "He did not have a fever.";
+   `negation_rate` — "He did not have a fever." The ten candidates are shuffled before the cut,
+   so the three do not always come from the same end of the list;
 5. injuries, then care-seeking, then treatment.
 
 When a specific indicator is present, its general parent is not repeated: "She had a fever for
@@ -388,7 +407,7 @@ files back from disk.
 **Stage 3 — narratives**
 
 12. No narrative gives the cause away.
-13. The share of records without a narrative is near the parameter.
+13. The records without a narrative are the parameter's share exactly.
 
 **Stage 4 — questionnaire**
 
@@ -429,7 +448,7 @@ files back from disk.
 | `3E600` and `3E610` are `no` after any injury | No InterVA-4 indicator to draw them from | They carry no information |
 | Context column names (`sid`, `physician_cause`, `age_years`, …) | RHSP's names not known | Rename in the adapter once known |
 
-## The v2.0.0 build
+## The v2.1.0 build
 
 Seed 20260913, all defaults. **All 22 checks passed.**
 
@@ -438,8 +457,8 @@ Seed 20260913, all defaults. **All 22 checks passed.**
 | Records | 1,564 (Rakai 1,037, Kyamulibwa 527) |
 | Physician-reviewed | 876, of which 236 Undetermined |
 | Symptom redraws | 2 records needed one; every record ends with at least one symptom |
-| Records with a narrative | 1,419 (145 without) |
-| Narrative length | median 64 words; 10% under 40, 10% over 88; longest 131 |
+| Records with a narrative | 1,408 (156 without, the parameter's share exactly) |
+| Narrative length | median 64 words; 10% under 40, 10% over 88; longest 129 |
 | Data file | 258 columns: 9 context, 248 questions, 1 narrative |
 | Answers over all records and questions | 64.6% empty, 29.4% `no`, 5.5% `yes`, 0.5% `dk` |
 | Per record | median 86 questions answered, 14 of them `yes` |

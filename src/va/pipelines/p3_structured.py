@@ -133,11 +133,12 @@ class StructuredSupervised(Pipeline):
                 f"{self.id} was given no record with an answered question to fit on"
             )
         answered_ids = tuple(r for r, ok in zip(ids, answered, strict=True) if ok)
+        has_answers = set(answered_ids)
         features = matrix.values[answered][:, self.keep]
         with_answers = tuple(
             (
-                tuple(r for r in fit if r in set(answered_ids)),
-                tuple(r for r in score if r in set(answered_ids)),
+                tuple(r for r in fit if r in has_answers),
+                tuple(r for r in score if r in has_answers),
             )
             for fit, score in folds
         )

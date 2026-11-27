@@ -56,6 +56,11 @@ From the anchor study's published tables (transcribed in `src/va/synth/study_sha
 No public dataset has WHO 2012 structured answers, free-text narratives and physician causes
 together, so each stand-in does a different job.
 
+**Since 2026-09-26 the working dataset is the joined PHMRC file** (section 2 below): coded
+answers and the free-text narrative for the same 5,798 adult deaths, with IHME's gold-standard
+cause. The format twin stays what it always was, a plumbing stand-in that CI builds fresh; its
+numbers are never reported.
+
 ### 1. IHME PHMRC + IMMCMC gold-standard file — in hand
 
 - **Where:** the Capstone Google Drive folder, `Data/Gold Standard Verbal Autopsy Data
@@ -71,18 +76,40 @@ together, so each stand-in does a different job.
 - **Narratives:** `adult_7_c` holds processed keyword lists, not prose — no stopwords, no
   negation words and no punctuation in any record. PHMRC adults have about 6 words (73%
   present); IMMCMC adults about 30 words (99.7% present).
-- **Known problem:** the shipped label space `phmrc_adult_gs34` lists `Other Cancers`, which no
-  adult record has, and lacks `Other Injuries`, which 140 adult records have. It is marked
-  `verified: false` and must be corrected before any PHMRC result is used.
+- **Label space, corrected and verified (2026-09-27):** `phmrc_adult_gs34` v0.1.0 listed
+  `Other Cancers`, which no adult record carries at the 34-cause level, and lacked
+  `Other Injuries` (140 records here, 103 in the 2013 release). `Other Cancers` is real but only
+  in the finer lists, `gs_text46` and `gs_text55`; the list had been transcribed from the
+  literature across two levels of PHMRC's hierarchy. v0.2.0 is read off the data, `verified:
+  true`, hash `d6348b9055a37c4d`. The same check settles the old note about `AIDS with TB`: it
+  too exists only at 46 and 53 causes.
 - **Good for:** structured-arm plumbing on real signal. **Not for:** narrative arms, or anything
   that depends on the WHO 2012 layout.
 
-### 2. PHMRC free-text narratives — identified, not downloaded
+### 2. The joined PHMRC file — in hand, and what the arms now read
 
-Flaxman et al. (2018), *A de-identified database of 11,979 verbal autopsy open-ended
-responses*, CC0, on OSF (`osf.io/xuk5q`, file `PHMRC_VAI_redacted_free_text.xlsx`, 1.9 MB).
-Translated into English, with names replaced by tags such as `[PATIENT]`. Whether it links to
-the structured records by a shared id is not yet known.
+The structured release and the narrative release are the same cases, and they link on `newid`.
+Both halves in one file, one row per adult death: the coded questionnaire answers, the English
+narrative, site, sex, age, year and IHME's gold-standard cause.
+
+- **The two sources.** IHME's 2013 structured release, adult module,
+  `IHME_PHMRC_VA_DATA_ADULT_Y2013M09D11_0.csv`, 7,841 records; and Flaxman et al. (2018),
+  *A de-identified database of 11,979 verbal autopsy open-ended responses*, CC0, on OSF
+  (`osf.io/xuk5q`, `PHMRC_VAI_redacted_free_text.xlsx`), translated into English with names
+  replaced by tags such as `[PATIENT]`.
+- **The link is `newid`, corroborated on site, sex, age and cause.** 7,580 of 7,841 structured
+  records match a narrative row, and 7,545 agree on all four fields. The evidence, including
+  what the join cannot establish, is written up in the Drive pack's `join_justification.md`.
+- **The file:** `harness_export/out/phmrc_harness.csv` in the Drive pack, 5,798 rows, 176
+  columns. The harness reads 5,648 of them: 150 are outside the study population (112 under 15,
+  38 with no usable age) and are dropped at load and counted. Every record read is labelled,
+  has a narrative, and carries 166 questions; all 34 causes survive the age filter.
+- **Regenerate it** with the three commands in the pack's `RUN_JOIN.md`. It is record-level data
+  and never enters this repository (DATA_POLICY.md); pass its path with `--data`.
+- **What it is not.** The instrument is the PHMRC questionnaire, not WHO 2012, so it exercises
+  the structured and narrative arms on real signal but says nothing about the WHO 2012 layout.
+  InterVA-5's knowledge base was partly trained on half of PHMRC, so P1 is not a clean
+  out-of-sample test here.
 
 ### 3. The format twin — synthetic, built
 

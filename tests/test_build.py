@@ -12,6 +12,7 @@ from va.synth.build import (
     CONTEXT_COLUMNS,
     DATA_FILE,
     INDICATOR_FILE,
+    MANIFEST_FILE,
     NARRATIVE_COLUMN,
     TRUTH_FILE,
     TRUTH_FILES,
@@ -91,6 +92,34 @@ def test_the_same_config_rebuilds_identical_files(built, tmp_path):
 def test_writing_inside_the_repository_is_refused(tmp_path):
     with pytest.raises(BuildError, match="inside the repository"):
         build_format_twin(REPO_ROOT / "results" / "twin", BuildConfig(), download=False)
+
+
+def test_an_overwrite_removes_what_the_previous_build_wrote(tmp_path, real_question_map):
+    """Writing over the files is not enough: a file an older version produced survives beside a
+    manifest that does not list it, and a reader cannot tell it is stale."""
+    build_format_twin(tmp_path / "twin", BuildConfig(), download=False)
+    out = tmp_path / "twin"
+    stale = out / "from_an_older_version.csv"
+    stale.write_text("sid\n", encoding="utf-8")
+    manifest = yaml.safe_load((out / MANIFEST_FILE).read_text(encoding="utf-8"))
+    manifest["outputs"].append({"file": stale.name, "rows": 0, "sha256": "0" * 64})
+    (out / MANIFEST_FILE).write_text(yaml.safe_dump(manifest), encoding="utf-8")
+
+    build_format_twin(out, BuildConfig(), download=False, overwrite=True)
+    assert not stale.exists()
+    assert (out / DATA_FILE).is_file()
+
+
+def test_an_overwrite_will_not_delete_files_no_manifest_accounts_for(tmp_path):
+    (tmp_path / "notes.txt").write_text("mine", encoding="utf-8")
+    with pytest.raises(BuildError, match="not an earlier build"):
+        build_format_twin(tmp_path, BuildConfig(), download=False, overwrite=True)
+    assert (tmp_path / "notes.txt").is_file()
+
+    (tmp_path / MANIFEST_FILE).write_text(yaml.safe_dump({"outputs": []}), encoding="utf-8")
+    with pytest.raises(BuildError, match="does not account for: notes.txt"):
+        build_format_twin(tmp_path, BuildConfig(), download=False, overwrite=True)
+    assert (tmp_path / "notes.txt").is_file()
 
 
 def test_a_folder_with_files_is_not_overwritten(tmp_path):

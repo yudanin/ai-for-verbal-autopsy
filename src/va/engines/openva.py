@@ -19,7 +19,10 @@ pipelines and the policy layer (HARNESS.md §4).
 passed to ``codeVA()``, and from there to ``insilico()``.
 
 **Convergence.** InSilicoVA's draws are checked with its Heidelberger-Welch diagnostic
-(``csmf.diag``). A run that has not converged raises :class:`EngineNotConverged`, and
+(``csmf.diag``). A run that has not converged raises :class:`EngineNotConverged` **after** its
+output has been written: the work folder keeps ``probabilities.csv`` and ``engine.json`` so the
+chain can be inspected, and it is the result store that never receives the run. ``va run p2``
+stores nothing unless ``--allow-unconverged`` is given, and
 :func:`load_engine_output` refuses its output, unless the caller allows it explicitly (the smoke
 test does, because its short chains are not meant to converge).
 
@@ -53,6 +56,9 @@ from va.synth.provenance import sha256_file
 ENGINE_DIR = REPO_ROOT / "engines" / "openva"
 #: The R scripts copied into the image. Their combined hash is the image's script label.
 SCRIPTS = ("export_sample.R", "run_openva.R")
+
+#: Part of the image's identity as well: see :func:`scripts_sha256`.
+DOCKERFILE = "Dockerfile"
 DEFAULT_IMAGE = "va-openva:local"
 SCRIPT_LABEL = "org.va.openva.script-sha256"
 ENGINE_FORMAT = "va-openva-engine-1"
@@ -188,9 +194,14 @@ class EngineOutput:
 
 
 def scripts_sha256(engine_dir: Path = ENGINE_DIR) -> str:
-    """One hash over the R scripts the image copies, names included."""
+    """One hash over the image's recipe: the R scripts it copies and the Dockerfile itself.
+
+    The Dockerfile is included because a change to the packages, the JDK or the pinned snapshot
+    changes what the image does just as surely as a change to a script, and an image built before
+    it should not pass as current.
+    """
     digest = hashlib.sha256()
-    for name in SCRIPTS:
+    for name in (*SCRIPTS, DOCKERFILE):
         path = engine_dir / name
         if not path.exists():
             raise EngineError(f"engine script not found: {path}")
@@ -370,6 +381,12 @@ def run_engine(
         "converged": converged,
     }
     (work / META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    non_finite = meta["output"]["non_finite_rows"]
+    if non_finite:
+        # A cell the reader could not parse becomes NaN. Counting it and carrying on would let a
+        # broken run be scored, so the run fails here and the work folder keeps the evidence.
+        raise EngineError(f"{non_finite} row(s) of {PROBABILITIES_FILE} are not finite; see {work}")
 
     output = EngineOutput(
         work_dir=work, record_ids=ids, causes=causes, probs=probs, dropped=dropped, meta=meta

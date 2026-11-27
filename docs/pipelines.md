@@ -359,11 +359,29 @@ against, and written to `importance.json` beside the stored run:
   family changes from fold to fold. The top 20 questions are reported with their spread over
   five repeats — with ~700 records over 34 causes, a question that leads one fold and disappears
   in another is noise, and the spread is what shows it.
+
+  Two limits to read it with. **Resolution:** top-1 agreement over ~100 test records moves in
+  steps of about one point, so a gap of a point or two between two questions is below what the
+  measure can see; the ranking is usable, the exact differences are not. **The permutation breaks
+  the questionnaire's skip logic:** shuffling one question's block moves answers onto records
+  whose earlier answers would have skipped that question, and it can turn a record that answered
+  nothing into one that answered something, or the reverse. That is standard for permutation
+  importance, and it is the same caveat as correlated questions: the number says how much the fit
+  leaned on that block, not what a real questionnaire without it would have produced.
 * **McFadden's pseudo-R².** "Explained variance" has no exact form for a categorical outcome.
   This is the standard analogue: how much of the log-likelihood the fit explains against a null
   model that predicts the training cause frequencies. 0 means no better than that prior, and a
   negative value means worse. It needs only probabilities, so every arm reports it, P1 and P2
   included.
+
+  **Both the fit and the null are smoothed the same way**, by mixing 1e-3 of a uniform
+  distribution into every probability vector. Without it the figure is decided by hard zeros
+  rather than by fit: a conventional arm that gives a record's true cause exactly 0 contributes
+  −27.6 to the log-likelihood on its own, and on the format twin the same P1 folds scored 0.05 to
+  0.29 under a 1e-12 floor against 0.64 to 0.75 under this smoothing. The null needs it in reverse,
+  for a test record whose cause never appears in its training fold. `importance.json` records the
+  smoothing used, how many records had no probability for their cause, and how many had a cause
+  missing from the training fold, so a reader can see what the smoothing carried.
 
 **Coefficients** are reported as well when the chosen family is penalised regression: the five
 largest per cause, signed.
@@ -395,13 +413,29 @@ Three points the reader of a P1 number must know:
   compared with theirs.
 
 InterVA-5's neonatal and stillbirth causes are outside the study population (adults 15+): their
-probability is dropped and the row renormalised, with the mass reported. A record with no row of
-its own gets the run's cause fractions (decision D1).
+probability is dropped and the row renormalised, with the mass reported, together with the number
+of records whose most probable engine cause was one of them — the map calls such a record an error
+to report. A record with no row of its own gets the run's cause fractions (decision D1).
+
+Two consequences of running the engine once, over the whole file, rather than per fold:
+
+- **The D1 fallback is computed over every record, the holdout included.** No labels are involved,
+  so no label reaches a training fold; but the fallback vector given to a training-fold record
+  without a row of its own is shaped partly by answers from the holdout. It is a cause-fraction
+  average, the same for every record that needs it, and P1 and P2 do not train, so the harness
+  accepts it rather than running the engine once per fold.
+- **The indicator file must cover the data file.** A file from another data file or an older
+  conversion leaves records to the fallback, so `va run p1` and `va run p2` compare its ids with
+  the labelled ids and refuse before the engine starts, unless `--allow-missing-records` is
+  passed.
 
 **Still open:** the settings. The paper states no HIV or malaria level, no InSilicoVA chain
 length, burn-in, thinning or seed, and does not say whether the algorithms ran per site or over
 both together. Until RHSP answers, runs use openVA's defaults and record them, and our numbers
-are not comparable with the study's.
+are not comparable with the study's. One setting is deliberately *not* openVA's default:
+`auto.length = FALSE`. openVA extends a chain that has not converged; we refuse the run instead,
+because a lengthened chain is a different configuration and the anchor study does not say whether
+it ran one (docs/openva-engine.md).
 
 ## Risks to carry into the cards
 

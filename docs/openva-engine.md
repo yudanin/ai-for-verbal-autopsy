@@ -11,7 +11,7 @@ inspection"). The P1 and P2 pipeline classes, the cause map and `va run p1` / `v
 
 | File | Contents |
 |---|---|
-| `engines/openva/Dockerfile` | The image: `rocker/r-ver:4.5.1`, a headless JDK, rJava, jsonlite, InterVA5, InSilicoVA, openVA |
+| `engines/openva/Dockerfile` | The image: `rocker/r-ver:4.5.1` pinned by digest, a headless JDK, rJava, jsonlite, InterVA5, InSilicoVA, openVA, from a dated package snapshot |
 | `engines/openva/run_openva.R` | Runs one model over a WHO 2016 indicator file and writes every record's probabilities |
 | `engines/openva/export_sample.R` | Writes InterVA-5's `RandomVA5` sample for the smoke test |
 | `src/va/engines/openva.py` | Builds the image, runs the container, checks and reads the output |
@@ -39,7 +39,9 @@ uv run va openva run --model insilicova --indicators <folder>\who2016_indicators
 ```
 
 - **Build** takes several minutes the first time (it downloads R packages). Rebuild after any
-  change to the R scripts: a run refuses an image built from older scripts.
+  change to the R scripts **or to the Dockerfile**: the image's script label hashes all three, and
+  a run refuses an image built from an older copy. Without the Dockerfile in that hash, a change to
+  the packages or the JDK left an old image passing as current.
 - **Smoke test** runs InterVA-5 twice and InSilicoVA three times on `RandomVA5` (200 synthetic
   records shipped with InterVA5). It checks that InterVA-5 repeats exactly, that InSilicoVA repeats
   exactly with the same seed, and that a different seed changes the output. Its chains are short,
@@ -76,13 +78,18 @@ Everything is written in the `--out` work folder, which must be outside the repo
 | `output/dropped_ids.csv` | Input records the engine returned no probabilities for | Yes |
 | `output/r_session.json` | Versions, settings, counts, convergence, seconds | No |
 | `engine.log` | Everything R printed, including openVA's warnings | May name records |
-| `engine.json` | Config and its hash, script hash, image id and platform, input and output hashes, counts (records, dropped, rows summing to 0 or not to 1), R session, convergence | No |
+| `engine.json` | Config and its hash, script and Dockerfile hash, image id and platform, input and output hashes, counts (records, dropped, rows summing to 0 or not to 1, rows not finite), R session, convergence | No |
 
 The engine output is over the engine's own causes: 61 for InterVA-5. Mapping them to
 `rakai_study34` and applying any cutoff belong to the P1 and P2 pipelines and the policy layer
 (HARNESS.md §4), not to the engine.
 
 `load_engine_output()` reads a finished run back and refuses it if `probabilities.csv` changed.
+
+**A probability that cannot be read fails the run.** A cell R wrote that is not a number becomes
+NaN when the adapter parses it. Such a row would otherwise reach a pipeline as a record with no
+usable probability, counted only in `engine.json`, so any row that is not finite stops the run and
+the message names the work folder to inspect.
 
 ## P1 and P2: the arms over the engine
 
@@ -118,10 +125,12 @@ uv run va run p2 --data <data file> --label-space rakai_study34 --folds <fold fi
     --results <result store> --work <engine folder> [--nsim 10000 --seed 1]
 ```
 
-**A run that has not converged is not stored.** The engine checks each cause whose mean CSMF is
-above `--conv-csmf` with the Heidelberger-Welch diagnostic, and the command stops if the check
-fails. `--allow-unconverged` stores it anyway and marks it: use that to look at a chain, never
-for a result. A longer chain is a new configuration, not a repair of the old one. `p2.json`
+**A run that has not converged is not stored** — the result store never receives it, though the
+work folder keeps it. The engine writes `probabilities.csv` and `engine.json` first, then checks
+each cause whose mean CSMF is above `--conv-csmf` with the Heidelberger-Welch diagnostic, and the
+command stops if the check fails. The output stays on disk on purpose, so the chain can be
+inspected; what stops is the run becoming a result. `--allow-unconverged` stores it anyway and
+marks it: use that to look at a chain, never for a result. A longer chain is a new configuration, not a repair of the old one. `p2.json`
 records the settings, the seed and which causes failed.
 
 Both arms share `cause_maps/who2016_to_rakai_study34.yaml`, transcribed from the anchor study's
@@ -148,17 +157,29 @@ the script calls `InSilicoVA::csmf.diag(test = "heidel")`. It tests each cause w
 fraction is above `--conv-csmf`. A cause passes when both the stationarity test and the half-width
 test pass.
 
-If any cause fails, `va openva run` exits with an error, `engine.json` says `converged: false`, and
-`load_engine_output()` refuses the run. Rerun with a longer chain; that is a new configuration with
-a new hash. `auto.length` is off, so InSilicoVA never lengthens a chain on its own.
+If any cause fails, `va openva run` exits with an error after writing its output, `engine.json`
+says `converged: false`, and `load_engine_output()` refuses to read that output back. Rerun with a
+longer chain; that is a new configuration with a new hash. `auto.length` is off, so InSilicoVA never lengthens a chain on its own.
 
-### Versions are not pinned
+### What is pinned
 
-The R version is fixed by the base image tag (`rocker/r-ver:4.5.1`). The versions of openVA,
-InterVA5, InSilicoVA, rJava and the JDK are whatever the package repositories hold at build time,
-so two builds on different days can differ. This was accepted. To make it visible, every run
-records the installed versions (R, openVA, InterVA5, InSilicoVA, rJava, jsonlite, Java) and the
-image id in `engine.json`. Compare them before comparing two runs.
+Two pins, so that a rebuild installs what the first build installed:
+
+- **The base image by digest**, not only by tag: `rocker/r-ver:4.5.1@sha256:03b023fb…`. A tag can
+  be moved; a digest cannot.
+- **The package snapshot by date**: `CRAN=https://p3m.dev/cran/__linux__/noble/2025-10-30`, Posit's
+  dated CRAN mirror. openVA, InterVA5, InSilicoVA, rJava and jsonlite resolve to the versions that
+  were current on that date, on any day the image is built. That date is the one the pinned base
+  image already carries; the Dockerfile restates it so the pin is visible and does not depend on a
+  base image's default.
+
+The headless JDK comes from the base image's apt repositories and is not pinned to a version.
+
+Pins can still be wrong about what a container actually loaded, so every run records the versions
+it found (R, openVA, InterVA5, InSilicoVA, rJava, jsonlite, Java) and the image id in
+`engine.json`. Compare them before comparing two runs. To move to newer packages, change the
+snapshot date and rebuild: the script label changes with the Dockerfile, so old images are refused
+rather than silently reused.
 
 ### Licence
 
@@ -216,3 +237,6 @@ puts its temporary folders. Docker Desktop shares `/private` already.
 - **Local, real image:** build the image, then
   `VA_DOCKER_TESTS=1 uv run pytest tests/test_openva_engine.py` runs the smoke test through pytest.
   In PowerShell, set `$env:VA_DOCKER_TESTS = "1"` first.
+  On Colima, point pytest's temporary folder inside your home directory as well
+  (`TMPDIR="$HOME/va-tmp"`): the VM shares `$HOME`, not macOS's `/private/var/folders`, and the
+  smoke test's mount fails with "bind source path does not exist" without it.

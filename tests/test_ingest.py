@@ -167,4 +167,6 @@ def test_the_format_twin_loads_with_the_study_label_space():
     )
     assert counts == (1564, 640, 236, 688)
     assert len(dataset.questions) == 248
-    assert sum(n is None for n in dataset.subset(dataset.labelled_ids).narratives()) == 59
+    # 156 of the 1,564 records have no narrative (generator 2.1.0 makes that an exact share);
+    # 61 of them are labelled.
+    assert sum(n is None for n in dataset.subset(dataset.labelled_ids).narratives()) == 61

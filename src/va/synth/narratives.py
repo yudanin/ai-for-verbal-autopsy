@@ -319,7 +319,12 @@ def render_narrative(
             symptoms[i] = connector + _lower_first(symptoms[i])
 
     negations = []
-    for name in sorted(NEGATABLE):
+    # The cap stops at MAX_NEGATIONS, so walking a fixed order lets the first names crowd out the
+    # rest: in a 1,564-record build, chest pain was denied 642 times and weight loss 143, ranked by
+    # the alphabet. Shuffle the candidates before the cut.
+    candidates = sorted(NEGATABLE)
+    rng.shuffle(candidates)
+    for name in candidates:
         if len(negations) >= MAX_NEGATIONS:
             break
         if coded.get(name) == ABSENT and name not in present and rng.random() < negation_rate:
@@ -356,9 +361,10 @@ def build_narratives(
         raise ValueError(f"missing_rate must lie in [0, 1), got {missing_rate}")
     rng = np.random.default_rng([seed, 3])
     by_id = {r.record_id: r for r in indicators}
-    out: list[NarrativeRecord] = []
     own_texts: dict[str, str] = {}
-    for record in sorted(records, key=lambda r: r.record_id):
+    texts: dict[str, str] = {}
+    ordered = sorted(records, key=lambda r: r.record_id)
+    for record in ordered:
         text, own = render_narrative(
             record,
             by_id[record.record_id],
@@ -368,6 +374,13 @@ def build_narratives(
             negation_rate=negation_rate,
         )
         own_texts[record.record_id] = own
-        missing = rng.random() < missing_rate
-        out.append(NarrativeRecord(record.record_id, None if missing else text))
+        texts[record.record_id] = text
+    # A count, not a coin for each record. A per-record draw makes the realised share depend on the
+    # seed, which in turn makes the build check that compares it to the parameter statistical: with
+    # a 3-sigma tolerance a sound build fails about three times in a thousand seeds. Which records
+    # have no narrative is still drawn at random; how many is now the parameter's share exactly.
+    ids = [record.record_id for record in ordered]
+    n_missing = round(missing_rate * len(ids))
+    blank = set(rng.choice(ids, size=n_missing, replace=False).tolist()) if n_missing else set()
+    out = [NarrativeRecord(i, None if i in blank else texts[i]) for i in ids]
     return tuple(out), own_texts

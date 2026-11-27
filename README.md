@@ -172,12 +172,14 @@ Still open, and not ours to close: the 876/236 labelled-*n* arithmetic (RHSP), a
 processing-environment ruling that decides whether a hosted LLM backend is in the design
 space at all.
 
-The shipped 34-cause label space is marked `verified: false`. It was transcribed from the
-literature, not read off the data. Before it is used for anything reportable:
+The shipped 34-cause label space `phmrc_adult_gs34` is verified (v0.2.0, 2026-09-27): its names
+were read off IHME's published adult file, which corrected one of them. To check it again, on
+this or another release:
 
 ```bash
-uv run va labels verify phmrc_adult_gs34 --data <path-to-IHME-csv> --column gs_reporting
+uv run va labels verify phmrc_adult_gs34 --data <path-to-IHME-csv> --column gs_text34
 ```
 
+The column is `gs_text34` in the 2013 GHDx release and `gs_reporting` in the 2020 IMMCMC one.
 The file is read as `latin-1`, which the IMMCMC codebook needs; pass `--encoding` for
 anything else. A UTF-8 byte-order mark on the header is handled.

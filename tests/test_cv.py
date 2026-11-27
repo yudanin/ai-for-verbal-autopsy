@@ -208,3 +208,44 @@ def test_a_set_that_misses_a_record_of_its_fold_is_refused(dataset, assignment):
 def test_a_set_returned_for_another_fold_is_refused(dataset, assignment):
     with pytest.raises(RunError, match="the runner asked for"):
         run_arm(lambda: WrongFold(SPACE), dataset, assignment)
+
+
+class LabelProbe(Prior):
+    """Records what the runner lets an arm see of the reference cause."""
+
+    id = "T_probe"
+    seen: list = []
+
+    def _fit(self, data, labels, context):
+        super()._fit(data, labels, context)
+        LabelProbe.seen.append(("fit", dict(data.truth)))
+
+    def predict(self, data, *, stage, fold_id=None):
+        LabelProbe.seen.append((str(stage), dict(data.truth)))
+        return super().predict(data, stage=stage, fold_id=fold_id)
+
+    def feature_view(self, data):
+        LabelProbe.seen.append(("explain", dict(data.truth)))
+        return None
+
+
+def test_an_arm_never_receives_the_reference_cause(dataset, assignment):
+    """HARNESS 6b states this as a guarantee, so it is enforced by the runner, not by habit:
+    every Dataset an arm is handed is blind."""
+    LabelProbe.seen = []
+    Prior.log = []
+    run_arm(lambda: LabelProbe(SPACE), dataset, assignment)
+    assert LabelProbe.seen, "the probe never ran"
+    for where, truth in LabelProbe.seen:
+        assert truth == {}, f"{where} was handed {len(truth)} reference causes"
+    # The labels still reach a trained arm through fit's own argument.
+    assert any(where == "fit" for where, _ in LabelProbe.seen)
+
+
+def test_blind_keeps_everything_except_the_cause(dataset):
+    blind = dataset.blind()
+    assert blind.truth == {}
+    assert blind.record_ids == dataset.record_ids
+    assert blind.questions == dataset.questions
+    assert (blind.answers() == dataset.answers()).all()
+    assert blind.narratives() == dataset.narratives()
