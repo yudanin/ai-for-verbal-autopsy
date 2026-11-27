@@ -78,12 +78,16 @@ def main_input(
     training_ids: Sequence[str],
     *,
     narrative_read: bool,
+    site_read: bool = False,
+    min_content_words: int = 0,
     columns: Columns | None = None,
 ) -> InputFile:
     """The main input file's specification, from the training file and its codebook.
 
     ``narrative_read`` says whether any component reads the narrative: P3 does not (it reads the
     questions, sex and age band), so for P3 the narrative column is in the layout but not read.
+    ``site_read``: P6.2.2's prompt names the site, so for P6.1.3 the site is read, and only the
+    sites seen in training are allowed (D11). ``min_content_words`` is R3's minimum.
     """
     columns = columns or Columns()
     header, rows = _read_csv(data)
@@ -106,10 +110,24 @@ def main_input(
             spec = Column(name, "id", read=False, question=question)
         elif name in labels:
             spec = Column(name, "label", question=question)
+        elif name == columns.site and site_read:
+            spec = Column(
+                name,
+                "category",
+                allowed=tuple(sorted(v for v in seen if v)),
+                blank=False,
+                question=question,
+            )
         elif name in NOT_READ:
             spec = Column(name, "text", read=False, question=question)
         elif name == columns.narrative:
-            spec = Column(name, "text", read=narrative_read, question=question)
+            spec = Column(
+                name,
+                "text",
+                read=narrative_read,
+                question=question,
+                min_content_words=min_content_words if narrative_read else 0,
+            )
         elif entry["type"] == "text":
             spec = Column(name, "text", question=question)
         elif name == columns.age:
@@ -301,7 +319,7 @@ def main(argv: Sequence[str]) -> int:
         description="refit a stored run's final model, check it against the run's stored "
         "holdout predictions, and write it as a model package",
     )
-    parser.add_argument("pipeline", choices=["P3"], help="the pipeline to export")
+    parser.add_argument("pipeline", choices=["P3", "P6.1.3"], help="the pipeline to export")
     parser.add_argument("--results", type=Path, required=True, help="the stored runs' root")
     parser.add_argument("--data", type=Path, required=True, help="the training data file")
     parser.add_argument("--codebook", type=Path, required=True, help="the data file's codebook")
@@ -309,17 +327,34 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--label-space", required=True)
     parser.add_argument("--out", type=Path, required=True, help="a new folder for the package")
     parser.add_argument("--name", help="the package's name (default: <pipeline>-<label space>)")
+    fusion = parser.add_argument_group("P6.1.3 only")
+    fusion.add_argument("--raw-data", type=Path, help="the raw-answers training file")
+    fusion.add_argument("--raw-codebook", type=Path, help="the raw-answers file's codebook")
+    fusion.add_argument("--prompt", type=Path, help="P6.2.2's prompt file")
     args = parser.parse_args(list(argv))
+    common = {
+        "results": args.results,
+        "data": args.data,
+        "codebook": args.codebook,
+        "folds": args.folds,
+        "label_space": args.label_space,
+        "out": args.out,
+        "name": args.name or f"{args.pipeline}-{args.label_space}",
+    }
     try:
-        package = export_p3(
-            results=args.results,
-            data=args.data,
-            codebook=args.codebook,
-            folds=args.folds,
-            label_space=args.label_space,
-            out=args.out,
-            name=args.name or f"{args.pipeline}-{args.label_space}",
-        )
+        if args.pipeline == "P3":
+            package = export_p3(**common)
+        else:
+            if not (args.raw_data and args.raw_codebook and args.prompt):
+                parser.error("P6.1.3 needs --raw-data, --raw-codebook and --prompt")
+            from va.export_fusion import export_p6_1_3
+
+            package = export_p6_1_3(
+                **common,
+                raw_data=args.raw_data,
+                raw_codebook=args.raw_codebook,
+                prompt=args.prompt,
+            )
     except (ExportError, PackageError, OSError, ValueError) as exc:
         print(f"Export failed: {exc}", file=sys.stderr)
         return 2

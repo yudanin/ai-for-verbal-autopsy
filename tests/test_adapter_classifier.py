@@ -110,7 +110,8 @@ def test_a_package_whose_input_header_has_other_questions_is_refused(tmp_path):
         (lambda s: s.update({"present": ["Not a cause"]}), "distinct causes"),
         (lambda s: s.update({"keep": [False] * len(s["keep"])}), "feature mask"),
         (lambda s: s.update({"estimator_kind": "skops"}), "differ"),
-        (lambda s: s.update({"features": "embedding"}), "features"),
+        (lambda s: s.update({"features": "pixels"}), "features 'pixels'"),
+        (lambda s: s.update({"features": "embedding"}), "lack \\['dimension'\\]"),
         (lambda s: s.update({"extra": 1}), "unknown keys"),
     ],
 )

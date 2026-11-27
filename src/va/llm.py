@@ -884,6 +884,12 @@ class AnthropicBackend:
             if 200 <= status < 300:
                 return raw
             text = raw.decode("utf-8", errors="replace")[:500]
+            # The server's id for the request, so a failure can be traced with the provider.
+            request_id = next(
+                (v for k, v in dict(headers).items() if k.lower() == "request-id"), None
+            )
+            if request_id:
+                text += f" (request id {request_id})"
             # 429 (rate limit) and 529 (overloaded) pass; other 4xx are the caller's mistake.
             if 400 <= status < 500 and status != 429:
                 raise LLMError(f"the hosted backend refused the request ({status}): {text}")

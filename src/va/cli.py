@@ -71,6 +71,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from va.export import main as export_main
 
         return export_main(arguments[2:])
+    if arguments[:1] == ["predict"] and "--package" in arguments:
+        from va.predict import main as predict_main
+
+        return predict_main(arguments[1:])
     if arguments[:1] in (["model"], ["predict"]):
         from va.deployment import main as deployment_main
 
