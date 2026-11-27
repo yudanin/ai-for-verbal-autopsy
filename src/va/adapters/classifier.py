@@ -119,6 +119,8 @@ def write_p3(arm: Any, questions: tuple[str, ...], folder: Path, component_id: s
         unknown = set(sio.get_untrusted_types(file=folder / name)) - set(TRUSTED_SKLEARN_TYPES)
         if unknown:
             raise PackageError(f"the estimator needs a type audit before it is saved: {unknown}")
+    if name:
+        (folder / name).chmod(0o600)  # XGBoost and skops write with the default mode
     settings = {
         "adapter_version": ADAPTER_VERSION,
         "features": "answers",

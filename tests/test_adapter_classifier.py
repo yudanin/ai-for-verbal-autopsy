@@ -44,6 +44,7 @@ def test_a_saved_xgboost_p3_predicts_exactly_what_the_fitted_arm_predicts(saved)
     component = package.component("p3")
     assert component.settings["estimator_kind"] == "xgboost-json"
     assert set(component.files) == {"p3/estimator.json"}
+    assert (package.folder / "p3" / "estimator.json").stat().st_mode & 0o777 == 0o600
     unlabelled = load_dataset(data, SPACE, for_inference=True)
     got = classifier.predict(package, component, unlabelled)
     want = arm.predict(unlabelled, stage=Stage.PREDICT)
