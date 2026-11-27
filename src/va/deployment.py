@@ -32,6 +32,12 @@ TRUSTED_SKLEARN_TYPES = {"sklearn.tree._tree.Tree"}
 # The compiled sklearn tree state used by RandomForestClassifier; never trust types
 # discovered from an artifact automatically. Dependency versions must match exactly.
 
+# skops is imported only where a skops estimator is written or read. ``skops.io`` builds its
+# trusted-type list with scikit-learn's ``all_estimators()``, which imports
+# ``sklearn.externals.array_api_compat.torch`` and so torch itself, wherever torch is installed.
+# ``va.classifiers`` refuses to fit XGBoost once torch is loaded (the two crash together), so an
+# XGBoost model is saved and loaded without touching skops.
+
 
 class ArtifactError(ValueError):
     """The deployment artifact is incomplete, incompatible, or has been modified."""
@@ -78,8 +84,6 @@ def _private_json(path: Path, value: dict[str, Any]) -> None:
 
 def export_p3(arm: Any, questions: tuple[str, ...], directory: Path, *, provenance=None) -> Path:
     """Export only fitted parameters and schema. Never serialize the arm or its OOF records."""
-    import skops.io as sio
-
     if arm.model is None or arm.prior is None or arm.keep is None:
         raise ArtifactError("P3 must be fitted before export")
     destination = refuse_inside_repository(directory, "A fitted model artifact")
@@ -93,6 +97,8 @@ def export_p3(arm: Any, questions: tuple[str, ...], directory: Path, *, provenan
         model_path = destination / "estimator.json"
         model.estimator.save_model(model_path)
     else:
+        import skops.io as sio  # loads torch: see the note at the top
+
         kind = "skops"
         model_path = destination / "estimator.skops"
         sio.dump(model.estimator, model_path)
@@ -135,8 +141,6 @@ def load_p3(directory: Path):
     Hashes detect accidental modification, not hostile replacement of metadata and model.
     Operators must obtain the whole directory from an approved source.
     """
-    import skops.io as sio
-
     from va.classifiers import Candidate, FittedModel
     from va.pipelines.p3_structured import StructuredSupervised
 
@@ -177,6 +181,8 @@ def load_p3(directory: Path):
         if _sha(model_path) != raw["estimator_sha256"]:
             raise ArtifactError("estimator hash mismatch")
         if kind == "skops":
+            import skops.io as sio  # loads torch: see the note at the top
+
             unknown = set(sio.get_untrusted_types(file=model_path)) - TRUSTED_SKLEARN_TYPES
             if unknown:
                 raise ArtifactError(f"refusing untrusted estimator types: {unknown}")
