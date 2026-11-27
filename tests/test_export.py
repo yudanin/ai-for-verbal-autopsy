@@ -141,9 +141,11 @@ def test_the_main_input_is_the_training_layout_with_the_values_seen_in_training(
     main = package.input("main")
     assert main.header == HEADER
     by_name = {c.name: c for c in main.columns}
-    assert by_name["sid"].type == "id"
+    assert by_name["sid"].type == "id" and not by_name["sid"].read
+    assert not by_name["study"].read and by_name["sex"].read and by_name["3E100"].read
     assert by_name["physician_cause"].type == "label" and not by_name["physician_cause"].read
     assert by_name["site"].type == "text" and not by_name["site"].read
+    assert by_name["narrative"].type == "text" and not by_name["narrative"].read  # P3 ignores it
     assert by_name["study"].type == "constant" and by_name["study"].allowed == ("format-twin",)
     assert by_name["age_years"].range[0] == 15.0
     # The fixture answers only yes and no: dk and ref were never seen, so they are not allowed.

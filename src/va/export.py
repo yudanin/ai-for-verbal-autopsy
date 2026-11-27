@@ -73,9 +73,18 @@ def _read_csv(path: Path) -> tuple[list[str], list[dict[str, str]]]:
 
 
 def main_input(
-    data: Path, codebook: Path, training_ids: Sequence[str], columns: Columns | None = None
+    data: Path,
+    codebook: Path,
+    training_ids: Sequence[str],
+    *,
+    narrative_read: bool,
+    columns: Columns | None = None,
 ) -> InputFile:
-    """The main input file's specification, from the training file and its codebook."""
+    """The main input file's specification, from the training file and its codebook.
+
+    ``narrative_read`` says whether any component reads the narrative: P3 does not (it reads the
+    questions, sex and age band), so for P3 the narrative column is in the layout but not read.
+    """
     columns = columns or Columns()
     header, rows = _read_csv(data)
     _, book = _read_csv(codebook)
@@ -93,12 +102,15 @@ def main_input(
         question = entry.get("question", "").strip()
         seen = {row[name].strip() for row in training}
         if name == columns.record_id:
-            spec = Column(name, "id", question=question)
+            # Matches records across files and to results; never a model input.
+            spec = Column(name, "id", read=False, question=question)
         elif name in labels:
             spec = Column(name, "label", question=question)
         elif name in NOT_READ:
             spec = Column(name, "text", read=False, question=question)
-        elif name == columns.narrative or entry["type"] == "text":
+        elif name == columns.narrative:
+            spec = Column(name, "text", read=narrative_read, question=question)
+        elif entry["type"] == "text":
             spec = Column(name, "text", question=question)
         elif name == columns.age:
             ages = [float(v) for v in seen if v]
@@ -119,7 +131,10 @@ def main_input(
             if outside:
                 raise ExportError(f"{name}: training values {outside} are not in the codebook")
             if len(coding) == 1 and values == coding and "" not in seen:
-                spec = Column(name, "constant", allowed=tuple(coding), question=question)
+                # Checked, never a model input (study, module).
+                spec = Column(
+                    name, "constant", allowed=tuple(coding), read=False, question=question
+                )
             else:
                 spec = Column(
                     name,
@@ -226,7 +241,7 @@ def export_p3(
             f"{difference:.3g}, allowed {TOLERANCE}); nothing was written"
         )
 
-    spec = main_input(data, codebook, train)
+    spec = main_input(data, codebook, train, narrative_read=False)
     out.mkdir(parents=True, mode=0o700)
     try:
         component = classifier.write_p3(arm, dataset.questions, out, "p3")
