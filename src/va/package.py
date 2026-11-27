@@ -82,6 +82,8 @@ class Column:
     read: bool | None = None
     question: str = ""
     unit: str = ""
+    #: For a text column a model reads: the fewest content words a record must have (R3).
+    min_content_words: int = 0
 
     def __post_init__(self) -> None:
         if self.blank is None:
@@ -224,6 +226,7 @@ _COLUMN_KEYS = {
     "read": False,
     "question": False,
     "unit": False,
+    "min_content_words": False,
 }
 _COMPONENT_KEYS = {
     "id": True,
@@ -310,6 +313,11 @@ def _column(raw: Any, where: str) -> Column:
     read = _flag(raw.get("read", kind != "label"), f"{where}.read")
     if kind == "label" and read:
         raise PackageError(f"{where}: a label column is never read")
+    words = raw.get("min_content_words", 0)
+    if not isinstance(words, int) or isinstance(words, bool) or words < 0:
+        raise PackageError(f"{where}.min_content_words must be a whole number, 0 or more")
+    if words and (kind != "text" or not read):
+        raise PackageError(f"{where}: only a text column a model reads asks for content words")
     return Column(
         name=name,
         type=kind,
@@ -319,6 +327,7 @@ def _column(raw: Any, where: str) -> Column:
         read=read,
         question=_text(raw.get("question", ""), f"{where}.question", empty=True),
         unit=_text(raw.get("unit", ""), f"{where}.unit", empty=True),
+        min_content_words=words,
     )
 
 
@@ -568,6 +577,8 @@ def column_manifest(column: Column) -> dict[str, Any]:
         entry["question"] = column.question
     if column.unit:
         entry["unit"] = column.unit
+    if column.min_content_words:
+        entry["min_content_words"] = column.min_content_words
     return entry
 
 

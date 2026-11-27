@@ -280,6 +280,8 @@ def test_an_adapter_can_refuse_its_component(tmp_path):
         (Column("x", "number", range=(2.0, 1.0)), "low <= high"),
         (Column("x", "label", read=True), "never read"),
         (Column("x", "no-such-type"), "is not one of"),
+        (Column("x", "category", allowed=("a",), min_content_words=3), "only a text column"),
+        (Column("x", "text", read=False, min_content_words=3), "only a text column"),
     ],
 )
 def test_column_specifications_are_checked(tmp_path, column, message):

@@ -75,6 +75,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from va.deployment import main as deployment_main
 
         return deployment_main(arguments)
+    if arguments[:2] == ["package", "check-input"]:
+        from va.checks import main as check_input_main
+
+        return check_input_main(arguments[2:])
     if arguments[:2] == ["package", "template"]:
         from va.templates import main as template_main
 
@@ -634,7 +638,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("workflow", help="plan, run, inspect, or chat with a pipeline workflow")
     sub.add_parser(
         "package",
-        help="model packages: va package check <folder>, va package template <folder> --out <dir>",
+        help="model packages: va package check | template | check-input",
     )
     sub.add_parser("model", help="va model export: a stored run's final model as a checked package")
     sub.add_parser("predict", help="predict new records using a saved P3 model, without refitting")
