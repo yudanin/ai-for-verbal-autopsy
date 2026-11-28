@@ -350,3 +350,22 @@ and a real Windows PC before it goes into a guide (acceptance test 8).
 **Settled for the guides:** PyTorch is in the image (D14); the image comes from GitHub's
 container registry (D15); the two start scripts are shipped (D16). Still to decide: whether the
 registry package is public or needs a sign-in.
+
+## 16. Implementation status and deviations
+
+Built on branch `tool/inference-cli` (2026-11-27). Where the build departs from the sections above:
+
+| Topic | Design | As built, and why |
+|---|---|---|
+| Processes (§4) | one process per component | `va/worker.py`. Needed in practice: XGBoost and torch in one process deadlock (two OpenMP runtimes); the first P6.1.3 export hung that way |
+| Release check (§4) | refit reproduces the stored holdout predictions | P3: difference 0. P6.1.3: part 1, every refit difference 0; part 2, end to end through the live e5: largest difference 4.5e-7, no top cause changed in 1,131 records. e5's last bits change with the batch mix, so part 2 has a tolerance (1e-4, no top cause changed; Michael to confirm) |
+| R3 (§3) | at least 3 content words for P6.1.3 | the check is built; its counter needs the training rule's Porter stemmer (NLTK, not a dependency yet). Until then the P6.1.3 package asks for no minimum |
+| Site (§3) | not read | read for P6.1.3 (P6.2.2's prompt names the site), limited to the six PHMRC sites (D11); not read for P3 |
+| Dev mode (§9a) | a dev container with the code mounted | `scripts/tool_dev.sh` in a terminal: the repository's own .venv, the UI copied out of Google Drive and kept in step every 2 seconds. Google Drive's folder cannot be read by a container or by the desktop app's own processes |
+| PyTorch in the image (§9) | CPU build | installed from PyTorch's CPU index; it reports `2.14.0+cpu`, so the embedder compares releases |
+| Failed Claude call (§5) | no result, the error | as designed; the error now carries the service's request id |
+| The image (§10, test 8) | built and run on Mac and Windows | not built yet: needs Docker's VM (Colima) started and buildx installed on this Mac, and a Windows PC |
+
+Guides and cards: `docs/tool/install-guide.md`, `docs/tool/user-guide.md`, `docs/tool/model-card-P3.md`,
+`docs/tool/model-card-P6.1.3.md`. Acceptance tests on real data: `tests/test_acceptance_phmrc.py`
+(run with `VA_PHMRC_DIR` and `VA_PACKAGES` set).
