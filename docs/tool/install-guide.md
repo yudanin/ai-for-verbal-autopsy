@@ -1,4 +1,4 @@
-# VA cause-of-death tool: install guide
+# Verbal Autopsy Analyzer: install guide
 
 The tool runs in a container on your own computer and opens in your web browser. You install one
 program, Docker Desktop; everything else (Python, the models, the web page) comes inside the tool.
@@ -14,7 +14,7 @@ the guide is given to users (acceptance test 8).
 | Memory | 16 GB | 16 GB |
 | Disk | about 4 GB free | about 4 GB free |
 | Rights | an administrator account, for installing Docker only | the same |
-| Internet | to download the tool once, and for each P6.1.3 run | the same |
+| Internet | to download the tool once, and for each Enhanced (P6.1.3) run | the same |
 
 ## 1. Install Docker Desktop (once)
 
@@ -65,7 +65,7 @@ Everything the tool keeps is in one folder: `va-tool` in your home folder (`~/va
 |---|---|
 | `runs/` | every run: your uploaded files, the check report, the results |
 | `models/` | model packages you added |
-| `cache/` | the narrative model e5 (1.3 GB), downloaded the first time you run P6.1.3 |
+| `cache/` | the narrative model e5 (1.3 GB), downloaded the first time you run Enhanced (P6.1.3) |
 
 These are records of deaths: keep the folder under the same rules as the data you put in.
 

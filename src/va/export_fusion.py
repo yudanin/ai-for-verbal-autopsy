@@ -10,15 +10,19 @@ P4.1 reads the stored e5 vectors here, and the combiner its inputs' stored predi
 are exact. P6.2.2 has nothing to refit: its prompt, schema and rule hashes, rebuilt from the
 package's own files, must equal the run's.
 
+**0. Derivation, exact.** Every record of both training files is derived from its row in the
+user's one-file layout and compared cell by cell (``va/export.py``, ``upload_for``).
+
 **2. End to end, within a tolerance.** The holdout records go through the package as a user's
-records would: P3 from its saved estimator, the narratives through the live e5 embedder (the
-weights checked by hash) and P4.1's saved classifier, P6.2.2's stored holdout answers (no call is
-made), and the saved combiner. e5 gives vectors that differ in the last bits from the stored ones
-(about 2e-7; batches pad differently), so this part reports the largest probability difference
-and how many top causes differ, and requires both within :data:`END_TO_END_TOLERANCE` and
+records would: written as the one file the user fills in, checked and derived, then P3 from its
+saved estimator, the narratives through the live e5 embedder (the weights checked by hash) and
+P4.1's saved classifier, P6.2.2's stored holdout answers (no call is made), and the saved
+combiner. e5 gives vectors that differ in the last bits from the stored ones (about 2e-7;
+batches pad differently), so this part reports the largest probability difference and how many
+top causes differ, and requires both within :data:`END_TO_END_TOLERANCE` and
 :data:`END_TO_END_TOP_CHANGES`.
 
-Nothing is written unless both parts pass. Nothing is scored or chosen on the holdout records:
+Nothing is written unless every part passes. Nothing is scored or chosen on the holdout records:
 they are only compared with predictions already stored. No Claude call is made.
 
 Process order: XGBoost (P3) is refitted and used before anything imports torch, which skops and
@@ -47,6 +51,8 @@ from va.export import (
     _read_csv,
     _stored_choice,
     main_input,
+    training_upload,
+    upload_for,
 )
 from va.folds import read_folds
 from va.ingest import load_dataset
@@ -136,6 +142,7 @@ def export_p6_1_3(
     label_space: str,
     out: Path,
     name: str,
+    questionnaire: Path,
     progress=print,
 ) -> Package:
     from va.adapters import classifier, combiner, embedder, hosted
@@ -269,11 +276,22 @@ def export_p6_1_3(
             data, codebook, train, narrative_read=True, site_read=True, min_content_words=0
         )
         raw_spec = raw_input(raw_data, raw_codebook, train)
+        upload, derivation = upload_for(
+            questionnaire=questionnaire,
+            data=data,
+            raw_data=raw_data,
+            raw_codebook=raw_codebook,
+            inputs=(main_spec, raw_spec),
+            read_inputs={"main", "raw"},
+            train=train,
+            progress=say,
+        )
         arguments = dict(
             name=name,
             pipeline=FUSION,
             label_space=space,
             inputs=(main_spec, raw_spec),
+            upload=upload,
             components=(
                 p3_component,
                 e5_component,
@@ -284,6 +302,16 @@ def export_p6_1_3(
             final="p6_1_3",
             abstention={"rule": "anchor-0.4", "threshold": 0.4},
             card={
+                "title": "Enhanced",
+                "part_names": {
+                    "p3": "Questionnaire model",
+                    "p4_1": "Narrative model",
+                    "p6_2_2": "Claude",
+                },
+                "subtitle": (
+                    "Reads the questionnaire and the narrative, and asks Claude. Needs the "
+                    "internet and your Anthropic key; about 2-4 cents a death."
+                ),
                 "description": (
                     "P6.1.3: learned fusion of P3 (XGBoost on the coded questionnaire), P4.1 "
                     "(e5-large-v2 narrative embeddings with a classifier) and P6.2.2 (Claude Opus "
@@ -316,6 +344,8 @@ def export_p6_1_3(
                 "codebook_sha256": file_sha256(codebook),
                 "raw_data_sha256": file_sha256(raw_data),
                 "raw_codebook_sha256": file_sha256(raw_codebook),
+                "questionnaire_sha256": file_sha256(questionnaire),
+                "derivation_check": derivation,
                 "folds_sha256": file_sha256(folds),
                 "training_records": len(train),
                 "holdout_check": checks,
@@ -332,21 +362,39 @@ def export_p6_1_3(
             raise ExportError(f"{check_dir} is left from an earlier export; remove it first")
         check_dir.mkdir(mode=0o700)
         try:
+            from va.checks import check_inputs, write_accepted
+
+            # The holdout deaths as a user's one file, then checked and derived as a run would.
             wanted = set(holdout_ids)
-            files = {}
-            for input_id, source in (("main", data), ("raw", raw_data)):
-                header, rows = _read_csv(source)
-                files[input_id] = check_dir / f"{input_id}.csv"
-                with files[input_id].open("w", encoding="utf-8", newline="") as handle:
-                    writer = csv.DictWriter(handle, fieldnames=header, lineterminator="\n")
-                    writer.writeheader()
-                    writer.writerows(r for r in rows if r["sid"] in wanted)
+            user_file = check_dir / "main.csv"
+            with user_file.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(
+                    handle, fieldnames=list(package.upload.header), lineterminator="\n"
+                )
+                writer.writeheader()
+                writer.writerows(
+                    r for r in training_upload(questionnaire, data) if r["sid"] in wanted
+                )
+            report = check_inputs(package, {"main": user_file})
+            if report.refused or not report.accepted:
+                raise ExportError(
+                    f"the holdout records as a user's file are refused: "
+                    f"{[r for f in report.files for r in f.refused]}"
+                )
+            # A holdout death with a value no training death had is excluded, as a user's would
+            # be (D11); the others are compared.
+            excluded = {"records": len(report.excluded), **dict(report.reason_counts())}
+            say(f"input checks: {len(report.accepted)} pass, {len(report.excluded)} excluded")
+            files = write_accepted(package, {"main": user_file}, report, check_dir / "checked")
+            # Claude's stored answers for the deaths that passed the checks, in their order.
+            stored_ids = list(loaded[p622_id].holdout.record_ids)
+            keep = [stored_ids.index(r) for r in report.accepted]
             stored_answers = check_dir / "p6_2_2.stored.npz"
             with stored_answers.open("xb") as handle:
                 np.savez(
                     handle,
-                    record_ids=np.asarray(loaded[p622_id].holdout.record_ids),
-                    probs=loaded[p622_id].holdout.probs,
+                    record_ids=np.asarray(report.accepted),
+                    probs=loaded[p622_id].holdout.probs[keep],
                 )
             final = run_pipeline(
                 package,
@@ -361,22 +409,23 @@ def export_p6_1_3(
             for path in sorted(check_dir.rglob("*"), reverse=True):
                 path.unlink() if path.is_file() else path.rmdir()
             check_dir.rmdir()
-        if sorted(final["record_ids"]) != sorted(holdout_ids):
-            raise ExportError("the end-to-end run predicted other records than the holdout set")
+        compared = [r for r in holdout_ids if r in set(report.accepted)]
+        if sorted(final["record_ids"]) != sorted(compared):
+            raise ExportError("the end-to-end run predicted other records than the checked ones")
         # The check files follow the data file's order; compare record by record.
         position = {r: i for i, r in enumerate(final["record_ids"])}
-        order = [position[r] for r in holdout_ids]
-        end_to_end = final["probs"][order]
-        p41_live = p41_out["probs"][
-            [{r: i for i, r in enumerate(p41_out["record_ids"])}[r] for r in holdout_ids]
-        ]
-        stored_fusion = fusion_run.holdout.probs
+        end_to_end = final["probs"][[position[r] for r in compared]]
+        p41_position = {r: i for i, r in enumerate(p41_out["record_ids"])}
+        p41_live = p41_out["probs"][[p41_position[r] for r in compared]]
+        stored_position = {r: i for i, r in enumerate(holdout_ids)}
+        rows = [stored_position[r] for r in compared]
+        stored_fusion = fusion_run.holdout.probs[rows]
         difference = float(np.max(np.abs(end_to_end - stored_fusion)))
         changed = int(np.sum(end_to_end.argmax(axis=1) != stored_fusion.argmax(axis=1)))
-        vector_difference = float(np.max(np.abs(p41_live - loaded["P4.1"].holdout.probs)))
+        vector_difference = float(np.max(np.abs(p41_live - loaded["P4.1"].holdout.probs[rows])))
         say(
             f"end to end: largest difference {difference:.3g} (P4.1 alone {vector_difference:.3g}),"
-            f" top cause changed for {changed} of {len(holdout_ids)} records"
+            f" top cause changed for {changed} of {len(compared)} records"
         )
         if difference > END_TO_END_TOLERANCE or changed > END_TO_END_TOP_CHANGES:
             raise ExportError(
@@ -385,7 +434,8 @@ def export_p6_1_3(
                 f"{END_TO_END_TOP_CHANGES}; nothing was kept"
             )
         record = {
-            "records": len(holdout_ids),
+            "records": len(compared),
+            "excluded_by_input_checks": excluded,
             "largest_difference": difference,
             "p4_1_largest_difference": vector_difference,
             "top_cause_changed": changed,

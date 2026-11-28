@@ -1,15 +1,18 @@
 import Link from "next/link";
 
 export const metadata = {
-  title: "VA cause-of-death tool",
-  description: "Assign causes of death to adult verbal autopsies with a checked model package.",
+  title: "Verbal Autopsy Analyzer",
+  description: "Estimates the likely cause of death from a verbal autopsy questionnaire.",
 };
 
 export default function ToolLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="tool">
       <header className="tool-header">
-        <span className="tool-title">VA cause-of-death tool</span>
+        <div className="tool-brand">
+          <span className="tool-title">Verbal Autopsy Analyzer</span>
+          <span className="tool-tagline">Estimates the likely cause of death from a verbal autopsy questionnaire</span>
+        </div>
         <nav>
           <Link href="/tool">New run</Link>
           <Link href="/tool/runs">Results</Link>

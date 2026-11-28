@@ -32,45 +32,70 @@ package, not by changing the tool.
 
 ## 3. Input, templates and verification
 
-**The input is the exact layout of the training files** (D9). The tool converts nothing: the user
-supplies files with the same columns, in the same order, with the same coding as the files the
-models were trained on.
+**The user fills in one file** (D18, 2026-11-27; it replaces D3 and D9's two files): the PHMRC
+adult questionnaire as collected, 169 columns:
 
-| File | Training file it copies | Columns | Needed by |
-|---|---|---|---|
-| Main file | `phmrc_harness.csv` | 176: `sid`, `study`, `site`, `module`, `physician_reviewed`, `physician_cause`, `year`, `sex`, `age_years`, the 166 questions coded `yes` / `no` / `dk` / blank, `narrative` last | P3 and P6.1.3 |
-| Raw-answers file | `phmrc_raw_questionnaire.csv` | 163: `sid`, then the 162 a1-a5 answers as given (110 yes/no, 29 numbers, 19 categories, 4 short texts) | P6.1.3 only: P6.2.2 reads these answers, which the 0/1 questions cannot rebuild |
+| Columns | What |
+|---|---|
+| `sid` | the death's id (PHMRC `newid`) |
+| `site`, `g1_05`, `g1_06y`, `g1_07a`, `g5_04a` | site, sex, year of death, the two ages, as in the GHDx file |
+| `a1_01_1` ... `a5_04` | the 162 answers of sections a1-a5, in the GHDx file's order, values as collected (`Yes`, `No`, `Don't Know`, days, categories, short texts) |
+| `narrative` | the narrative |
 
-`physician_reviewed` and `physician_cause` stay in the layout so the file is exactly the training
-layout. For prediction they may be blank, and they are never read (PR #16's `for_inference`).
-`site` and `year` are in the layout but are not model inputs (`va/features.py` reads the questions,
-sex and age band only), so any value is accepted there.
+From it, the tool builds the files the models were trained on, in their exact layout
+(`va/derive.py`, method `phmrc-adult-openva-1.2.0`):
+
+| Built file | Training file | How |
+|---|---|---|
+| `main` | `phmrc_harness.csv` (176 columns) | context columns as `export_phmrc_for_harness.py` built them; the 166 yes/no/dk questions from openVA 1.2.0's `ConvertData.phmrc` (adult, default cut-offs), ported rule for rule, quirks included (`a4_04` is coded from `a4_03`) |
+| `raw` | `phmrc_raw_questionnaire.csv` (163 columns) | the 162 answers as `export_phmrc_raw_for_p6_2_2.py` wrote them: trimmed, pandas's missing-value words blank, numbers in the 8 columns pandas read as decimals written as decimals (`7.0`) |
+
+Why not the main file alone: P6.2.2 (Claude) was prompted with the raw answers, and the main file
+is openVA's lossy conversion of them (durations become yes/no, "Refused" and "Don't Know" become
+dk, the free-text locations are dropped). The raw answers cannot be rebuilt from it. One file in
+the questionnaire's layout gives both, and the models stay as they were evaluated.
+
+**The derivation is checked exactly.** The port was compared with openVA's own output: 0 of
+7,841 x 168 cells differ. Each package export derives every record of the training files (5,798)
+from its row in the one-file layout and compares cell by cell; one differing cell stops the
+export (`derivation_check` in the package's provenance: 0 of 1,020,448 cells for `main`, 0 of
+945,074 for `raw`). `physician_cause`, the reference cause, is not in the user's file; it stays
+blank in the built file and is never read.
+
+`physician_reviewed` and `physician_cause` stay in the built layout so it is exactly the training
+layout (PR #16's `for_inference`). A column of the user's file that no model of the package reads
+accepts any value (for P3: `site`, the year, the 9 answers openVA drops, and the narrative).
 
 **Templates** (D10). For each pipeline, the tool offers a download of:
 
-- a header-only CSV for each file the pipeline needs (no records), written from the package's
-  stored schema, so the template always matches the model it is used with;
-- the data dictionary for each file: column, question, type, allowed values or unit. These come from
-  the training codebooks (`phmrc_harness_codebook.csv`, `phmrc_raw_codebook.csv`), which are built
-  from the public GHDx codebook;
+- the header-only CSV of the one file (no records), written from the package's stored schema, so
+  the template always matches the model it is used with;
+- its data dictionary: column, question, what to enter (the values seen in training, or a number
+  range), may it be blank, does a model read it. The questions come from the raw codebook
+  (`phmrc_raw_codebook.csv`) and the GHDx codebook;
 - a one-page "how to fill it in": one row per death, the coding, which columns may be blank.
 
 The templates are generated at run time from the package and never committed (the data guard
-blocks `.csv`). Getting raw PHMRC data into this layout is the user's step, done before using the
-tool. For PHMRC, the export scripts in the Drive pack (`harness_export/`) do it.
+blocks `.csv`). PHMRC data from GHDx is already in this layout: the user keeps these columns, in
+this order, and adds the narrative.
 
 **Checks, in order.** File-level failures stop the run before any model or Claude call.
 Record-level failures exclude that record and give the reason, and the other records go on.
+The checks run twice (D18): on the user's file, each column a model reads against the values
+seen in the training deaths (D11; openVA would turn an unknown answer such as `Yes ` silently into
+"no"); then, for the deaths that pass, on the built files, so R2, R3 and every built column's
+training values apply as before. A reason found in a built file names the user's columns it comes
+from (`R2: under 15 (g5_04a)`).
 
 | # | Check | On failure |
 |---|---|---|
 | F1 | Each file parses as CSV (UTF-8), with a header, at least one row, no duplicate column names | file refused |
 | F2 | The header equals the template's header exactly: same names, same order, nothing missing, nothing extra. Missing, extra and misplaced columns are named | file refused |
-| F3 | `sid` filled and unique in each file; for P6.1.3, both files hold the same `sid`s | file refused |
-| F4 | `study` = `phmrc` and `module` = `adult` in every row | file refused |
-| F5 | Each column's values fit the training coding: `sex` within {male, female, blank}; `age_years` a number; questions within {yes, no, dk, blank}; raw yes/no, number, category and text columns as the raw dictionary gives them, numbers within the range seen in training, categories within the values seen in training. Each failing column is reported with how many records fail, not with the values | file refused if every record fails a column; otherwise R1 |
+| F3 | `sid` filled and unique | file refused |
+| F4 | In the built `main` file, `study` = `phmrc` and `module` = `adult` (always, as the tool writes them) | file refused |
+| F5 | Each column's values fit the training coding: in the user's file, categories (yes/no answers, site, sex) within the values seen in training, numbers within the range seen in training (the ages may also be `Don't Know`); in the built files, questions within the values seen in training for each question. Each failing column is reported with how many records fail, not with the values | file refused if every record fails a column; otherwise R1 |
 | R1 | The record's own cells pass F5 | record excluded |
-| R2 | Adult: `age_years` known and 15 or over, as in training | record excluded |
+| R2 | Adult: `age_years` (from `g5_04a`) known and 15 or over, as in training | record excluded |
 | R3 | For P6.1.3: the narrative has at least 3 content words, the rule that admitted training records | record excluded |
 | C1 | The encoded questions equal the package's stored schema (PR #16's check, kept as a last guard) | file refused |
 
@@ -280,6 +305,7 @@ should be sent only where its owner allows it.
 | D15 | Users get the image from GitHub's container registry |
 | D16 | The start scripts `start-va-tool.command` (Mac) and `start-va-tool.bat` (Windows) are shipped |
 | D17 | Changes during testing need no reinstall or new download: a dev container with the code mounted, and a release image whose updates download only the changed layers |
+| D18 | The user uploads one file, the PHMRC questionnaire as collected; the tool derives both training layouts from it (openVA 1.2.0's conversion, ported and checked exactly) instead of asking for the two training files (2026-11-27; replaces D3/D9's two files) |
 
 ## 14. What is reused from PR #16
 
@@ -332,12 +358,17 @@ and a real Windows PC before it goes into a guide (acceptance test 8).
 
 - Start Docker Desktop, then the start script; the page opens at `http://127.0.0.1:3000`. It is
   reachable from this computer only.
-- Choose a pipeline: P3 (offline, free) or P6.1.3 (needs a Claude key and the internet; about 2
-  cents a death with the batch API, about 4 cents without; records are sent to Anthropic after a
-  confirmation).
-- Download the template (header-only CSVs and data dictionaries) and fill one row per death in the
-  exact layout: P3 needs the main file, P6.1.3 the main file and the raw-answers file.
-- Upload, read the check report (refused files and records and the reasons), confirm, run.
+- The page is titled "Verbal Autopsy Analyzer", with the line "Estimates the likely cause of death
+  from a verbal autopsy questionnaire".
+- Choose the analysis: **Standard** (P3; offline, free) or **Enhanced** (P6.1.3; needs a Claude
+  key and the internet; about 2 cents a death with the batch API, about 4 cents without; records
+  are sent to Anthropic after a confirmation). The short names come from each package's card.
+- Download the template (one header-only CSV) and its data dictionary (codebook); "How to fill it
+  in" opens in the page. Fill one row per death in the PHMRC questionnaire's layout (D18): the same
+  file for both analyses.
+- Upload the file and press **Run evaluation**: the file is checked, and if any death passes, the
+  run starts at once. For Enhanced, the mode, the key and the confirmation are given before
+  pressing it. A refused file runs nothing; the check report says what to fix.
 - Results: the list of runs (past runs too), a run's summary and table, each death's page with the
   assigned cause or "Undetermined" (top probability below 0.4), the top 3 causes, and the
   interpretation. Downloads: predictions, interpretation, report, manifest.
@@ -358,12 +389,14 @@ Built on branch `tool/inference-cli` (2026-11-27). Where the build departs from 
 | Topic | Design | As built, and why |
 |---|---|---|
 | Processes (§4) | one process per component | `va/worker.py`. Needed in practice: XGBoost and torch in one process deadlock (two OpenMP runtimes); the first P6.1.3 export hung that way |
-| Release check (§4) | refit reproduces the stored holdout predictions | P3: difference 0. P6.1.3: part 1, every refit difference 0; part 2, end to end through the live e5: largest difference 4.5e-7, no top cause changed in 1,131 records. e5's last bits change with the batch mix, so part 2 has a tolerance (1e-4, no top cause changed; Michael to confirm) |
+| Release check (§4) | refit reproduces the stored holdout predictions | P3: difference 0. P6.1.3: part 1, every refit difference 0; part 2, end to end from the one file through the checks, the derivation and the live e5: 1,122 of 1,131 holdout deaths pass the checks (9 have a value no training death had, D11), largest difference 9.2e-7, no top cause changed. Both: the derivation check, 0 differing cells over 5,798 records. e5's last bits change with the batch mix, so part 2 has a tolerance (1e-4, no top cause changed; Michael to confirm) |
 | R3 (§3) | at least 3 content words for P6.1.3 | the check is built; its counter needs the training rule's Porter stemmer (NLTK, not a dependency yet). Until then the P6.1.3 package asks for no minimum |
 | Site (§3) | not read | read for P6.1.3 (P6.2.2's prompt names the site), limited to the six PHMRC sites (D11); not read for P3 |
 | Dev mode (§9a) | a dev container with the code mounted | `scripts/tool_dev.sh` in a terminal: the repository's own .venv, the UI copied out of Google Drive and kept in step every 2 seconds. Google Drive's folder cannot be read by a container or by the desktop app's own processes |
 | PyTorch in the image (§9) | CPU build | installed from PyTorch's CPU index; it reports `2.14.0+cpu`, so the embedder compares releases |
 | Failed Claude call (§5) | no result, the error | as designed; the error now carries the service's request id |
+| Input (§3) | the two training layouts, as given (D3, D9) | one file in the PHMRC questionnaire's layout, both training layouts derived from it (D18, `va/derive.py`), the derivation checked exactly at each export |
+| New run page (§8) | choose, download, upload, check, then run | one "Run evaluation" button checks and, if any death passes, starts the run; short names from the package card (Standard, Enhanced); "How to fill it in" in a dialog |
 | The image (§10, test 8) | built and run on Mac and Windows | not built yet: needs Docker's VM (Colima) started and buildx installed on this Mac, and a Windows PC |
 
 Guides and cards: `docs/tool/install-guide.md`, `docs/tool/user-guide.md`, `docs/tool/model-card-P3.md`,

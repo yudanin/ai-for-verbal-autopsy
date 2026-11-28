@@ -6,9 +6,12 @@ prompt, a combiner). ``package.yaml`` holds:
 * ``format``, ``format_version``, ``name``, ``pipeline``: what the folder is.
 * ``label_space``: the cause list's id, version and hash. It must be a label space shipped with
   the repository, with the same hash.
-* ``inputs``: each input file the user supplies, with its exact header (names, order, the hash of
-  the header) and, for each column, its type and what values the checks accept. The templates and
-  the data dictionaries are written from this, so they always match the model.
+* ``inputs``: each input file the models read, with its exact training header (names, order, the
+  hash of the header) and, for each column, its type and what values the checks accept.
+* ``upload`` (optional, D18): the one file the user fills in, specified as an input is, and
+  ``derive``, the method (``va/derive.py``) that builds every input from it. Without it, the user
+  supplies the input files themselves. The templates and the data dictionaries are written from
+  the files the user supplies, so they always match the model.
 * ``components``: each part of the pipeline, in order. A component has a ``kind`` (its adapter),
   the files it needs with their SHA-256, kind-specific ``settings``, the input files it ``reads``
   and the earlier components whose outputs it takes (``uses``). ``final`` names the component
@@ -58,7 +61,8 @@ IGNORED_NAMES = frozenset({".DS_Store", "Thumbs.db"})
 #: * ``id``: the record id, filled and unique.
 #: * ``constant``: one allowed value in every row (``study`` = ``phmrc``).
 #: * ``category``: one of ``allowed`` (or blank when ``blank`` is true).
-#: * ``number``: a number, within ``range`` when one is given (or blank when ``blank`` is true).
+#: * ``number``: a number, within ``range`` when one is given, or one of the words in ``allowed``
+#:   (``Don't Know``), or blank when ``blank`` is true.
 #: * ``text``: free text.
 #: * ``label``: a reference-cause column kept so the layout equals the training file; never read.
 COLUMN_TYPES = ("id", "constant", "category", "number", "text", "label")
@@ -115,6 +119,13 @@ class InputFile:
 
 
 @dataclass(frozen=True)
+class Upload(InputFile):
+    """The one file the user fills in, and the method that builds the package's inputs from it."""
+
+    derive: str = ""
+
+
+@dataclass(frozen=True)
 class Component:
     """One part of the pipeline, run by the adapter its ``kind`` names."""
 
@@ -141,6 +152,12 @@ class Package:
     requirements: Mapping[str, Any]
     provenance: Mapping[str, Any]
     folder: Path | None = None
+    upload: Upload | None = None
+
+    @property
+    def user_files(self) -> tuple[InputFile, ...]:
+        """The files the user supplies: the upload, or else the inputs themselves."""
+        return (self.upload,) if self.upload is not None else self.inputs
 
     def input(self, input_id: str) -> InputFile:
         for item in self.inputs:
@@ -202,6 +219,7 @@ _TOP_KEYS = {
     "pipeline": True,
     "label_space": True,
     "inputs": True,
+    "upload": False,
     "components": True,
     "final": True,
     "abstention": True,
@@ -217,6 +235,7 @@ _INPUT_KEYS = {
     "header_sha256": True,
     "columns": True,
 }
+_UPLOAD_KEYS = {**_INPUT_KEYS, "derive": True}
 _COLUMN_KEYS = {
     "name": True,
     "type": True,
@@ -286,8 +305,10 @@ def _column(raw: Any, where: str) -> Column:
         raise PackageError(f"{where}: type {kind!r} is not one of {list(COLUMN_TYPES)}")
     allowed: tuple[str, ...] = ()
     if "allowed" in raw:
-        if kind not in ("category", "constant"):
-            raise PackageError(f"{where}: only category and constant columns list allowed values")
+        if kind not in ("category", "constant", "number"):
+            raise PackageError(
+                f"{where}: only category, constant and number columns list allowed values"
+            )
         allowed = _names(raw["allowed"], f"{where}.allowed")
     if kind == "category" and not allowed:
         raise PackageError(f"{where}: a category column lists its allowed values")
@@ -331,8 +352,8 @@ def _column(raw: Any, where: str) -> Column:
     )
 
 
-def _input(raw: Any, where: str) -> InputFile:
-    raw = _mapping(raw, where, _INPUT_KEYS)
+def _input(raw: Any, where: str, keys: Mapping[str, bool] = _INPUT_KEYS) -> InputFile:
+    raw = _mapping(raw, where, keys)
     input_id = _text(raw["id"], f"{where}.id")
     template = _text(raw["template"], f"{where}.template")
     if Path(template).name != template or not template.endswith(".csv"):
@@ -497,6 +518,19 @@ def package_from_manifest(raw: Any, folder: Path | None = None) -> Package:
         raise PackageError("an input id is listed twice")
     if len({i.template for i in inputs}) != len(inputs):
         raise PackageError("two inputs share a template file name")
+    upload = None
+    if "upload" in raw:
+        from va.derive import deriver
+
+        item = _input(raw["upload"], "upload", _UPLOAD_KEYS)
+        upload = Upload(
+            id=item.id,
+            template=item.template,
+            description=item.description,
+            columns=item.columns,
+            derive=_text(raw["upload"]["derive"], "upload.derive"),
+        )
+        deriver(upload.derive).check(upload, inputs)
     if not isinstance(raw["components"], list) or not raw["components"]:
         raise PackageError("components must be a non-empty list")
     components = tuple(
@@ -537,6 +571,7 @@ def package_from_manifest(raw: Any, folder: Path | None = None) -> Package:
         requirements=dict(requirements),
         provenance=dict(raw["provenance"]),
         folder=folder,
+        upload=upload,
     )
     if folder is not None:
         for component in components:
@@ -595,6 +630,7 @@ def write_package(
     card: Mapping[str, Any],
     requirements: Mapping[str, Any],
     provenance: Mapping[str, Any],
+    upload: Upload | None = None,
 ) -> Package:
     """Write ``package.yaml`` for the files already in ``folder`` and return the loaded package.
 
@@ -624,6 +660,16 @@ def write_package(
                 "uses": list(component.uses),
             }
         )
+
+    def input_manifest(item: InputFile) -> dict[str, Any]:
+        return {
+            "id": item.id,
+            "template": item.template,
+            "description": item.description,
+            "header_sha256": item.header_sha256,
+            "columns": [column_manifest(c) for c in item.columns],
+        }
+
     raw = {
         "format": FORMAT,
         "format_version": FORMAT_VERSION,
@@ -634,16 +680,8 @@ def write_package(
             "version": label_space.version,
             "hash": label_space.hash,
         },
-        "inputs": [
-            {
-                "id": item.id,
-                "template": item.template,
-                "description": item.description,
-                "header_sha256": item.header_sha256,
-                "columns": [column_manifest(c) for c in item.columns],
-            }
-            for item in inputs
-        ],
+        "inputs": [input_manifest(item) for item in inputs],
+        **({"upload": {**input_manifest(upload), "derive": upload.derive}} if upload else {}),
         "components": hashed,
         "final": final,
         "abstention": dict(abstention),
@@ -671,10 +709,13 @@ def describe(package: Package) -> str:
         f"  label space  {package.label_space.id} {package.label_space.version} "
         f"({package.label_space.hash})",
     ]
-    for item in package.inputs:
+    if package.upload is not None:
         lines.append(
-            f"  input        {item.id}: {len(item.columns)} columns, template {item.template}"
+            f"  upload       {len(package.upload.columns)} columns, template "
+            f"{package.upload.template}; the inputs are built by {package.upload.derive}"
         )
+    for item in package.inputs:
+        lines.append(f"  input        {item.id}: {len(item.columns)} columns")
     for component in package.components:
         uses = f", uses {', '.join(component.uses)}" if component.uses else ""
         lines.append(
@@ -728,6 +769,7 @@ def summary(package: Package) -> dict[str, Any]:
         "pipeline": package.pipeline,
         "label_space": package.label_space.id,
         "causes": len(package.label_space),
+        # The files the user supplies (with an upload, that one file).
         "inputs": [
             {
                 "id": item.id,
@@ -735,8 +777,13 @@ def summary(package: Package) -> dict[str, Any]:
                 "columns": len(item.columns),
                 "description": item.description,
             }
-            for item in package.inputs
+            for item in package.user_files
         ],
+        "derive": package.upload.derive if package.upload is not None else None,
+        # Changes with any re-export: the UI keys its cached templates on it.
+        "manifest_sha256": (
+            file_sha256(package.folder / MANIFEST) if package.folder is not None else ""
+        ),
         "components": [{"id": c.id, "kind": c.kind} for c in package.components],
         "final": package.final,
         "abstention": dict(package.abstention),
@@ -746,6 +793,6 @@ def summary(package: Package) -> dict[str, Any]:
         "checks": {
             k: v
             for k, v in package.provenance.items()
-            if k in ("holdout_check", "end_to_end_check")
+            if k in ("holdout_check", "end_to_end_check", "derivation_check")
         },
     }

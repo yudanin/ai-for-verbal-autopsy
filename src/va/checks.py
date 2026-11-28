@@ -18,6 +18,12 @@ R2   adult: age known and 15 or over, as in training                            
 R3   the narrative has at least the content words the column requires                record
 ==== ================================================================================ =========
 
+For a package with an upload (D18), the rules run twice: on the user's one file, each column
+against the values seen in training; then, for the records that pass, on the files derived from
+it (``va/derive.py``), so the age rule, the narrative rule and the training values of every
+derived column apply as before. A reason found in a derived file names the user's columns it
+comes from.
+
 The report names columns and rules and counts records; it never repeats a cell's value. It is
 record-level data (it lists the excluded records' ids), so it is written outside the repository.
 C1, the check that the accepted records encode to exactly the model's feature columns, runs when
@@ -196,6 +202,8 @@ def _fits(column: Column, value: str) -> bool:
     if column.type == "category":
         return value in column.allowed
     if column.type == "number":
+        if value in column.allowed:
+            return True
         try:
             number = float(value)
         except ValueError:
@@ -206,8 +214,97 @@ def _fits(column: Column, value: str) -> bool:
     return False
 
 
+def _records(
+    item: InputFile, path: Path, file_report: FileReport
+) -> tuple[list[str], list[dict[str, str]]] | None:
+    """F1-F4 on one file: its ids and records (cells trimmed), or None if refused."""
+    read = _read(Path(path), file_report)
+    if read is None:
+        return None
+    header, rows = read
+    if not _check_header(header, item, file_report):
+        return None
+    records = [dict(zip(header, (cell.strip() for cell in row), strict=True)) for row in rows]
+    ids = [r[item.key] for r in records]
+    blank = sum(1 for i in ids if not i)
+    repeated = sorted(i for i, n in Counter(ids).items() if i and n > 1)
+    if blank:
+        file_report.refused.append(f"F3: {blank} records have no id in {item.key}")
+    if repeated:
+        file_report.refused.append(
+            f"F3: {len(repeated)} ids appear more than once in {item.key}: {_names(repeated)}"
+        )
+    for column in item.columns:
+        if column.type == "constant":
+            wrong = sum(1 for r in records if r[column.name] != column.allowed[0])
+            if wrong:
+                file_report.refused.append(
+                    f"F4: {wrong} records do not have {column.allowed[0]} in {column.name}"
+                )
+    return ids, records
+
+
+def _record_rules(
+    items: Sequence[InputFile],
+    tables: Mapping[str, tuple[list[str], list[dict[str, str]]]],
+    reports: Mapping[str, FileReport],
+    reasons: dict[str, list[str]],
+    name_of: Callable[[str, str], str] = lambda input_id, name: name,
+) -> None:
+    """R1-R3 on every record, and F5; reasons are added to ``reasons`` by record id."""
+    columns = Columns()
+    for item in items:
+        ids, records = tables[item.id]
+        file_report = reports[item.id]
+        for column in item.columns:
+            if column.type in ("id", "constant", "label"):
+                continue
+            shown = name_of(item.id, column.name)
+            is_age = column.name == columns.age and column.type == "number"
+            failing = 0
+            for rid, record in zip(ids, records, strict=True):
+                value = record[column.name]
+                if is_age:
+                    try:
+                        age = float(value) if value else None
+                    except ValueError:
+                        age = None
+                    if age is None or not math.isfinite(age):
+                        reasons[rid].append(f"R2: age unknown ({shown})")
+                        failing += 1
+                        continue
+                    if age < ADULT_AGE:
+                        reasons[rid].append(f"R2: under {ADULT_AGE:g} ({shown})")
+                        failing += 1
+                        continue
+                if not _fits(column, value):
+                    reasons[rid].append(f"R1: {shown}: {_rule(column, value)}")
+                    failing += 1
+                elif column.min_content_words and column.read:
+                    if CONTENT_WORDS is None:
+                        raise ValueError(
+                            f"{column.name} asks for content words, and this tool has no counter"
+                        )
+                    if CONTENT_WORDS(value) < column.min_content_words:
+                        reasons[rid].append(
+                            f"R3: fewer than {column.min_content_words} content words in {shown}"
+                        )
+                        failing += 1
+            if failing:
+                file_report.column_failures[shown] = (
+                    file_report.column_failures.get(shown, 0) + failing
+                )
+            if len(records) >= F5_MIN_RECORDS and failing == len(records) and not is_age:
+                file_report.refused.append(
+                    f"F5: no record has an allowed value in {shown}: is the file in the "
+                    "template's layout?"
+                )
+
+
 def check_inputs(package: Package, files: Mapping[str, Path]) -> CheckReport:
     """Check the user's files against ``package``; nothing is predicted or sent anywhere."""
+    if package.upload is not None:
+        return _check_upload(package, files)
     expected = [item.id for item in package.inputs]
     if sorted(files) != sorted(expected):
         raise ValueError(f"{package.name} needs the files {expected}, given {sorted(files)}")
@@ -215,31 +312,9 @@ def check_inputs(package: Package, files: Mapping[str, Path]) -> CheckReport:
     report = CheckReport(package.name, [reports[i] for i in expected])
     tables: dict[str, tuple[list[str], list[dict[str, str]]]] = {}
     for item in package.inputs:
-        file_report = reports[item.id]
-        read = _read(Path(files[item.id]), file_report)
-        if read is None:
-            continue
-        header, rows = read
-        if not _check_header(header, item, file_report):
-            continue
-        records = [dict(zip(header, (cell.strip() for cell in row), strict=True)) for row in rows]
-        ids = [r[item.key] for r in records]
-        blank = sum(1 for i in ids if not i)
-        repeated = sorted(i for i, n in Counter(ids).items() if i and n > 1)
-        if blank:
-            file_report.refused.append(f"F3: {blank} records have no id in {item.key}")
-        if repeated:
-            file_report.refused.append(
-                f"F3: {len(repeated)} ids appear more than once in {item.key}: {_names(repeated)}"
-            )
-        for column in item.columns:
-            if column.type == "constant":
-                wrong = sum(1 for r in records if r[column.name] != column.allowed[0])
-                if wrong:
-                    file_report.refused.append(
-                        f"F4: {wrong} records do not have {column.allowed[0]} in {column.name}"
-                    )
-        tables[item.id] = (ids, records)
+        table = _records(item, Path(files[item.id]), reports[item.id])
+        if table is not None:
+            tables[item.id] = table
     if report.refused:
         return report
     id_sets = {input_id: set(ids) for input_id, (ids, _) in tables.items()}
@@ -254,58 +329,52 @@ def check_inputs(package: Package, files: Mapping[str, Path]) -> CheckReport:
             )
     if report.refused:
         return report
-
-    columns = Columns()
     reasons: dict[str, list[str]] = {rid: [] for rid in tables[first][0]}
-    for item in package.inputs:
-        ids, records = tables[item.id]
-        file_report = reports[item.id]
-        for column in item.columns:
-            if column.type in ("id", "constant", "label"):
-                continue
-            is_age = column.name == columns.age and column.type == "number"
-            failing = 0
-            for rid, record in zip(ids, records, strict=True):
-                value = record[column.name]
-                if is_age:
-                    try:
-                        age = float(value) if value else None
-                    except ValueError:
-                        age = None
-                    if age is None or not math.isfinite(age):
-                        reasons[rid].append(f"R2: age unknown ({column.name})")
-                        failing += 1
-                        continue
-                    if age < ADULT_AGE:
-                        reasons[rid].append(f"R2: under {ADULT_AGE:g} ({column.name})")
-                        failing += 1
-                        continue
-                if not _fits(column, value):
-                    reasons[rid].append(f"R1: {column.name}: {_rule(column, value)}")
-                    failing += 1
-                elif column.min_content_words and column.read:
-                    if CONTENT_WORDS is None:
-                        raise ValueError(
-                            f"{column.name} asks for content words, and this tool has no counter"
-                        )
-                    if CONTENT_WORDS(value) < column.min_content_words:
-                        reasons[rid].append(
-                            f"R3: fewer than {column.min_content_words} content words in "
-                            f"{column.name}"
-                        )
-                        failing += 1
-            if failing:
-                file_report.column_failures[column.name] = failing
-            if len(records) >= F5_MIN_RECORDS and failing == len(records) and not is_age:
-                file_report.refused.append(
-                    f"F5: no record has an allowed value in {column.name}: is the file in the "
-                    "template's layout?"
-                )
+    _record_rules(package.inputs, tables, reports, reasons)
     if report.refused:
         return report
     for rid in tables[first][0]:
         if reasons[rid]:
             report.excluded[rid] = reasons[rid]
+        else:
+            report.accepted.append(rid)
+    return report
+
+
+def _check_upload(package: Package, files: Mapping[str, Path]) -> CheckReport:
+    """The one file, then the files derived from it (D18)."""
+    from va.derive import deriver
+
+    upload = package.upload
+    if sorted(files) != [upload.id]:
+        raise ValueError(f"{package.name} needs the one file {upload.id!r}, given {sorted(files)}")
+    file_report = FileReport(upload.id, str(files[upload.id]))
+    report = CheckReport(package.name, [file_report])
+    table = _records(upload, Path(files[upload.id]), file_report)
+    if table is None or report.refused:
+        return report
+    ids, records = table
+    reasons: dict[str, list[str]] = {rid: [] for rid in ids}
+    _record_rules([upload], {upload.id: table}, {upload.id: file_report}, reasons)
+    if report.refused:
+        return report
+    method = deriver(upload.derive)
+    passing = [(rid, r) for rid, r in zip(ids, records, strict=True) if not reasons[rid]]
+    derived = method.derive([r for _, r in passing], package.inputs)
+    derived_ids = [rid for rid, _ in passing]
+    tables = {item.id: (derived_ids, derived[item.id]) for item in package.inputs}
+    # Findings in a derived file are reported on the user's file, under its columns' names.
+    shared = {item.id: file_report for item in package.inputs}
+
+    def name_of(input_id: str, name: str) -> str:
+        return "/".join(method.sources(input_id, name)) or name
+
+    _record_rules(package.inputs, tables, shared, reasons, name_of)
+    if report.refused:
+        return report
+    for rid in ids:
+        if reasons[rid]:
+            report.excluded[rid] = list(dict.fromkeys(reasons[rid]))
         else:
             report.accepted.append(rid)
     return report
@@ -330,6 +399,8 @@ def write_accepted(
 ) -> dict[str, Path]:
     """The accepted records of each file, in the training layout, for prediction.
 
+    With an upload, the accepted records are derived again from the user's file (D18).
+
     Written as UTF-8 without a byte-order mark, in the file's original row order, cells as given
     (trimmed). ``out`` is a run folder, outside the repository.
     """
@@ -339,6 +410,23 @@ def write_accepted(
     out.mkdir(parents=True, exist_ok=True)
     keep = set(report.accepted)
     written = {}
+    if package.upload is not None:
+        from va.derive import deriver
+
+        upload = package.upload
+        table = _records(upload, Path(files[upload.id]), FileReport(upload.id, ""))
+        if table is None:
+            raise ValueError("the input cannot be read again; check it again")
+        records = [r for rid, r in zip(*table, strict=True) if rid in keep]
+        derived = deriver(upload.derive).derive(records, package.inputs)
+        for item in package.inputs:
+            path = out / f"checked_{item.id}.csv"
+            with path.open("x", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=item.header, lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(derived[item.id])
+            written[item.id] = path
+        return written
     for item in package.inputs:
         text = Path(files[item.id]).read_bytes().decode("utf-8-sig")
         table = list(csv.reader(io.StringIO(text, newline="")))
@@ -367,7 +455,10 @@ def main(argv: Sequence[str]) -> int:
     )
     parser.add_argument("package", type=Path)
     parser.add_argument(
-        "files", nargs="+", metavar="INPUT=FILE", help="each input file, e.g. main=deaths.csv"
+        "files",
+        nargs="+",
+        metavar="INPUT=FILE",
+        help="each file the user supplies, e.g. main=deaths.csv",
     )
     parser.add_argument("--report", type=Path, help="also write the report as JSON here")
     args = parser.parse_args(list(argv))

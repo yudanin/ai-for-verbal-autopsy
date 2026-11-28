@@ -17,7 +17,14 @@ training file has it, each column's type from the codebook, and, for categories,
 seen in the training records (D11: a value not seen in training refuses the record). Ages: from
 the adult cut-off (15) to the oldest age in the training records.
 
-Only P3 is exported so far. P6.1.3 follows with its adapters.
+The user fills in one file (D18): the PHMRC adult questionnaire as collected, from which the
+tool derives the training-layout files (``va/derive.py``). Its specification comes from the
+training records in that layout, built from the PHMRC questionnaire file (``--questionnaire``)
+and the training file's narratives. Before anything is written, every record of the training
+files is derived from its row and compared cell by cell (the ``derivation_check``); one
+differing cell stops the export.
+
+P6.1.3's export is in ``va/export_fusion.py``.
 """
 
 from __future__ import annotations
@@ -37,7 +44,15 @@ from va.cv import HOLDOUT_MODEL_FIT, check_fold_file
 from va.folds import read_folds
 from va.ingest import Columns, load_dataset
 from va.labels import get_label_space
-from va.package import Column, InputFile, Package, PackageError, file_sha256, write_package
+from va.package import (
+    Column,
+    InputFile,
+    Package,
+    PackageError,
+    Upload,
+    file_sha256,
+    write_package,
+)
 from va.paths import REPO_ROOT, refuse_inside_repository
 from va.pipelines.base import SELECTION_FOLDS, FitContext
 from va.store import arm_run, find_arm_runs, load_arm_run
@@ -175,6 +190,74 @@ def main_input(
     )
 
 
+def training_upload(questionnaire: Path, data: Path) -> list[dict[str, str]]:
+    """Every record of the training file, as a row of the user's one file (D18)."""
+    from va.derive import NARRATIVE, UPLOAD_HEADER
+
+    with questionnaire.open(encoding="utf-8-sig", newline="") as handle:
+        source = {row["newid"]: row for row in csv.DictReader(handle)}
+    _, rows = _read_csv(data)
+    upload = []
+    for row in rows:
+        found = source.get(row["sid"])
+        if found is None:
+            raise ExportError(f"{questionnaire} has no record {row['sid']} of {data.name}")
+        record = {"sid": row["sid"], NARRATIVE: row[NARRATIVE]}
+        missing = [c for c in UPLOAD_HEADER if c not in record and c not in found]
+        if missing:
+            raise ExportError(f"{questionnaire} has no columns {missing[:8]}")
+        upload.append({c: record[c] if c in record else found[c] for c in UPLOAD_HEADER})
+    return upload
+
+
+def upload_for(
+    *,
+    questionnaire: Path,
+    data: Path,
+    raw_data: Path | None,
+    raw_codebook: Path,
+    inputs: Sequence[InputFile],
+    read_inputs: set[str],
+    train: Sequence[str],
+    progress=print,
+) -> tuple[Upload, dict[str, Any]]:
+    """The package's one file and its derivation check, on every training-file record."""
+    from va.derive import PHMRC_ADULT, derivation_check, upload_input
+
+    upload_rows = training_upload(questionnaire, data)
+    tables = {"main": _read_csv(data)[1]}
+    if raw_data is not None:
+        tables["raw"] = _read_csv(raw_data)[1]
+    check = derivation_check(PHMRC_ADULT, upload_rows, inputs, tables)
+    for input_id, found in check["files"].items():
+        progress(
+            f"derivation check, {input_id}: {check['records']} records, {found['cells']} cells, "
+            f"{found['differing']} differ"
+        )
+        if found["differing"]:
+            raise ExportError(
+                f"the derived {input_id} file differs from the training file in "
+                f"{found['differing']} cells (first {found['first_differences']}); nothing was "
+                "written"
+            )
+    wanted = set(train)
+    spec = upload_input(
+        method=PHMRC_ADULT,
+        training=[row for row in upload_rows if row["sid"] in wanted],
+        raw_codebook=_read_csv(raw_codebook)[1],
+        inputs=inputs,
+        read_inputs=read_inputs,
+    )
+    upload = Upload(
+        id=spec.id,
+        template=spec.template,
+        description=spec.description,
+        columns=spec.columns,
+        derive=PHMRC_ADULT,
+    )
+    return upload, check
+
+
 def _stored_choice(run_dir: Path) -> dict[str, Any]:
     log = json.loads((run_dir / "selection.json").read_text(encoding="utf-8"))
     fits = [fit for fit in log["fits"] if fit.get("fold_id") == HOLDOUT_MODEL_FIT]
@@ -192,13 +275,16 @@ def export_p3(
     label_space: str,
     out: Path,
     name: str,
+    questionnaire: Path | None = None,
+    raw_codebook: Path | None = None,
     progress=print,
     candidates=None,
 ) -> Package:
     """Refit the stored P3 run's final model, check it on the stored holdout set, package it.
 
     ``candidates`` replaces P3's candidate list, for tests on small stored runs only: the run is
-    found by the config hash of the arm with that list.
+    found by the config hash of the arm with that list. Without ``questionnaire`` (tests on the
+    format twin), the package has no upload and the user supplies the training-layout file.
     """
     from va.adapters import classifier
     from va.pipelines.p3_structured import StructuredSupervised
@@ -260,6 +346,20 @@ def export_p3(
         )
 
     spec = main_input(data, codebook, train, narrative_read=False)
+    upload, derivation = None, None
+    if questionnaire is not None:
+        if raw_codebook is None:
+            raise ExportError("the one-file layout needs the raw codebook for its questions")
+        upload, derivation = upload_for(
+            questionnaire=questionnaire,
+            data=data,
+            raw_data=None,
+            raw_codebook=raw_codebook,
+            inputs=(spec,),
+            read_inputs={"main"},
+            train=train,
+            progress=progress,
+        )
     out.mkdir(parents=True, mode=0o700)
     try:
         component = classifier.write_p3(arm, dataset.questions, out, "p3")
@@ -269,10 +369,14 @@ def export_p3(
             pipeline=reference.id,
             label_space=space,
             inputs=(spec,),
+            upload=upload,
             components=(component,),
             final="p3",
             abstention={"rule": "anchor-0.4", "threshold": 0.4},
             card={
+                "title": "Standard",
+                "subtitle": "Reads the questionnaire. Runs on this computer, free.",
+                "part_names": {"p3": "Questionnaire model"},
                 "description": "P3: XGBoost on the coded questionnaire, the structured baseline.",
                 "candidate": candidate.name,
                 "intended_use": (
@@ -289,6 +393,15 @@ def export_p3(
                 "data_sha256": file_sha256(data),
                 "codebook_sha256": file_sha256(codebook),
                 "folds_sha256": file_sha256(folds),
+                **(
+                    {
+                        "questionnaire_sha256": file_sha256(questionnaire),
+                        "raw_codebook_sha256": file_sha256(raw_codebook),
+                        "derivation_check": derivation,
+                    }
+                    if questionnaire is not None
+                    else {}
+                ),
                 "training_records": len(train),
                 "holdout_check": {
                     "records": len(holdout_ids),
@@ -327,9 +440,15 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--label-space", required=True)
     parser.add_argument("--out", type=Path, required=True, help="a new folder for the package")
     parser.add_argument("--name", help="the package's name (default: <pipeline>-<label space>)")
+    parser.add_argument(
+        "--questionnaire",
+        type=Path,
+        help="the PHMRC adult questionnaire file (GHDx): the package then takes one file, in its "
+        "layout (D18). Without it (format-twin tests), the user supplies the training layout",
+    )
+    parser.add_argument("--raw-codebook", type=Path, help="the raw-answers file's codebook")
     fusion = parser.add_argument_group("P6.1.3 only")
     fusion.add_argument("--raw-data", type=Path, help="the raw-answers training file")
-    fusion.add_argument("--raw-codebook", type=Path, help="the raw-answers file's codebook")
     fusion.add_argument("--prompt", type=Path, help="P6.2.2's prompt file")
     args = parser.parse_args(list(argv))
     common = {
@@ -340,19 +459,24 @@ def main(argv: Sequence[str]) -> int:
         "label_space": args.label_space,
         "out": args.out,
         "name": args.name or f"{args.pipeline}-{args.label_space}",
+        "questionnaire": args.questionnaire,
+        "raw_codebook": args.raw_codebook,
     }
+    if args.questionnaire and not args.raw_codebook:
+        parser.error("--questionnaire needs --raw-codebook (the answers' questions and types)")
     try:
         if args.pipeline == "P3":
             package = export_p3(**common)
         else:
-            if not (args.raw_data and args.raw_codebook and args.prompt):
-                parser.error("P6.1.3 needs --raw-data, --raw-codebook and --prompt")
+            if not (args.raw_data and args.prompt and args.questionnaire and args.raw_codebook):
+                parser.error(
+                    "P6.1.3 needs --raw-data, --prompt, --questionnaire and --raw-codebook"
+                )
             from va.export_fusion import export_p6_1_3
 
             package = export_p6_1_3(
                 **common,
                 raw_data=args.raw_data,
-                raw_codebook=args.raw_codebook,
                 prompt=args.prompt,
             )
     except (ExportError, PackageError, OSError, ValueError) as exc:

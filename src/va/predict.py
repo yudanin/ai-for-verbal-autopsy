@@ -1,8 +1,9 @@
 """``va predict``: a model package on new records, from the checks to the results folder.
 
-1. The input files are checked against the package (``va/checks.py``). A refused file stops
+1. The user's file(s) are checked against the package (``va/checks.py``). A refused file stops
    everything; excluded records are listed with their reasons.
-2. The accepted records are written into the run folder, in the training layout.
+2. The accepted records are written into the run folder, in the training layout (with an
+   upload, derived from the user's one file, D18).
 3. A package that sends records to a hosted service needs the user's confirmation and their key.
    Without both, nothing is sent and nothing runs.
 4. The components run, each in its own process (``va/worker.py``).

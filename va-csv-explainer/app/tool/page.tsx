@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { PackageSummary, RunState } from "@/lib/tool";
 
@@ -12,17 +12,63 @@ type Check = {
 };
 const CENTS = { batch: 0.02, live: 0.04 }; // per death, estimated from the P6.2.2 run
 
+function title(p: PackageSummary) {
+  return typeof p.card.title === "string" && p.card.title ? p.card.title : p.pipeline;
+}
+
+function templateUrl(p: PackageSummary, file: string) {
+  return `/api/tool/packages/${encodeURIComponent(p.name)}/template/${file}`;
+}
+
+/** **bold** and `code` inside one line of the how-to page. */
+function inline(text: string) {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((part, i) =>
+    part.startsWith("**") ? <strong key={i}>{part.slice(2, -2)}</strong>
+      : part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code>
+        : <Fragment key={i}>{part}</Fragment>);
+}
+
+/** The few Markdown forms how_to_fill_in.md uses: headings, lists, paragraphs. */
+function Markdown({ text }: { text: string }) {
+  const blocks: React.ReactNode[] = [];
+  let list: { ordered: boolean; items: string[] } | null = null;
+  const flush = () => {
+    if (!list) return;
+    const items = list.items.map((item, i) => <li key={i}>{inline(item)}</li>);
+    blocks.push(list.ordered ? <ol key={blocks.length}>{items}</ol> : <ul key={blocks.length}>{items}</ul>);
+    list = null;
+  };
+  for (const line of text.split("\n")) {
+    const bullet = line.match(/^- (.*)/);
+    const numbered = line.match(/^\d+\. (.*)/);
+    if (bullet || numbered) {
+      const ordered = Boolean(numbered);
+      if (list && list.ordered !== ordered) flush();
+      list = list ?? { ordered, items: [] };
+      list.items.push((bullet ?? numbered)![1]);
+      continue;
+    }
+    flush();
+    if (line.startsWith("# ")) blocks.push(<h2 key={blocks.length}>{inline(line.slice(2))}</h2>);
+    else if (line.startsWith("## ")) blocks.push(<h3 key={blocks.length}>{inline(line.slice(3))}</h3>);
+    else if (line.trim()) blocks.push(<p key={blocks.length}>{inline(line)}</p>);
+  }
+  flush();
+  return <>{blocks}</>;
+}
+
 export default function NewRun() {
   const router = useRouter();
   const [packages, setPackages] = useState<Listed[]>([]);
   const [chosen, setChosen] = useState<string>("");
-  const [run, setRun] = useState<RunState | null>(null);
   const [check, setCheck] = useState<Check | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [mode, setMode] = useState<"auto" | "live" | "batch">("auto");
+  const [howTo, setHowTo] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     fetch("/api/tool/packages", { cache: "no-store" })
@@ -40,61 +86,71 @@ export default function NewRun() {
 
   function reset(next?: string) {
     if (next !== undefined) setChosen(next);
-    setRun(null); setCheck(null); setError(""); setConfirm(false);
+    setCheck(null); setError(""); setConfirm(false); setHowTo("");
   }
 
-  async function checkFiles(event: React.FormEvent<HTMLFormElement>) {
+  async function openHowTo() {
+    if (!pkg) return;
+    dialog.current?.showModal();
+    if (howTo) return;
+    try {
+      const response = await fetch(templateUrl(pkg, "how_to_fill_in.md"), { cache: "no-store" });
+      if (!response.ok) throw new Error((await response.json()).error);
+      setHowTo(await response.text());
+    } catch (e) { setHowTo(`The page could not be loaded: ${(e as Error).message}`); }
+  }
+
+  // One button: the files are checked, and if any death passes, the run starts.
+  async function evaluate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!pkg) return;
     setBusy(true); setError(""); setCheck(null);
     try {
       const form = new FormData(event.currentTarget);
       form.set("package", chosen);
       const response = await fetch("/api/tool/runs", { method: "POST", body: form });
-      const value = await response.json();
+      const value: RunState & { error?: string } = await response.json();
       if (!response.ok) throw new Error(value.error);
-      setRun(value);
       const detail = await (await fetch(`/api/tool/runs/${value.id}`, { cache: "no-store" })).json();
       setCheck(detail.check);
-      if (value.error) setError(value.error);
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
-  }
-
-  async function start() {
-    if (!run) return;
-    setBusy(true); setError("");
-    try {
-      const response = await fetch(`/api/tool/runs/${run.id}`, {
+      if (value.status !== "checked" || !detail.check || detail.check.refused) {
+        if (value.error) setError(value.error);
+        setBusy(false);
+        return;
+      }
+      if (!detail.check.accepted) {
+        setError("No death passed the checks, so nothing was run.");
+        setBusy(false);
+        return;
+      }
+      const started = await fetch(`/api/tool/runs/${value.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ confirm, key, mode }),
       });
-      const value = await response.json();
-      if (!response.ok) throw new Error(value.error);
+      const result = await started.json();
+      if (!started.ok) throw new Error(result.error);
       setKey("");
-      router.push(`/tool/runs/${run.id}`);
+      router.push(`/tool/runs/${value.id}`);
     } catch (e) { setError((e as Error).message); setBusy(false); }
   }
 
-  const records = check?.accepted ?? 0;
-  const batch = mode === "batch" || (mode === "auto" && records >= 100);
-  const cost = (records * (batch ? CENTS.batch : CENTS.live)).toFixed(2);
+  const single = pkg?.inputs.length === 1;
+  const needsKey = Boolean(pkg?.sends_records && (!confirm || !key));
 
   return (
     <>
-      <h1>New run</h1>
       <section className="tool-step">
-        <h2>1. Choose a pipeline</h2>
+        <h2>1. Choose the analysis</h2>
         <div className="tool-cards">
           {packages.map(p => p.ok ? (
             <label key={p.name} className={`tool-card ${p.name === chosen ? "chosen" : ""}`}>
               <input type="radio" name="pipeline" checked={p.name === chosen} onChange={() => reset(p.name)} />
-              <strong>{p.pipeline}</strong>
-              <span>{String(p.card.description || p.name)}</span>
-              <span className="muted">
-                {p.sends_records
-                  ? `Needs the internet and your key for ${p.requirements.hosted_service}`
-                  : "Runs offline on this computer, free"}
+              <strong>{title(p)}</strong>
+              <span>
+                {typeof p.card.subtitle === "string" ? p.card.subtitle
+                  : p.sends_records ? `Needs the internet and your key for ${p.requirements.hosted_service}`
+                    : "Runs offline on this computer, free"}
               </span>
             </label>
           ) : (
@@ -102,42 +158,89 @@ export default function NewRun() {
               <strong>Refused package</strong><span className="muted">{p.error}</span>
             </div>
           ))}
-          {!packages.length && !error && <p className="muted">Loading the packages…</p>}
+          {!packages.length && !error && <p className="muted">Loading the analyses…</p>}
         </div>
       </section>
 
       {pkg && (
         <section className="tool-step">
           <h2>2. Fill in the template</h2>
-          <p>
-            {pkg.inputs.length === 1 ? "This pipeline needs one file" : `This pipeline needs ${pkg.inputs.length} files`},
-            {" "}in the exact layout of the files the model was trained on. Download the templates,
-            fill one row per death, and save as CSV UTF-8 (comma delimited).
-          </p>
-          <ul className="tool-downloads">
-            {pkg.inputs.map(input => (
-              <li key={input.id}>
-                <a href={`/api/tool/packages/${encodeURIComponent(pkg.name)}/template/${input.template}`}>{input.template}</a>
-                {" "}({input.columns} columns) and{" "}
-                <a href={`/api/tool/packages/${encodeURIComponent(pkg.name)}/template/${input.template.replace(".csv", "_dictionary.csv")}`}>its dictionary</a>
-              </li>
-            ))}
-            <li><a href={`/api/tool/packages/${encodeURIComponent(pkg.name)}/template/how_to_fill_in.md`}>How to fill it in</a></li>
-          </ul>
+          {single ? (
+            <>
+              <p>
+                <a href={templateUrl(pkg, pkg.inputs[0].template)}>Download the template</a>, fill one
+                row per death, and save as CSV UTF-8 (comma delimited).
+              </p>
+              <p>
+                Download data dictionary (codebook){" "}
+                <a href={templateUrl(pkg, pkg.inputs[0].template.replace(".csv", "_dictionary.csv"))}>here</a>.
+              </p>
+            </>
+          ) : (
+            <>
+              <p>Download the templates, fill one row per death, and save each as CSV UTF-8 (comma delimited).</p>
+              <ul className="tool-downloads">
+                {pkg.inputs.map(input => (
+                  <li key={input.id}>
+                    <a href={templateUrl(pkg, input.template)}>{input.template}</a> and its data
+                    dictionary (codebook){" "}
+                    <a href={templateUrl(pkg, input.template.replace(".csv", "_dictionary.csv"))}>here</a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p><button type="button" className="tool-linkbutton" onClick={openHowTo}>How to fill it in</button></p>
         </section>
       )}
 
       {pkg && (
-        <form className="tool-step" onSubmit={checkFiles} onChange={() => { if (run) { setRun(null); setCheck(null); } }}>
-          <h2>3. Upload and check</h2>
-          {pkg.inputs.map(input => (
-            <label key={input.id} className="tool-file">
-              <span>{input.id === "main" ? "Main file" : "Raw-answers file"} ({input.template})</span>
-              <input type="file" name={input.id} accept=".csv,text/csv" required />
-            </label>
-          ))}
-          <button type="submit" disabled={busy}>{busy && !run ? "Checking…" : "Check the files"}</button>
-          <p className="muted">Nothing is predicted or sent anywhere until you start the run below.</p>
+        <form className="tool-step" onSubmit={evaluate} onChange={() => setCheck(null)}>
+          <h2>3. Upload and estimate the cause of death</h2>
+          <div className="tool-upload">
+            <div className="tool-upload-fields">
+              {pkg.inputs.map(input => (
+                <label key={input.id} className="tool-file">
+                  {!single && <span>{input.template}</span>}
+                  <input type="file" name={input.id} accept=".csv,text/csv" required />
+                </label>
+              ))}
+              {pkg.sends_records && (
+                <div className="tool-hosted">
+                  <p>
+                    Each death (the questionnaire answers and the narrative) is sent to{" "}
+                    <strong>{pkg.requirements.hosted_service}</strong>. About {CENTS.batch * 100} cents a
+                    death in batch mode (half price; answers can take up to a day, usually within an
+                    hour), {CENTS.live * 100} cents live.
+                  </p>
+                  <label className="tool-row">
+                    <span>Mode</span>
+                    <select value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
+                      <option value="auto">Automatic (batch from 100 deaths)</option>
+                      <option value="live">Live</option>
+                      <option value="batch">Batch</option>
+                    </select>
+                  </label>
+                  <label className="tool-row">
+                    <span>Your key</span>
+                    <input type="password" value={key} onChange={e => setKey(e.target.value)} autoComplete="off" placeholder="sk-ant-…" />
+                  </label>
+                  <p className="muted">The key is used for this run only and is never saved.</p>
+                  <label className="tool-confirm">
+                    <input type="checkbox" checked={confirm} onChange={e => setConfirm(e.target.checked)} />
+                    I confirm that these records may be sent to {pkg.requirements.hosted_service}.
+                  </label>
+                </div>
+              )}
+              <p className="muted">
+                The file is checked first. If it is refused, nothing runs and the report below says
+                what to fix.
+              </p>
+            </div>
+            <button type="submit" className="tool-go" disabled={busy || needsKey}>
+              {busy ? "Working…" : "Run evaluation"}
+            </button>
+          </div>
         </form>
       )}
 
@@ -146,60 +249,34 @@ export default function NewRun() {
           <h2>Check report</h2>
           {check.files.map(f => (
             <div key={f.input_id}>
-              <p><strong>{f.input_id}</strong>: {f.rows} records, {f.refused.length ? "refused" : "read"}</p>
+              <p>{f.rows} records, {f.refused.length ? "refused" : "read"}</p>
               {f.refused.length > 0 && <ul className="tool-bad">{f.refused.map(r => <li key={r}>{r}</li>)}</ul>}
             </div>
           ))}
           {!check.refused && (
             <>
-              <p><strong>{check.accepted}</strong> records will be predicted, <strong>{check.excluded}</strong> excluded.</p>
+              <p><strong>{check.accepted}</strong> deaths go on, <strong>{check.excluded}</strong> excluded.</p>
               {Object.keys(check.reasons).length > 0 && (
-                <table className="tool-table"><thead><tr><th>Reason</th><th>Records</th></tr></thead>
+                <table className="tool-table"><thead><tr><th>Reason</th><th>Deaths</th></tr></thead>
                   <tbody>{Object.entries(check.reasons).map(([r, n]) => <tr key={r}><td>{r}</td><td className="num">{n}</td></tr>)}</tbody>
                 </table>
               )}
             </>
           )}
-          {check.refused && <p className="tool-bad">Nothing will run. Fix the file and check again.</p>}
-        </section>
-      )}
-
-      {run && check && !check.refused && run.status === "checked" && pkg && (
-        <section className="tool-step">
-          <h2>4. Run</h2>
-          {pkg.sends_records && (
-            <div className="tool-hosted">
-              <p>
-                This pipeline sends each of the {records} records (the questionnaire answers and the
-                narrative) to <strong>{pkg.requirements.hosted_service}</strong>. Estimated cost about
-                ${cost} ({batch ? "batch: half price, answers can take up to a day, usually within an hour" : "live: answers as they come"}).
-              </p>
-              <label className="tool-row">
-                <span>Mode</span>
-                <select value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
-                  <option value="auto">Automatic (batch from 100 records)</option>
-                  <option value="live">Live</option>
-                  <option value="batch">Batch</option>
-                </select>
-              </label>
-              <label className="tool-row">
-                <span>Your key</span>
-                <input type="password" value={key} onChange={e => setKey(e.target.value)} autoComplete="off" placeholder="sk-ant-…" />
-              </label>
-              <p className="muted">The key is used for this run only and is never saved.</p>
-              <label className="tool-confirm">
-                <input type="checkbox" checked={confirm} onChange={e => setConfirm(e.target.checked)} />
-                I confirm that these records may be sent to {pkg.requirements.hosted_service}.
-              </label>
-            </div>
-          )}
-          <button onClick={start} disabled={busy || (pkg.sends_records && (!confirm || !key))}>
-            {busy ? "Starting…" : `Run ${pkg.pipeline} on ${records} records`}
-          </button>
+          {check.refused && <p className="tool-bad">Nothing was run. Fix the file and run again.</p>}
         </section>
       )}
 
       {error && <p className="tool-bad" role="alert">{error}</p>}
+
+      <dialog ref={dialog} className="tool-modal" onClick={e => { if (e.target === dialog.current) dialog.current?.close(); }}>
+        <div className="tool-modal-bar">
+          <button type="button" onClick={() => dialog.current?.close()}>Close</button>
+        </div>
+        <div className="tool-modal-body">
+          {howTo ? <Markdown text={howTo} /> : <p className="muted">Loading…</p>}
+        </div>
+      </dialog>
     </>
   );
 }

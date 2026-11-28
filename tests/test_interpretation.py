@@ -115,3 +115,14 @@ def test_a_run_writes_the_interpretation_and_a_self_contained_report(tmp_path):
     page = (run / "report.html").read_text()
     assert "<script" not in page and "http" not in page.replace("http-equiv", "")
     assert "Records in the file" in page and "Each death" in page
+
+
+def test_the_report_names_each_part_as_the_card_does_else_by_its_id():
+    from types import SimpleNamespace
+
+    from va.report_html import part_name
+
+    named = SimpleNamespace(card={"part_names": {"p3": "Questionnaire model"}})
+    assert part_name(named, "p3") == "Questionnaire model"
+    assert part_name(named, "p4_1") == "p4_1"
+    assert part_name(SimpleNamespace(card={}), "p3") == "p3"

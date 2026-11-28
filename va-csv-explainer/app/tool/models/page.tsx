@@ -45,7 +45,7 @@ export default function Models() {
       <p className="muted">Each pipeline is a model package: a folder the tool checks in full (every file's hash, the label space, the input layout, the library versions) before it lists it.</p>
       {packages.map(p => p.ok ? (
         <section key={p.folder} className="tool-step">
-          <h2>{p.pipeline} <span className="muted">({p.name}, {p.source})</span></h2>
+          <h2>{typeof p.card.title === "string" ? p.card.title : p.pipeline} <span className="muted">({p.pipeline}, {p.name}, {p.source})</span></h2>
           <p>{String(p.card.description || "")}</p>
           <table className="tool-table"><tbody>
             <tr><th>Label space</th><td>{p.label_space} ({p.causes} causes)</td></tr>

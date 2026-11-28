@@ -67,13 +67,15 @@ def write_report(
     interpretation: Mapping[str, Mapping[str, Any]],
 ) -> None:
     counts = manifest["records"]
+    title = package.card.get("title")
+    name = title if isinstance(title, str) and title else package.pipeline
     assigned = Counter(r["assigned_cause"] for r in rows if r["status"] == "assigned")
     parts = [
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>",
         "<meta name='viewport' content='width=device-width, initial-scale=1'>",
-        f"<title>VA results: {_e(package.pipeline)}</title>",
+        f"<title>VA results: {_e(name)}</title>",
         f"<style>{STYLE}</style></head><body><main>",
-        f"<h1>Verbal autopsy results: {_e(package.pipeline)}</h1>",
+        f"<h1>Verbal autopsy results: {_e(name)} analysis</h1>",
         f"<p class='muted'>Package {_e(package.name)}, run {_e(manifest['started_at'])}. "
         "For surveillance and research; not the certification of an individual death.</p>",
         "<h2>Summary</h2><table>",
@@ -123,6 +125,13 @@ def write_report(
         handle.write("\n".join(parts))
 
 
+def part_name(package: Package, part: str) -> str:
+    """The plain name the package's card gives a part ("Questionnaire model"), else its id."""
+    names = package.card.get("part_names")
+    name = names.get(part) if isinstance(names, Mapping) else None
+    return name if isinstance(name, str) and name else part
+
+
 def _interpretation(package: Package, parts: Mapping[str, Any]) -> list[str]:
     out = []
     pieces = [(c, parts[c.id]) for c in package.components if c.id in parts]
@@ -131,7 +140,8 @@ def _interpretation(package: Package, parts: Mapping[str, Any]) -> list[str]:
         out.append(
             "<p><strong>Each part's own top cause:</strong> "
             + "; ".join(
-                f"{_e(c.id)}: {_e(p['top_cause'])} ({p['probability']:.2f})" for c, p in tops
+                f"{_e(part_name(package, c.id))}: {_e(p['top_cause'])} ({p['probability']:.2f})"
+                for c, p in tops
             )
             + "</p>"
         )
@@ -143,8 +153,8 @@ def _interpretation(package: Package, parts: Mapping[str, Any]) -> list[str]:
                 "</strong> (log-odds; positive favours this cause):</p><table>"
             )
             out += [
-                f"<tr><td>{_e(name)}</td><td class='num'>{value:+.2f}</td></tr>"
-                for name, value in split["parts"].items()
+                f"<tr><td>{_e(part_name(package, part))}</td><td class='num'>{value:+.2f}</td></tr>"
+                for part, value in split["parts"].items()
             ]
             out.append(
                 "<tr><td class='muted'>constant</td>"
@@ -152,20 +162,21 @@ def _interpretation(package: Package, parts: Mapping[str, Any]) -> list[str]:
             )
         if p.get("questions"):
             out.append(
-                "<p><strong>Questions that raised P3's score for this cause most:</strong></p><ul>"
+                "<p><strong>Questions that raised this cause's score most</strong> "
+                f"({_e(part_name(package, c.id))}):</p><ul>"
             )
             out += [f"<li>{_e(q['text'])} ({q['contribution']:+.3f})</li>" for q in p["questions"]]
             out.append("</ul>")
         if p.get("sentences"):
             out.append(
-                "<p><strong>Narrative sentences whose removal lowers P4.1's probability most:"
-                "</strong></p><ul>"
+                "<p><strong>Narrative sentences whose removal lowers this cause's probability "
+                f"most</strong> ({_e(part_name(package, c.id))}):</p><ul>"
             )
             out += [f"<li>{_e(s['sentence'])} (-{s['drop']:.3f})</li>" for s in p["sentences"]]
             out.append("</ul>")
         if p.get("stated_reason"):
             out.append(
-                f"<p><strong>{_e(c.id)}'s stated reason</strong> (what the model said, not how it "
-                f"decided): {_e(p['stated_reason'])}</p>"
+                f"<p><strong>{_e(part_name(package, c.id))}'s stated reason</strong> (what the "
+                f"model said, not how it decided): {_e(p['stated_reason'])}</p>"
             )
     return out

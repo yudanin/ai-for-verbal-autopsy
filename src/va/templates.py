@@ -1,6 +1,7 @@
 """Templates for a model package's input files, written from the package itself.
 
-For each input file the package declares, the user gets:
+For each file the user supplies (a package's one upload file, or else each input file), the user
+gets:
 
 * ``<template>.csv``: the header only, the exact layout of the training file. No records.
 * ``<template stem>_dictionary.csv``: one row per column, in the header's order: its position,
@@ -52,11 +53,13 @@ def what_to_enter(column: Column) -> str:
     if column.type == "number":
         unit = f" {column.unit}" if column.unit else ""
         if column.range is None:
-            text = "A number" + (f", in {column.unit}" if column.unit else "") + "."
+            text = "A number" + (f", in {column.unit}" if column.unit else "")
         else:
             low, high = (_number(v) for v in column.range)
-            text = f"A number from {low} to {high}{unit}."
-        return text + (" Or leave blank." if column.blank else "")
+            text = f"A number from {low} to {high}{unit}"
+        if column.allowed:
+            text += ", or " + " or ".join(column.allowed)
+        return text + "." + (" Or leave blank." if column.blank else "")
     if not column.read:
         return "Any value, or blank: the model does not read this column."
     return "Free text." + (" Or leave blank." if column.blank else "")
@@ -92,11 +95,15 @@ def dictionary_name(item: InputFile) -> str:
 
 def how_to_fill_in(package: Package) -> str:
     """The one-page guide to the package's input files, in Markdown."""
-    files = package.inputs
+    files = package.user_files
+    title = package.card.get("title")
+    name = title if isinstance(title, str) and title else package.pipeline
     lines = [
-        f"# How to fill in the input for {package.pipeline} ({package.name})",
+        f"# How to fill in the template: {name} analysis",
         "",
-        f"This pipeline needs {len(files)} file{'s' if len(files) > 1 else ''}:",
+        "One file, filled in and uploaded:"
+        if len(files) == 1
+        else f"{len(files)} files, filled in and uploaded together:",
         "",
     ]
     for item in files:
@@ -108,7 +115,12 @@ def how_to_fill_in(package: Package) -> str:
         "",
         "## Rules",
         "",
-        "1. One row per death, below the header.",
+        "1. One row per death, below the header."
+        + (
+            " The tool builds the files the models were trained on from this one file."
+            if package.upload is not None
+            else ""
+        ),
         "2. Keep the header exactly as it is: the same column names, in the same order. Do not "
         "add, remove, rename or move a column. A file whose header differs is refused.",
         "3. Fill each cell as the dictionary's `what_to_enter` says. A record with a value the "
@@ -129,7 +141,9 @@ def how_to_fill_in(package: Package) -> str:
         "'CSV UTF-8 (Comma delimited)'. Some regional settings save with semicolons; such a file "
         "is refused.",
         "",
-        "Before anything runs, the tool checks the files and shows what it refused and why.",
+        "Before anything runs, the tool checks the file and shows what it refused and why."
+        if len(files) == 1
+        else "Before anything runs, the tool checks the files and shows what it refused and why.",
         "",
     ]
     return "\n".join(lines)
@@ -139,7 +153,7 @@ def write_templates(package: Package, out: Path) -> list[Path]:
     """Write every template file for ``package`` into ``out``; never over an existing file."""
     out.mkdir(parents=True, exist_ok=True)
     contents: list[tuple[str, str]] = []
-    for item in package.inputs:
+    for item in package.user_files:
         contents.append((item.template, header_csv(item)))
         contents.append((dictionary_name(item), dictionary_csv(item)))
     contents.append((HOW_TO, how_to_fill_in(package)))

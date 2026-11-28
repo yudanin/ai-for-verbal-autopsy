@@ -41,10 +41,12 @@ export type PackageSummary = {
   abstention: { rule: string; threshold: number };
   requirements: { internet: boolean; hosted_service?: string; gpu: boolean; memory_gb?: number };
   sends_records: boolean; card: Record<string, unknown>; checks: Record<string, unknown>;
+  manifest_sha256: string; derive: string | null;
   folder: string; source: "built-in" | "added";
 };
 export type RunState = {
-  id: string; package: string; pipeline: string; createdAt: string; finishedAt?: string;
+  id: string; package: string; pipeline: string; title?: string; partNames?: Record<string, string>;
+  createdAt: string; finishedAt?: string;
   status: "refused" | "checked" | "running" | "succeeded" | "failed";
   files: Record<string, string>; sendsRecords: boolean; error?: string;
   mode?: "live" | "batch" | "auto";
@@ -136,9 +138,25 @@ export async function packageByName(name: string): Promise<PackageSummary> {
   return match;
 }
 
+/** The short name a package's card gives ("Standard"), else its pipeline id. */
+export function displayName(summary: PackageSummary) {
+  return typeof summary.card.title === "string" && summary.card.title ? summary.card.title : summary.pipeline;
+}
+
+/** The plain names a package's card gives its parts ({ p3: "Questionnaire model" }). */
+export function partNames(summary: PackageSummary): Record<string, string> {
+  const names = summary.card.part_names;
+  if (!names || typeof names !== "object") return {};
+  return Object.fromEntries(Object.entries(names).filter(([, v]) => typeof v === "string" && v));
+}
+
 export async function templateFile(name: string, file: string) {
   const summary = await packageByName(name);
-  const folder = path.join(dirs.templates, summary.name.replace(/[^A-Za-z0-9._-]/g, "_"));
+  // One folder per manifest, so a re-exported package never serves its old templates.
+  const folder = path.join(
+    dirs.templates,
+    `${summary.name.replace(/[^A-Za-z0-9._-]/g, "_")}-${summary.manifest_sha256.slice(0, 16)}`,
+  );
   try { await stat(path.join(folder, "how_to_fill_in.md")); }
   catch {
     await rm(folder, { recursive: true, force: true });
@@ -234,7 +252,9 @@ export async function createRun(form: FormData) {
   }
   args.push("--report", path.join(folder, "check_report.json"));
   const state: RunState = {
-    id, package: summary.name, pipeline: summary.pipeline, createdAt: new Date().toISOString(),
+    id, package: summary.name, pipeline: summary.pipeline, title: displayName(summary),
+    partNames: partNames(summary),
+    createdAt: new Date().toISOString(),
     status: "checked", files, sendsRecords: summary.sends_records,
   };
   const result = await runVa(args, 300_000);

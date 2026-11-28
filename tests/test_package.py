@@ -275,7 +275,7 @@ def test_an_adapter_can_refuse_its_component(tmp_path):
     [
         (Column("x", "category"), "lists its allowed values"),
         (Column("x", "constant", allowed=("a", "b")), "exactly one allowed value"),
-        (Column("x", "text", allowed=("a",)), "only category and constant"),
+        (Column("x", "text", allowed=("a",)), "only category, constant and number"),
         (Column("x", "category", allowed=("a",), range=(0.0, 1.0)), "only number columns"),
         (Column("x", "number", range=(2.0, 1.0)), "low <= high"),
         (Column("x", "label", read=True), "never read"),

@@ -1,9 +1,12 @@
-# Model card: P3 (package `P3-phmrc_adult_gs34`)
+# Model card: Standard, P3 (package `P3-phmrc_adult_gs34`)
 
 **What it is.** A classifier on the coded verbal autopsy questionnaire: XGBoost (candidate
 `xgboost-15`), chosen by random search among four families on the outer folds. It reads the 166
 yes/no/don't-know questions (openVA's PHMRC conversion), sex and age band. It does not read the
 narrative, the site or the year.
+
+**Input.** One file: the PHMRC adult questionnaire as collected (169 columns). The tool builds
+the coded questions from it with openVA 1.2.0's PHMRC conversion, as the training file was built.
 
 **Output.** A probability for each of 34 causes (`phmrc_adult_gs34`); the top cause, or
 "Undetermined" when the top probability is below 0.4. A death that answered no question gets the
@@ -29,9 +32,13 @@ CSMF accuracy over 500 random cause mixes. Source: the final report, Table 3.
 causes): +6.7 (+1.5 to +12.0). Older deaths are referred more often. Source:
 `docs/subgroups-sex-age.md`.
 
-**Release check.** The package's model is the stored run's final model, refitted exactly
-(`va model export P3`): it reproduces the stored holdout predictions with largest difference 0 and
-the same top cause for all 1,131 holdout deaths.
+**Release check** (`va model export P3`).
+
+1. The tool's conversion of the one file rebuilds the training file exactly: 0 of 1,020,448 cells
+   differ, for all 5,798 records.
+2. The package's model is the stored run's final model, refitted exactly: it reproduces the stored
+   holdout predictions with largest difference 0 and the same top cause for all 1,131 holdout
+   deaths.
 
 **Intended use.** Mortality surveillance and research on adult verbal autopsies in the PHMRC
 format. Not for certifying an individual death, clinical decisions, or legal purposes.

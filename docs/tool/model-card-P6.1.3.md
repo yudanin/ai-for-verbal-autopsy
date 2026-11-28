@@ -1,4 +1,4 @@
-# Model card: P6.1.3 (package `P6.1.3-phmrc_adult_gs34`)
+# Model card: Enhanced, P6.1.3 (package `P6.1.3-phmrc_adult_gs34`)
 
 **What it is.** Learned fusion of three models, combined by a penalised multinomial regression
 (combiner `logistic-00`):
@@ -8,6 +8,10 @@
 | P3 | the coded questionnaire, sex, age band | XGBoost (`xgboost-15`) |
 | P4.1 | the narrative | e5-large-v2 embeddings (frozen; revision `f169b11`), with a regression classifier (`logistic-04`) |
 | P6.2.2 | the questionnaire as the family answered it, the narrative, age, sex, site | Claude Opus 5.5 (adaptive thinking, high effort), prompt `p6_2_v2`, verbalisation rule R3 |
+
+**Input.** One file: the PHMRC adult questionnaire as collected (169 columns). The tool builds
+both files the parts were trained on from it: the coded questions (openVA 1.2.0's PHMRC
+conversion) for P3, and the raw answers for P6.2.2.
 
 **Output.** A probability for each of 34 causes; the top cause, or "Undetermined" below 0.4. A
 death whose Claude call failed gets no result and the service's error (no fallback).
@@ -33,14 +37,17 @@ Against P3 on the outer folds: agreement +10.2 points (+8.6 to +11.7), CSMF accu
 −2.1). Ages 15–29 minus 50+ at one cause mix: +5.3 (−0.1 to +10.6). Source:
 `docs/subgroups-sex-age.md`.
 
-**Release check.** Two parts (`va model export P6.1.3`):
+**Release check** (`va model export P6.1.3`):
 
-1. P3, P4.1 and the combiner, refitted as the final models were, reproduce their stored holdout
+1. The tool's conversion of the one file rebuilds both training files exactly: 0 of 1,020,448
+   cells (coded file) and 0 of 945,074 (raw answers) differ, for all 5,798 records.
+2. P3, P4.1 and the combiner, refitted as the final models were, reproduce their stored holdout
    predictions exactly (largest difference 0, no top cause changed). P6.2.2's prompt, schema and
    rule are the run's (hashes rebuilt from the package's files).
-2. End to end, the 1,131 holdout deaths through the package with the live e5 model and Claude's
-   stored answers (no call made): largest probability difference 4.5e-7, no top cause changed.
-   e5 gives slightly different last bits when batches differ, hence a tolerance here.
+3. End to end, the holdout deaths as a user's one file, through the input checks, the conversion,
+   the live e5 model and Claude's stored answers (no call made): 1,122 pass the checks (9 have a
+   value no training death had, D11), largest probability difference 9.2e-7, no top cause
+   changed. e5 gives slightly different last bits when batches differ, hence a tolerance here.
 
 **Intended use.** Mortality surveillance and research on adult PHMRC-format verbal autopsies whose
 owner allows sending records to Anthropic. Not for certifying an individual death.
