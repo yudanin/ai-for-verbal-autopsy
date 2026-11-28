@@ -55,6 +55,13 @@ def library_versions() -> dict[str, str]:
     return found
 
 
+def _releases(versions: dict[str, str]) -> dict[str, str]:
+    """The versions without a local build label: PyTorch's CPU-only build of 2.14.0 calls itself
+    ``2.14.0+cpu``, the same release as ``2.14.0``. The end-to-end check measures any difference
+    the build makes to the vectors."""
+    return {name: str(value).split("+", 1)[0] for name, value in versions.items()}
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -119,7 +126,7 @@ def check(package: Package, component: Component) -> None:
         raise _fail(component, f"the weights must be exactly the files {list(MODEL_FILES)}")
     if not all(isinstance(v, str) and len(v) == 64 for v in files.values()):
         raise _fail(component, "every weights file needs a SHA-256")
-    if s["versions"] != library_versions():
+    if _releases(s["versions"]) != _releases(library_versions()):
         raise _fail(
             component,
             f"made with {s['versions']}; this tool has {library_versions()}. The vectors depend "

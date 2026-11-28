@@ -64,6 +64,16 @@ def test_the_component_pins_the_spec_the_file_hashes_and_the_library_versions(sn
     assert set(s["versions"]) == {"torch", "transformers", "sentence-transformers"}
 
 
+def test_a_cpu_build_label_is_the_same_release(snapshot, tmp_path, monkeypatch):
+    component = _component(snapshot)
+    installed = {
+        **embedder.library_versions(),
+        "torch": embedder.library_versions()["torch"] + "+cpu",
+    }
+    monkeypatch.setattr(embedder, "library_versions", lambda: installed)
+    _package(tmp_path, component)  # loads: 2.14.0+cpu is the release 2.14.0
+
+
 def test_a_package_with_the_embedder_loads(snapshot, tmp_path):
     package = _package(tmp_path, _component(snapshot))
     assert load_package(package.folder).component("p4_1_embedder").kind == "embedder"
