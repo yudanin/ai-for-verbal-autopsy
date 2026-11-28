@@ -85,6 +85,7 @@ def predict_run(
         api_key=api_key,
         batch=batch,
         cache=cache,
+        explain=True,
         progress=progress,
     )
     errors: dict[str, str] = {}
@@ -100,6 +101,9 @@ def predict_run(
         final["probs"],
         errors,
     )
+    interpretation = collect_interpretation(package, out / "work")
+    (out / "interpretation.json").write_text(json.dumps(interpretation, indent=2), "utf-8")
+    write_interpretation_csv(out / "interpretation.csv", package, rows, interpretation)
     counts = {
         "checked": report.files[0].rows,
         "excluded": len(report.excluded),
@@ -124,7 +128,69 @@ def predict_run(
         "finished_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2), "utf-8")
+    from va.report_html import write_report
+
+    write_report(out / "report.html", package, manifest, report, rows, interpretation)
     return manifest
+
+
+def collect_interpretation(package: Package, work: Path) -> dict[str, dict[str, Any]]:
+    """Record id → component id → that component's explanation (``<id>.explain.json``)."""
+    merged: dict[str, dict[str, Any]] = {}
+    for component in package.components:
+        path = work / f"{component.id}.explain.json"
+        if not path.exists():
+            continue
+        for rid, part in json.loads(path.read_text("utf-8")).items():
+            merged.setdefault(rid, {})[component.id] = part
+    return merged
+
+
+def write_interpretation_csv(
+    path: Path,
+    package: Package,
+    rows: Sequence[Mapping[str, Any]],
+    interpretation: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """One row per record: each component's top cause, the combiner's split, P3's questions,
+    P4.1's sentences and the hosted model's stated reason, flattened for a spreadsheet."""
+    components = [c for c in package.components if c.kind != "embedder"]
+    fields = ["sid", "status", "assigned_cause"]
+    for c in components:
+        fields += [f"{c.id}_top_cause", f"{c.id}_probability"]
+    final = package.component(package.final)
+    if final.kind == "combiner":
+        fields += [f"split_{used}" for used in final.uses] + ["split_constant", "split_against"]
+    fields += ["questions", "sentences", "stated_reason"]
+    with path.open("x", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, lineterminator="\n")
+        writer.writeheader()
+        for row in rows:
+            rid = row["sid"]
+            parts = interpretation.get(rid, {})
+            entry: dict[str, Any] = {k: row[k] for k in ("sid", "status", "assigned_cause")}
+            for c in components:
+                part = parts.get(c.id, {})
+                entry[f"{c.id}_top_cause"] = part.get("top_cause", "")
+                entry[f"{c.id}_probability"] = part.get("probability", "")
+                if "questions" in part:
+                    entry["questions"] = "; ".join(
+                        f"{q['text']} ({q['contribution']:+.3f})" for q in part["questions"]
+                    )
+                if "sentences" in part:
+                    entry["sentences"] = " | ".join(
+                        f"{s['sentence']} (-{s['drop']:.3f})" for s in part["sentences"]
+                    )
+                if "stated_reason" in part:
+                    entry["stated_reason"] = part["stated_reason"]
+                if "split" in part and "parts" in part["split"]:
+                    split = part["split"]
+                    for name, value in split["parts"].items():
+                        entry[f"split_{name}"] = round(value, 4)
+                    if "constant" in split:
+                        entry["split_constant"] = round(split["constant"], 4)
+                        entry["split_against"] = split.get("against", "")
+            writer.writerow(entry)
 
 
 def _read_json(path: Path) -> Any:

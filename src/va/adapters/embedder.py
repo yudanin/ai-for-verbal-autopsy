@@ -214,6 +214,32 @@ class Embeddings:
     vectors: np.ndarray
 
 
+def encoder(component: Component, *, cache: Path | None = None):
+    """A function from texts to vectors, with the checked local model and the pinned settings."""
+    folder = ensure_weights(component, cache=cache)
+    spec = _spec(component)
+    try:
+        from sentence_transformers import SentenceTransformer
+    except ImportError as exc:
+        raise _fail(component, "sentence-transformers and torch are needed") from exc
+    model = SentenceTransformer(str(folder), device=spec.device, local_files_only=True)
+    model.max_seq_length = spec.max_seq_length
+
+    def encode(texts, batch_size: int = 16) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, spec.dimension), dtype=np.float32)
+        vectors = model.encode(
+            [spec.prefix + text for text in texts],
+            batch_size=batch_size,
+            normalize_embeddings=spec.normalize,
+            convert_to_numpy=True,
+            show_progress_bar=False,
+        )
+        return np.asarray(vectors, dtype=np.float32)
+
+    return encode
+
+
 def embed(
     package: Package,
     component: Component,

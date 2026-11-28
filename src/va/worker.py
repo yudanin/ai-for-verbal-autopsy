@@ -60,6 +60,9 @@ def run_component(task: Mapping[str, Any]) -> None:
     package = load_package(task["package"])
     component = package.component(task["component"])
     run = Path(task["run"])
+    if task.get("explain"):
+        explain_component(package, component, run, task)
+        return
     out = run / f"{component.id}.npz"
     inputs = {k: Path(v) for k, v in task["inputs"].items()}
     if component.kind == "embedder":
@@ -123,6 +126,110 @@ def run_component(task: Mapping[str, Any]) -> None:
         raise WorkerError(f"{component.id}: no worker for kind {component.kind!r}")
 
 
+def explain_component(package: Package, component: Any, run: Path, task: Mapping[str, Any]) -> None:
+    """Explain the pipeline's top cause for each record, as this component saw it (§6).
+
+    Writes ``<id>.explain.json``: record id → this component's own top cause and probability,
+    and its part of the explanation.
+    """
+    from va import interpretation as interp
+
+    causes = package.label_space.causes
+    final = load_output(run / f"{package.final}.npz")
+    ids = [str(r) for r in final["record_ids"]]
+    targets = {
+        r: int(np.argmax(row))
+        for r, row in zip(ids, final["probs"], strict=True)
+        if not np.isnan(row).any()
+    }
+    own = load_output(run / f"{component.id}.npz")
+    out: dict[str, dict[str, Any]] = {}
+    if "probs" in own:
+        for r, row in zip(own["record_ids"], own["probs"], strict=True):
+            if not np.isnan(row).any():
+                j = int(np.argmax(row))
+                out[str(r)] = {"top_cause": causes[j], "probability": round(float(row[j]), 4)}
+    inputs = {k: Path(v) for k, v in task["inputs"].items()}
+    if component.kind == "classifier" and component.settings["features"] == "answers":
+        from va.adapters import classifier
+        from va.features import encode_answers
+
+        arm = classifier.load(package, component)
+        dataset = _dataset(package, inputs["main"])
+        matrix = encode_answers(dataset)
+        rows = [i for i, r in enumerate(dataset.record_ids) if r in targets]
+        if rows and arm.model.estimator is not None and arm.model.candidate.family == "xgboost":
+            text = {c.name: c.question for c in package.input("main").columns}
+            names = [n for n, k in zip(arm.columns, arm.keep, strict=True) if k]
+            found = interp.p3_questions(
+                arm.model.estimator,
+                arm.model,
+                matrix.values[rows][:, arm.keep],
+                names,
+                causes,
+                [targets[dataset.record_ids[i]] for i in rows],
+                text,
+            )
+            for i, questions in zip(rows, found, strict=True):
+                out.setdefault(dataset.record_ids[i], {})["questions"] = questions
+    elif component.kind == "classifier":
+        from va.adapters import classifier, embedder
+
+        source = package.component(component.uses[0])
+        cache = Path(task["cache"]) if task.get("cache") else None
+        # skops first: its trusted-type check walks every loaded module, and once transformers
+        # is imported that walk triggers one of its lazy imports, which fails.
+        model = classifier.load_estimator(package, component)
+        encode = embedder.encoder(source, cache=cache)
+        dataset = _dataset(package, inputs["main"])
+        narratives = dict(zip(dataset.record_ids, dataset.narratives(), strict=True))
+        probs = {str(r): row for r, row in zip(own["record_ids"], own["probs"], strict=True)}
+        chosen = [r for r in ids if r in targets and narratives.get(r)]
+        for r in chosen:
+            parts = interp.sentences(narratives[r])
+            if len(parts) < 2:
+                continue
+            variants = [" ".join(parts[:k] + parts[k + 1 :]) for k in range(len(parts))]
+            shortened = model.predict_proba(encode(variants))[:, targets[r]]
+            lookup = dict(zip(variants, shortened, strict=True))
+            found = interp.narrative_sentences(
+                [narratives[r]],
+                lambda i, text, lookup=lookup: lookup[text],
+                [float(probs[r][targets[r]])],
+            )
+            out.setdefault(r, {})["sentences"] = found[0]
+    elif component.kind == "combiner":
+        from va.adapters.classifier import load_estimator
+
+        soft = component.settings["combiner"] == "soft-vote"
+        model = None if soft else load_estimator(package, component)
+        parts = [load_output(run / f"{used}.npz") for used in component.uses]
+        for i, r in enumerate(ids):
+            if r not in targets:
+                continue
+            row = final["probs"][i]
+            second = int(np.argsort(-row, kind="stable")[1])
+            split = interp.combiner_split(
+                model,
+                soft,
+                [p["probs"][i] for p in parts],
+                list(component.uses),
+                causes,
+                targets[r],
+                second,
+            )
+            if split is not None:
+                out.setdefault(r, {})["split"] = split
+    elif component.kind == "hosted-prompt":
+        answers = json.loads((run / f"{component.id}.answers.json").read_text("utf-8"))
+        for r, answer in answers.items():
+            reason = interp.stated_reason(answer)
+            if reason:
+                out.setdefault(r, {})["stated_reason"] = reason
+    with (run / f"{component.id}.explain.json").open("x", encoding="utf-8") as handle:
+        json.dump(out, handle, indent=2)
+
+
 def run_pipeline(
     package: Package,
     inputs: Mapping[str, Path],
@@ -132,6 +239,7 @@ def run_pipeline(
     batch: bool | None = None,
     cache: Path | None = None,
     substitutes: Mapping[str, Path] | None = None,
+    explain: bool = False,
     progress: Callable[[str], None] = lambda line: None,
 ) -> dict[str, np.ndarray]:
     """Every component of ``package``, in order, each in its own process; the final output.
@@ -142,13 +250,19 @@ def run_pipeline(
     run = refuse_inside_repository(run, "A run's intermediate results")
     run.mkdir(parents=True, exist_ok=True)
     substitutes = dict(substitutes or {})
-    for component in package.components:
+    passes = [(c, False) for c in package.components]
+    if explain:
+        passes += [(c, True) for c in package.components if c.kind != "embedder"]
+    for component, explaining in passes:
         target = run / f"{component.id}.npz"
-        if component.id in substitutes:
+        if component.id in substitutes and not explaining:
             target.write_bytes(Path(substitutes[component.id]).read_bytes())
             progress(f"{component.id}: stored output used")
             continue
+        if explaining and component.kind == "hosted-prompt" and component.id in substitutes:
+            continue
         task = {
+            "explain": explaining,
             "package": str(package.folder),
             "component": component.id,
             "run": str(run),
@@ -156,12 +270,12 @@ def run_pipeline(
             "batch": batch,
             "cache": str(cache) if cache else None,
         }
-        task_file = run / f"{component.id}.task.json"
+        task_file = run / f"{component.id}{'.explain' if explaining else ''}.task.json"
         task_file.write_text(json.dumps(task), encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if k != KEY_VARIABLE}
         if component.kind == "hosted-prompt" and api_key:
             env[KEY_VARIABLE] = api_key
-        progress(f"{component.id} ({component.kind}): starting")
+        progress(f"{component.id} ({component.kind}): {'explaining' if explaining else 'starting'}")
         process = subprocess.Popen(
             [sys.executable, "-m", "va.worker", str(task_file)],
             env=env,
