@@ -24,7 +24,7 @@ export default function Runs() {
       {runs && runs.length > 0 && (
         <table className="tool-table">
           <thead><tr>
-            <th>Started</th><th>Pipeline</th><th>File</th><th>Status</th>
+            <th>Started</th><th>Model</th><th>File</th><th>Status</th>
             <th className="num">Assigned</th><th className="num">Undetermined</th>
             <th className="num">No result</th><th className="num">Excluded</th><th>Sent out</th>
           </tr></thead>

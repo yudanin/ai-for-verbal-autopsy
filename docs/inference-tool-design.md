@@ -309,6 +309,7 @@ should be sent only where its owner allows it.
 | D19 | The P6.1.3 end-to-end release check allows a probability difference of 1e-4 and no changed top cause (e5's last bits change with the batch mix) (2026-11-27) |
 | D20 | R3 uses the training rule's own counter, NLTK's Porter stemmer included; NLTK becomes a dependency of the tool (2026-11-27) |
 | D21 | Four models: P3, P6.1.2, P6.1.3 and P6.1.6. Each is named by its combiner and parts, not "Standard" or "Enhanced"; its card gives the outer-fold correctness and CSMF accuracy; "Add a package" is hidden for now, its code kept (2026-11-27) |
+| D22 | The image is built and tested now (Apple Silicon and amd64), and published to `ghcr.io/yudanin/va-tool` only after the PR is reviewed (2026-11-28) |
 
 ## 14. What is reused from PR #16
 
@@ -405,13 +406,13 @@ Built on branch `tool/inference-cli` (2026-11-27). Where the build departs from 
 | Site (§3) | not read | read for P6.1.2 and P6.1.3 (P6.2.2's prompt names the site), limited to the six PHMRC sites (D11); not read for P3 or P6.1.6 |
 | Dev mode (§9a) | a dev container with the code mounted | `scripts/tool_dev.sh` in a terminal: the repository's own .venv, the UI copied out of Google Drive and kept in step every 2 seconds. Google Drive's folder cannot be read by a container or by the desktop app's own processes |
 | PyTorch in the image (§9) | CPU build | installed from PyTorch's CPU index; it reports `2.14.0+cpu`, so the embedder compares releases |
-| Failed Claude call (§5) | no result, the error | as designed; the error now carries the service's request id |
+| Failed Claude call (§5) | no result, the error | as designed; the error now carries the service's request id. The key: the page and the server take it without spaces or quotation marks around it and refuse one not starting with `sk-ant-`; before any record is sent, the key is checked with a request that carries none (the models list), and a refused key gives every death "Anthropic did not accept the key" with nothing sent (2026-11-28, after a wrong key was pasted) |
 | Input (§3) | the two training layouts, as given (D3, D9) | one file in the PHMRC questionnaire's layout, both training layouts derived from it (D18, `va/derive.py`), the derivation checked exactly at each export |
 | New run page (§8) | choose, download, upload, check, then run | one "Run evaluation" button checks and, if any death passes, starts the run; each card: the model's name, its outer-fold correctness and CSMF accuracy, what it reads and needs (D21); "How to fill it in" in a dialog |
 | Pipelines (§2, D1) | P3 and P6.1.3 | also P6.1.2 and P6.1.6 (D21): `va model export` handles every P6.1 option whose parts the tool can run (`va/export_fusion.py`, `VARIANTS`) |
 | Models page (§8) | each package's card and release check; add a package | the model's name, figures, causes and codebook (each in a dialog), no release-check line; "Add a package" commented out, the code kept (D21) |
 | Claude smoke test (§10, item 13) | one live run, at most $2 | done 2026-11-28 by Michael: P6.1.3 twice on 10 holdout deaths, live, no failed call, about $0.30 a run; the same top cause as Claude's stored answers for 9 of 10 deaths in each run |
-| The image (§10, test 8) | built and run on Mac and Windows | not built yet: needs Docker's VM (Colima) started and buildx installed on this Mac, and a Windows PC |
+| The image (§10, test 8) | built and run on Mac and Windows | built 2026-11-28 for arm64 and amd64 (download about 430 and 470 MB; 1.9 GB unpacked). In it, on Apple Silicon: the four packages load, P3 and P6.1.6 give the Mac's results (difference 0 and 1e-6), P6.1.2 live answered all 10 deaths; amd64 under Rosetta gives the same results. The packages are made readable to the image's user at build time (exports are 0700). Not yet: a Windows PC, and the start scripts |
 
 Guides and cards: `docs/tool/install-guide.md`, `docs/tool/user-guide.md`, `docs/tool/model-card-P3.md`,
 `docs/tool/model-card-P6.1.2.md`, `docs/tool/model-card-P6.1.3.md`, `docs/tool/model-card-P6.1.6.md`. Acceptance tests on real data: `tests/test_acceptance_phmrc.py`

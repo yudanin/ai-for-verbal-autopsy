@@ -12,9 +12,11 @@ the demographics line, the raw questionnaire under the chosen rule, the narrativ
 
 **A failed call gives no result (D8).** The record gets no probabilities, an error message, and the
 error the service returned (its status, type and message, and the request id); there is no
-fallback. A cut-off answer is retried once only when the run's retry budget is larger. A refused
-key (401 or 403) stops the run at once: every record not yet asked says so, and nothing more is
-sent. The key is passed in, used for the requests only, and never written anywhere.
+fallback. A cut-off answer is retried once only when the run's retry budget is larger. Before any
+record is sent, the key is checked with a request that carries no record (the list of models the
+key may use). A refused key (401 or 403), there or later, stops the run: every record says
+:data:`KEY_REFUSED`, and nothing more is sent. The key is passed in, used for the requests only,
+and never written anywhere.
 
 **Live or batch (D7).** Small files are asked live; large ones through the provider's batch API,
 at half the price, where an answer can take up to a day (most within an hour).
@@ -191,6 +193,17 @@ class _Stop(Exception):
     """The key was refused: nothing more is sent."""
 
 
+#: What every record says when the service refuses the key.
+KEY_REFUSED = (
+    "Anthropic did not accept the key: check that it is your Anthropic key, the one that starts "
+    "with sk-ant-"
+)
+
+
+def _refused(message: str) -> bool:
+    return "(401)" in message or "(403)" in message
+
+
 def predict(
     package: Package,
     component: Component,
@@ -225,6 +238,19 @@ def predict(
         budgets.append(frozen.decoding.retry_max_tokens)
     stopped: list[str] = []
 
+    # The key, checked before any record is sent (the request carries none).
+    check_key = getattr(backend, "models", None)
+    if callable(check_key):
+        try:
+            check_key()
+        except LLMError as exc:
+            if _refused(str(exc)):
+                progress(KEY_REFUSED)
+                for rid in ids:
+                    result.errors[rid] = f"{KEY_REFUSED} ({exc})"
+                return result
+            # Anything else (the network, the service): the calls themselves will say.
+
     def ask(index: int) -> tuple[int, dict[str, Any] | None, str | None]:
         record = records[index]
         if stopped:
@@ -250,9 +276,9 @@ def predict(
                 )
             except LLMError as exc:
                 message = str(exc)
-                if "(401)" in message or "(403)" in message:
-                    stopped.append("the run stopped because the key was refused")
-                    raise _Stop(message) from exc
+                if _refused(message):
+                    stopped.append(KEY_REFUSED)
+                    raise _Stop(f"{KEY_REFUSED} ({message})") from exc
                 return index, None, message
             if reply.finish_reason != "length":
                 break
@@ -298,9 +324,7 @@ def predict(
                 progress(f"{done} of {len(records)} answered")
     for index, future in enumerate(futures):
         if future.cancelled():
-            result.errors.setdefault(
-                ids[index], "not asked: the run stopped because the key was refused"
-            )
+            result.errors.setdefault(ids[index], f"not asked: {KEY_REFUSED}")
     if hasattr(backend, "usage"):
         result.usage = backend.usage()
     return result

@@ -36,8 +36,11 @@ rsync -a --exclude node_modules --exclude .next --exclude .env.local --exclude '
 for package in "$PACKAGES"/*/; do
   [ -f "$package/package.yaml" ] || continue
   "$REPO/.venv/bin/python" -m va.cli package check "$package" | head -1
+  # Exports are private to their owner (0700); in the image the tool runs as another user, so
+  # the copies are made readable to all (they hold no records, only trained models).
   rsync -a "$package" "$STAGE/packages/$(basename "$package")/"
 done
+chmod -R u=rwX,go=rX "$STAGE/packages"
 cp "$REPO/engines/tool/Dockerfile" "$STAGE/Dockerfile"
 
 if [ -n "$PLATFORMS" ] || [ -n "$PUSH" ]; then

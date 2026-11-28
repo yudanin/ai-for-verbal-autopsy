@@ -1,11 +1,11 @@
 #!/bin/bash
-# Starts the VA cause-of-death tool on a Mac (double-click this file; the first time, right-click,
+# Starts the Verbal Autopsy Analyzer on a Mac (double-click this file; the first time, right-click,
 # Open). Needs Docker Desktop running. Results stay in ~/va-tool.
 IMAGE="${VA_TOOL_IMAGE:-ghcr.io/yudanin/va-tool:latest}"
 FOLDER="$HOME/va-tool"
 URL="http://127.0.0.1:3000/tool"
 
-echo "VA cause-of-death tool"
+echo "Verbal Autopsy Analyzer"
 if ! docker info >/dev/null 2>&1; then
   echo "Docker is not running. Start Docker Desktop, wait until it says it is running, then"
   echo "double-click this file again."

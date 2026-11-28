@@ -315,7 +315,29 @@ def test_a_refused_key_stops_the_run(hosted_package):
     result = _run(hosted_package, _Backend({"Dar": refused}), ids=("r1", "r2", "r3"))
     assert np.isnan(result.probs).all()
     assert any("(401)" in e for e in result.errors.values())
+    assert all(hosted.KEY_REFUSED in e for e in result.errors.values())
     assert len(result.errors) == 3
+
+
+def test_a_key_refused_by_the_check_sends_no_record(hosted_package):
+    class Refused(_Backend):
+        def models(self):
+            raise LLMError("the hosted backend refused the request (401): invalid x-api-key")
+
+    backend = Refused({"Dar": _reply(GOOD)})
+    result = _run(hosted_package, backend, ids=("r1", "r2", "r3"))
+    assert backend.users == []  # no record was sent
+    assert len(result.errors) == 3
+    assert all(e.startswith(hosted.KEY_REFUSED) for e in result.errors.values())
+
+
+def test_a_key_check_that_fails_otherwise_lets_the_calls_go_on(hosted_package):
+    class Offline(_Backend):
+        def models(self):
+            raise LLMError("the hosted backend did not answer after 3 attempts")
+
+    result = _run(hosted_package, Offline({"Dar": _reply(GOOD)}))
+    assert not result.errors
 
 
 def test_without_a_key_nothing_is_sent(hosted_package):

@@ -1,12 +1,12 @@
 @echo off
-rem Starts the VA cause-of-death tool on Windows (double-click this file). Needs Docker Desktop
+rem Starts the Verbal Autopsy Analyzer on Windows (double-click this file). Needs Docker Desktop
 rem running. Results stay in %USERPROFILE%\va-tool.
 setlocal
 if "%VA_TOOL_IMAGE%"=="" (set "IMAGE=ghcr.io/yudanin/va-tool:latest") else (set "IMAGE=%VA_TOOL_IMAGE%")
 set "FOLDER=%USERPROFILE%\va-tool"
 set "URL=http://127.0.0.1:3000/tool"
 
-echo VA cause-of-death tool
+echo Verbal Autopsy Analyzer
 docker info >nul 2>&1
 if errorlevel 1 (
   echo Docker is not running. Start Docker Desktop, wait until it says it is running, then

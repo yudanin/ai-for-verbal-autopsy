@@ -13,6 +13,12 @@ type Check = {
 };
 const CENTS = { batch: 0.02, live: 0.04 }; // per death, estimated from the P6.2.2 run
 
+/** The key as pasted, without spaces or quotation marks around it. */
+function cleanKey(text: string) {
+  return text.trim().replace(/^["']+|["']+$/g, "").trim();
+}
+const KEY_FORM = /^sk-ant-\S+$/;
+
 function templateUrl(p: PackageSummary, file: string) {
   return `/api/tool/packages/${encodeURIComponent(p.name)}/template/${file}`;
 }
@@ -123,7 +129,7 @@ export default function NewRun() {
       const started = await fetch(`/api/tool/runs/${value.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm, key, mode }),
+        body: JSON.stringify({ confirm, key: cleanKey(key), mode }),
       });
       const result = await started.json();
       if (!started.ok) throw new Error(result.error);
@@ -133,7 +139,8 @@ export default function NewRun() {
   }
 
   const single = pkg?.inputs.length === 1;
-  const needsKey = Boolean(pkg?.sends_records && (!confirm || !key));
+  const keyLooksWrong = Boolean(key) && !KEY_FORM.test(cleanKey(key));
+  const needsKey = Boolean(pkg?.sends_records && (!confirm || !key || keyLooksWrong));
 
   return (
     <>
@@ -223,7 +230,9 @@ export default function NewRun() {
                     <span>Your key</span>
                     <input type="password" value={key} onChange={e => setKey(e.target.value)} autoComplete="off" placeholder="sk-ant-…" />
                   </label>
-                  <p className="muted">The key is used for this run only and is never saved.</p>
+                  {keyLooksWrong
+                    ? <p className="tool-bad">This is not an Anthropic key: an Anthropic key starts with sk-ant-.</p>
+                    : <p className="muted">The key is used for this run only and is never saved.</p>}
                   <label className="tool-confirm">
                     <input type="checkbox" checked={confirm} onChange={e => setConfirm(e.target.checked)} />
                     I confirm that these records may be sent to {pkg.requirements.hosted_service}.

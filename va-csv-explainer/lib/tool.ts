@@ -272,6 +272,12 @@ export async function createRun(form: FormData) {
 const running = new Set<string>();
 
 export async function startRun(id: string, options: { confirm: boolean; key?: string; mode?: string }) {
+  // The key as pasted, without spaces or quotation marks around it; an Anthropic key's form.
+  const key = options.key?.trim().replace(/^["']+|["']+$/g, "").trim() || undefined;
+  if (key && !/^sk-ant-\S+$/.test(key)) {
+    throw new ToolError("This is not an Anthropic key: an Anthropic key starts with sk-ant-.");
+  }
+  options = { ...options, key };
   const state = await readState(id);
   if (state.status !== "checked") throw new ToolError("This run cannot start: check the files again.");
   if (running.size) throw new ToolError("Another run is still going; wait for it to finish.");
