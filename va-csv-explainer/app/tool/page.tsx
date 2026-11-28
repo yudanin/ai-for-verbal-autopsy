@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { PackageSummary, RunState } from "@/lib/tool";
-import { metricsLine, modelTitle } from "./modal";
+import { AboutTheData, Modal, metricsLine, modelTitle } from "./modal";
 
 type Listed = PackageSummary | { ok: false; error: string; folder: string };
 type Check = {
@@ -71,6 +71,7 @@ export default function NewRun() {
   const [confirm, setConfirm] = useState(false);
   const [mode, setMode] = useState<"auto" | "live" | "batch">("auto");
   const [howTo, setHowTo] = useState("");
+  const [about, setAbout] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -145,7 +146,13 @@ export default function NewRun() {
   return (
     <>
       <section className="tool-step">
-        <h2>1. Choose the analysis</h2>
+        <h2>Step 1. Select a model</h2>
+        <p className="muted">
+          All four models were trained on 4,519 adult deaths from the PHMRC study (six sites in India,
+          Mexico, the Philippines and Tanzania). A hospital confirmed the cause of each death. The
+          figures on each card come from cross-validation on these deaths.{" "}
+          <button type="button" className="tool-linkbutton" onClick={() => setAbout(true)}>About the data</button>
+        </p>
         <div className="tool-cards">
           {packages.map(p => p.ok ? (
             <label key={p.name} className={`tool-card ${p.name === chosen ? "chosen" : ""}`}>
@@ -169,10 +176,12 @@ export default function NewRun() {
 
       {pkg && (
         <section className="tool-step">
-          <h2>2. Fill in the template</h2>
+          <h2>Step 2. Fill in the data template</h2>
           {single ? (
             <>
               <p>
+                (Optional if you already have the data in the right format)
+                <br/>
                 <a href={templateUrl(pkg, pkg.inputs[0].template)}>Download the template</a>, fill one
                 row per death, and save as CSV UTF-8 (comma delimited).
               </p>
@@ -201,7 +210,7 @@ export default function NewRun() {
 
       {pkg && (
         <form className="tool-step" onSubmit={evaluate} onChange={() => setCheck(null)}>
-          <h2>3. Upload and estimate the cause of death</h2>
+          <h2>Step 3. Upload the data file and estimate the cause of death</h2>
           <div className="tool-upload">
             <div className="tool-upload-fields">
               {pkg.inputs.map(input => (
@@ -275,6 +284,10 @@ export default function NewRun() {
       )}
 
       {error && <p className="tool-bad" role="alert">{error}</p>}
+
+      <Modal open={about} onClose={() => setAbout(false)} title="About the data">
+        <AboutTheData />
+      </Modal>
 
       <dialog ref={dialog} className="tool-modal" onClick={e => { if (e.target === dialog.current) dialog.current?.close(); }}>
         <div className="tool-modal-bar">

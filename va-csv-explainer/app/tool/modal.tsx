@@ -61,3 +61,57 @@ export function metricsLine(p: PackageSummary) {
   const deaths = typeof m.deaths === "number" ? ` (cross-validation, ${m.deaths.toLocaleString("en-US")} PHMRC deaths)` : "";
   return `Correctness ${pct(m.correctness)} · CSMF accuracy ${pct(m.csmf_accuracy)}${deaths}`;
 }
+
+const GHDX = "https://ghdx.healthdata.org/record/ihme-data/population-health-metrics-research-consortium-gold-standard-verbal-autopsy-data-2005-2011";
+const OSF = "https://doi.org/10.17605/OSF.IO/XUK5Q";
+const NARRATIVES_PAPER = "https://doi.org/10.12688/gatesopenres.12812.1";
+const STUDY_PAPER = "https://doi.org/10.1186/1478-7954-9-27";
+
+function Source({ href, children }: { href: string; children: React.ReactNode }) {
+  return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+}
+
+/** The "About the data" dialog's text: where the training deaths come from and how they were joined. */
+export function AboutTheData() {
+  return (
+    <>
+      <p>
+        The models learned from adult deaths in the Population Health Metrics Research Consortium
+        (PHMRC) study, 2005–2011, at six sites: Andhra Pradesh and Uttar Pradesh (India), Bohol (the
+        Philippines), Mexico City (Mexico), and Dar es Salaam and Pemba (Tanzania). For each death, a
+        hospital confirmed the cause with defined clinical criteria, often with laboratory tests, and
+        a family member later answered the verbal autopsy interview.{" "}
+        <Source href={STUDY_PAPER}>Murray et al. 2011</Source> describes the study.
+      </p>
+      <h3>Two public files, joined</h3>
+      <ul>
+        <li>
+          <strong>The questionnaire answers:</strong> the PHMRC adult file, published by IHME on the
+          Global Health Data Exchange (<Source href={GHDX}>GHDx</Source>; a free account is needed).
+          The template of this tool uses its column names for the answers the models need.
+        </li>
+        <li>
+          <strong>The narratives</strong> (the family&apos;s own account, with names and places
+          removed): a separate file on the Open Science Framework (<Source href={OSF}>OSF</Source>),
+          described in <Source href={NARRATIVES_PAPER}>Flaxman et al. 2018</Source>.
+        </li>
+      </ul>
+      <p>
+        The two files share the death&apos;s PHMRC id. We joined a narrative to a questionnaire only
+        when the site, the cause, the sex and the age also agreed. A death was kept only if its
+        narrative had at least 3 words of content beyond the interviewer&apos;s wording.
+      </p>
+      <h3>Training and checking</h3>
+      <p>
+        4,519 of these deaths trained the models. The correctness and CSMF accuracy on each card
+        come from cross-validation on them: each death was predicted by a model that had not seen
+        it. Another 1,131 deaths were kept aside and never used to train or choose a model.
+      </p>
+      <p className="muted">
+        Each file has its own terms of use (the narratives are public domain, CC0). The models know
+        only these six sites and adult deaths; on other populations, check the results against
+        physician review.
+      </p>
+    </>
+  );
+}
