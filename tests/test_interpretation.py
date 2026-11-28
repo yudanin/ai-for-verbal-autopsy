@@ -122,7 +122,7 @@ def test_the_report_names_each_part_as_the_card_does_else_by_its_id():
 
     from va.report_html import part_name
 
-    named = SimpleNamespace(card={"part_names": {"p3": "Questionnaire model"}})
-    assert part_name(named, "p3") == "Questionnaire model"
+    named = SimpleNamespace(card={"part_names": {"p3": "Questionnaire XGBoost"}})
+    assert part_name(named, "p3") == "Questionnaire XGBoost"
     assert part_name(named, "p4_1") == "p4_1"
     assert part_name(SimpleNamespace(card={}), "p3") == "p3"

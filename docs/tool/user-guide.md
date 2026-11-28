@@ -76,15 +76,16 @@ The Results page lists every run, newest first, including earlier ones. Open a r
 **The explanation of a death**
 
 - **The top three causes** and their probabilities.
-- **Each part's own top cause** (Enhanced): where the questionnaire model, the narrative model
-  and Claude agree or differ.
+- **Each part's own top cause** (Enhanced): where Questionnaire XGBoost, Narrative e5 + logistic
+  regression and Claude Opus 5.5 prompt agree or differ.
 - **How much each part favoured this cause** over the second (Enhanced): an exact split of the
   final model's score. Positive numbers favour the assigned cause.
-- **Questions that raised this cause's score most** (questionnaire model): from the model's own
+- **Questions that raised this cause's score most** (Questionnaire XGBoost): from the model's own
   calculation. They describe the model, not the death.
-- **Narrative sentences whose removal lowers this cause's probability most** (narrative model,
-  Enhanced).
-- **Claude's stated reason** (Enhanced): what the model said, not evidence of how it decided.
+- **Narrative sentences whose removal lowers this cause's probability most** (Narrative e5 +
+  logistic regression, Enhanced).
+- **Claude Opus 5.5 prompt's stated reason** (Enhanced): what the model said, not evidence of
+  how it decided.
 
 ## Adding a model package
 

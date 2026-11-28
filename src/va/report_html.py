@@ -126,7 +126,7 @@ def write_report(
 
 
 def part_name(package: Package, part: str) -> str:
-    """The plain name the package's card gives a part ("Questionnaire model"), else its id."""
+    """The plain name the package's card gives a part ("Questionnaire XGBoost"), else its id."""
     names = package.card.get("part_names")
     name = names.get(part) if isinstance(names, Mapping) else None
     return name if isinstance(name, str) and name else part

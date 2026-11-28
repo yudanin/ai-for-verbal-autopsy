@@ -376,7 +376,7 @@ def export_p3(
             card={
                 "title": "Standard",
                 "subtitle": "Reads the questionnaire. Runs on this computer, free.",
-                "part_names": {"p3": "Questionnaire model"},
+                "part_names": {"p3": "Questionnaire XGBoost"},
                 "description": "P3: XGBoost on the coded questionnaire, the structured baseline.",
                 "candidate": candidate.name,
                 "intended_use": (

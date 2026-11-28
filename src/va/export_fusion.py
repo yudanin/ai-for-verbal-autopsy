@@ -304,9 +304,9 @@ def export_p6_1_3(
             card={
                 "title": "Enhanced",
                 "part_names": {
-                    "p3": "Questionnaire model",
-                    "p4_1": "Narrative model",
-                    "p6_2_2": "Claude",
+                    "p3": "Questionnaire XGBoost",
+                    "p4_1": "Narrative e5 + logistic regression",
+                    "p6_2_2": "Claude Opus 5.5 prompt",
                 },
                 "subtitle": (
                     "Reads the questionnaire and the narrative, and asks Claude. Needs the "

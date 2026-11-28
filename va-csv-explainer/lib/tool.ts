@@ -143,7 +143,7 @@ export function displayName(summary: PackageSummary) {
   return typeof summary.card.title === "string" && summary.card.title ? summary.card.title : summary.pipeline;
 }
 
-/** The plain names a package's card gives its parts ({ p3: "Questionnaire model" }). */
+/** The plain names a package's card gives its parts ({ p3: "Questionnaire XGBoost" }). */
 export function partNames(summary: PackageSummary): Record<string, string> {
   const names = summary.card.part_names;
   if (!names || typeof names !== "object") return {};
