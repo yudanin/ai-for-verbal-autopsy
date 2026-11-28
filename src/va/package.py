@@ -699,10 +699,53 @@ def main(argv: Sequence[str]) -> int:
     sub = parser.add_subparsers(dest="operation", required=True)
     check = sub.add_parser("check", help="check a package folder and summarise it")
     check.add_argument("folder", type=Path)
+    check.add_argument("--json", action="store_true", help="print the summary as JSON")
     args = parser.parse_args(list(argv))
     try:
-        print(describe(load_package(args.folder)))
+        package = load_package(args.folder)
     except PackageError as exc:
-        print(f"Package refused: {exc}", file=sys.stderr)
+        if args.json:
+            import json
+
+            print(json.dumps({"ok": False, "error": str(exc)}))
+        else:
+            print(f"Package refused: {exc}", file=sys.stderr)
         return 2
+    if args.json:
+        import json
+
+        print(json.dumps(summary(package)))
+    else:
+        print(describe(package))
     return 0
+
+
+def summary(package: Package) -> dict[str, Any]:
+    """What the UI shows about a checked package: no file contents, no hashes of records."""
+    return {
+        "ok": True,
+        "name": package.name,
+        "pipeline": package.pipeline,
+        "label_space": package.label_space.id,
+        "causes": len(package.label_space),
+        "inputs": [
+            {
+                "id": item.id,
+                "template": item.template,
+                "columns": len(item.columns),
+                "description": item.description,
+            }
+            for item in package.inputs
+        ],
+        "components": [{"id": c.id, "kind": c.kind} for c in package.components],
+        "final": package.final,
+        "abstention": dict(package.abstention),
+        "requirements": dict(package.requirements),
+        "sends_records": any(c.kind == "hosted-prompt" for c in package.components),
+        "card": dict(package.card),
+        "checks": {
+            k: v
+            for k, v in package.provenance.items()
+            if k in ("holdout_check", "end_to_end_check")
+        },
+    }

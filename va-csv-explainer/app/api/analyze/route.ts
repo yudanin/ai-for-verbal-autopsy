@@ -1,3 +1,4 @@
+import { notInToolBuild, toolBuild } from "@/app/tool-build";
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 import { overview } from "@/lib/explain";
@@ -9,6 +10,7 @@ export const runtime = "nodejs";
 const MAX_BYTES = 100 * 1024 * 1024;
 
 export async function POST(req: Request) {
+  if (toolBuild()) return notInToolBuild();
   const form = await req.formData();
   const file = form.get("file");
   if (!(file instanceof File)) {

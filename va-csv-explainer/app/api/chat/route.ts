@@ -1,3 +1,4 @@
+import { notInToolBuild, toolBuild } from "@/app/tool-build";
 import Anthropic from "@anthropic-ai/sdk";
 import { NextResponse } from "next/server";
 import { answerLocally } from "@/lib/explain";
@@ -14,6 +15,7 @@ type ChatTurn = { role: "user" | "assistant"; content: string };
 const useClaude = () => Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 
 export async function POST(req: Request) {
+  if (toolBuild()) return notInToolBuild();
   const { datasetId, messages } = (await req.json()) as { datasetId: string; messages: ChatTurn[] };
   const dataset = getDataset(datasetId);
   if (!dataset) {

@@ -244,3 +244,56 @@ header h1 {
 .recent-runs { margin-top: 30px; }
 .recent-runs button { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); padding: 12px 0; font-size: 13px; cursor: pointer; text-align: left; }
 @media (max-width: 760px) { .pipeline-app { padding: 0 14px 30px; } .pipeline-layout { grid-template-columns: 1fr; } .pipeline-header h1 { font-size: 20px; } .recent-runs button { gap: 8px; font-size: 11px; } }
+
+/* -- The inference tool (/tool) -------------------------------------------------------- */
+.tool { min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); }
+.tool-header { display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  flex-wrap: wrap; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.tool-title { font-weight: 650; }
+.tool-header nav { display: flex; gap: 18px; }
+.tool-header nav a, .tool a { color: var(--accent); text-decoration: none; }
+.tool-header nav a:hover, .tool a:hover { text-decoration: underline; }
+.tool-main { width: 100%; max-width: 1040px; margin: 0 auto; padding: 20px 16px 48px; flex: 1; }
+.tool-main h1 { font-size: 24px; margin: 4px 0 12px; }
+.tool-main h2 { font-size: 17px; margin: 0 0 10px; }
+.tool-footer { padding: 14px 20px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--border); }
+.tool .muted { color: var(--muted); }
+.tool-step { background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 16px 18px; margin: 14px 0; }
+.tool-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.tool-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border);
+  border-radius: 8px; padding: 12px; cursor: pointer; }
+.tool-card input { align-self: flex-start; }
+.tool-card.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.tool-card.refused { cursor: default; border-style: dashed; }
+.tool-downloads { margin: 0; padding-left: 18px; line-height: 1.8; }
+.tool-file, .tool-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.tool-file > span, .tool-row > span { min-width: 210px; color: var(--muted); }
+.tool button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--accent);
+  background: var(--accent); color: #fff; cursor: pointer; margin-top: 8px; }
+.tool button:disabled { opacity: .5; cursor: not-allowed; }
+.tool button.tool-danger { background: transparent; color: #c0392b; border-color: #c0392b; }
+.tool input[type=password], .tool select { font: inherit; padding: 6px 8px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text); min-width: 260px; }
+.tool-hosted { border-left: 3px solid #d29922; padding-left: 12px; margin-bottom: 8px; }
+.tool-confirm { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; }
+.tool-bad { color: #c0392b; }
+.tool-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tool-table th, .tool-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.tool-table th { color: var(--muted); font-weight: 600; }
+.tool-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.tool-clickable { cursor: pointer; }
+.tool-clickable:hover { background: var(--bg); }
+.tool-status { font-weight: 600; }
+.tool-status.succeeded, .tool-status.assigned { color: var(--accent); }
+.tool-status.running, .tool-status.checked, .tool-status.undetermined { color: #b7791f; }
+.tool-status.failed, .tool-status.refused, .tool-status.no-result { color: #c0392b; }
+.tool-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.tool-stats div { display: flex; flex-direction: column; }
+.tool-stats .big { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tool-chip { display: inline-block; margin: 4px 6px 0 0; padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; }
+.tool-log { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+  max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+.tool-explain { padding: 4px 4px 8px; }
+.tool-explain ul { margin: 4px 0 8px; }
+@media (max-width: 640px) { .tool-file > span, .tool-row > span { min-width: 0; width: 100%; } }

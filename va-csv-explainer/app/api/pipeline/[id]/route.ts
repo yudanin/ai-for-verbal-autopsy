@@ -1,7 +1,9 @@
+import { notInToolBuild, toolBuild } from "@/app/tool-build";
 import { artifact, jobDetails, localRequest } from "@/lib/pipeline";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  if (toolBuild()) return notInToolBuild();
   try {
     localRequest(req);
     const { id } = await ctx.params;
