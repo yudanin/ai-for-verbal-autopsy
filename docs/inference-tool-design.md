@@ -364,14 +364,16 @@ and a real Windows PC before it goes into a guide (acceptance test 8).
   reachable from this computer only.
 - The page is titled "Verbal Autopsy Analyzer", with the line "Estimates the likely cause of death
   from a verbal autopsy questionnaire".
-- Choose the analysis among four models (D21), each card giving the model's name (its combiner
+- Step 1, "Select a model": four models (D21), each card giving the model's name (its combiner
   and its parts), its outer-fold correctness and CSMF accuracy, and what it reads and needs:
   XGBoost on the coded questionnaire (P3), Average of questionnaire XGBoost and narrative e5
   (P6.1.6), both offline and free; Logistic regression combining questionnaire XGBoost and Claude
   Opus 5.5 (P6.1.2), and the same with narrative e5 (P6.1.3), both needing a Claude key and the
   internet (about 2 cents a death with the batch API, about 4 cents without; records are sent to
-  Anthropic after a confirmation).
-- Download the template (one header-only CSV) and its data dictionary (codebook); "How to fill it
+  Anthropic after a confirmation). Under the heading, one line on the training deaths and an
+  "About the data" dialog: the PHMRC study, the two public files (GHDx, OSF) and how they were
+  joined, with links.
+- Step 2, "Fill in the data template" (optional for data already in its layout): download the template (one header-only CSV) and its data dictionary (codebook); "How to fill it
   in" opens in the page. Fill one row per death in the PHMRC questionnaire's layout (D18): the same
   file for every model.
 - Upload the file and press **Run evaluation**: the file is checked, and if any death passes, the

@@ -23,18 +23,25 @@ record to Anthropic: use them only for data whose owner allows that. All four ta
 
 ## A run, step by step
 
-**1. Choose the analysis.** The page lists the models the tool has. Each card gives the model's
+The New run page has three steps.
+
+**Step 1. Select a model.** The page lists the models the tool has. Each card gives the model's
 name (its combiner and its parts), its correctness and CSMF accuracy, and what it reads and
-needs.
+needs. **About the data** opens a page on the deaths the models learned from: the PHMRC study,
+its six sites, the two public files (questionnaires and narratives) and how they were joined,
+with links to the sources.
 
-**2. Download the template.** "Download the template" gives the file to fill in (the header
-only). "Download data dictionary (codebook)" gives one row per column: the question, what to
-enter, whether it may be blank, whether the model reads it. "How to fill it in" opens a short
-page. Every model takes the same file: the PHMRC adult questionnaire as collected (169 columns:
-`sid`, site, sex, year of death, the two ages, the 162 answers of sections a1-a5 in the PHMRC
-file's order, and the narrative). From it, the tool builds the files the models were trained on.
+**Step 2. Fill in the data template.** Skip this step if your data is already in the template's
+layout (PHMRC data from GHDx is: keep its columns in this order and add the narrative).
 
-**3. Fill it in.**
+- **Download the template** gives the file to fill in (the header only).
+- **Download data dictionary (codebook) here** gives one row per column: the question, what to
+  enter, whether it may be blank, whether the model reads it.
+- **How to fill it in** opens a short page.
+
+Every model takes the same file: the PHMRC adult questionnaire as collected (169 columns: `sid`,
+site, sex, year of death, the two ages, the 162 answers of sections a1-a5 in the PHMRC file's
+order, and the narrative). From it, the tool builds the files the models were trained on.
 
 - One row per death, below the header. Do not add, remove, rename or move columns.
 - Enter values as the questionnaire records them and as the dictionary lists them, for example
@@ -44,14 +51,14 @@ file's order, and the narrative). From it, the tool builds the files the models 
 - Every death has its own id in `sid`.
 - Save as CSV in UTF-8 with commas. In Excel: File, Save As, "CSV UTF-8 (Comma delimited)".
 
-PHMRC data from GHDx is already in this layout: keep these columns, in this order, and add the
-narrative.
+**Step 3. Upload the data file and estimate the cause of death.** Select the file. For a model
+that asks Claude, also:
 
-**4. Upload and estimate the cause of death.** Choose the file. For a model that asks Claude, also:
-
-- choose the mode: live (answers as they come) or batch (half the price; answers can take up to a
-  day, usually under an hour); automatic uses batch from 100 deaths;
-- enter your Anthropic key. It is used for this run only and is never saved;
+- select the mode: live (answers as they come) or batch (half the price; answers can take up to
+  a day, usually under an hour); automatic uses batch from 100 deaths;
+- enter your Anthropic key (it starts with `sk-ant-`; the page refuses anything else). It is used
+  for this run only and is never saved. If Anthropic does not accept the key, nothing is sent
+  and every death says so;
 - tick the box confirming that the records may be sent to Anthropic.
 
 Then press **Run evaluation**. The tool checks the file first:
@@ -59,7 +66,8 @@ Then press **Run evaluation**. The tool checks the file first:
 - **A refused file** (wrong layout, wrong encoding, duplicate ids): nothing runs. The check report
   says what to fix.
 - **Excluded deaths** (a value not seen in training, age under 15 or unknown, and for a model that
-  reads the narrative, a narrative with fewer than 3 content words): listed with their reasons; the other deaths go on.
+  reads the narrative, a narrative with fewer than 3 content words): listed with their reasons;
+  the other deaths go on.
 
 If any death passes, the run starts and its page opens.
 
