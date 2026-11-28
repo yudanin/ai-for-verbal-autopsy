@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from va.ingest import Columns
+from va.narrative_words import content_word_count
 from va.package import Column, InputFile, Package
 from va.paths import refuse_inside_repository
 
@@ -54,11 +55,10 @@ F5_MIN_RECORDS = 5
 #: How many names a message lists before it says "and N more".
 LIST_LIMIT = 8
 
-#: Counts a narrative's content words for R3. None until the P6.1.3 work supplies the training
-#: rule (``build_joined.content_word_count``); a column that asks for content words is then refused
-#: rather than checked with a different rule.
+#: Counts a narrative's content words for R3: the rule that admitted the PHMRC training narratives
+#: (``va/narrative_words.py``, a port of ``build_joined.content_word_count``). Tests may swap it.
 ContentWords = Callable[[str], int]
-CONTENT_WORDS: ContentWords | None = None
+CONTENT_WORDS: ContentWords | None = content_word_count
 
 
 @dataclass

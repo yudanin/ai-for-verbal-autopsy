@@ -1,4 +1,4 @@
-# Model card: Standard, P3 (package `P3-phmrc_adult_gs34`)
+# Model card: XGBoost on the coded questionnaire, P3 (package `P3-phmrc_adult_gs34`)
 
 **What it is.** A classifier on the coded verbal autopsy questionnaire: XGBoost (candidate
 `xgboost-15`), chosen by random search among four families on the outer folds. It reads the 166

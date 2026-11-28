@@ -80,11 +80,18 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
       {counts && (
         <section className="tool-step">
           <h2>Summary</h2>
-          <div className="tool-stats">
-            <div><span className="big">{counts.predicted}</span><span>cause assigned</span></div>
-            <div><span className="big">{counts.undetermined}</span><span>undetermined</span></div>
-            <div><span className="big">{counts.no_result}</span><span>no result</span></div>
-            <div><span className="big">{counts.excluded}</span><span>excluded by the checks</span></div>
+          <div className="tool-summary">
+            <div className="tool-stats">
+              <div><span className="big">{counts.predicted}</span><span>cause assigned</span></div>
+              <div><span className="big">{counts.undetermined}</span><span>undetermined</span></div>
+              <div><span className="big">{counts.no_result}</span><span>no result</span></div>
+              <div><span className="big">{counts.excluded}</span><span>excluded by the checks</span></div>
+            </div>
+            {detail.files.includes("report.html") && (
+              <a className="tool-go" href={`/api/tool/runs/${id}/file/report.html?view`} target="_blank" rel="noreferrer">
+                <span>Open</span><span>report</span>
+              </a>
+            )}
           </div>
           <p className="muted">
             {manifest?.sent_to_hosted_service ? `Records were sent to ${manifest.hosted_service}.` : "No record left this computer."}
@@ -93,9 +100,6 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
             Downloads: {detail.files.map(f => (
               <a key={f} className="tool-chip" href={`/api/tool/runs/${id}/file/${f}`}>{f}</a>
             ))}
-            {detail.files.includes("report.html") && (
-              <a className="tool-chip" href={`/api/tool/runs/${id}/file/report.html?view`} target="_blank" rel="noreferrer">open the report</a>
-            )}
           </p>
         </section>
       )}

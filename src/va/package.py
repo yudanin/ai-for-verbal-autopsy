@@ -769,6 +769,7 @@ def summary(package: Package) -> dict[str, Any]:
         "pipeline": package.pipeline,
         "label_space": package.label_space.id,
         "causes": len(package.label_space),
+        "cause_list": list(package.label_space.causes),
         # The files the user supplies (with an upload, that one file).
         "inputs": [
             {

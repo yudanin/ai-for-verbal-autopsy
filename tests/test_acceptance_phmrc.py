@@ -33,7 +33,13 @@ pytestmark = pytest.mark.skipif(
 )
 QUESTIONNAIRE = DATA.parent.parent / "data" / "raw" / "IHME_PHMRC_VA_DATA_ADULT_Y2013M09D11_0.csv"
 P3 = PACKAGES / "P3-phmrc_adult_gs34"
+P612 = PACKAGES / "P6.1.2-phmrc_adult_gs34"
 P613 = PACKAGES / "P6.1.3-phmrc_adult_gs34"
+P616 = PACKAGES / "P6.1.6-phmrc_adult_gs34"
+ALL = pytest.mark.parametrize(
+    "folder", [P3, P612, P613, P616], ids=["P3", "P6.1.2", "P6.1.3", "P6.1.6"]
+)
+FUSIONS = pytest.mark.parametrize("folder", [P612, P613, P616], ids=["P6.1.2", "P6.1.3", "P6.1.6"])
 
 
 def _header(path: Path) -> list[str]:
@@ -49,7 +55,7 @@ def _user_file(path: Path, records) -> Path:
     return path
 
 
-@pytest.mark.parametrize("folder", [P3, P613], ids=["P3", "P6.1.3"])
+@ALL
 def test_each_released_package_passes_every_check_and_records_its_release_check(folder):
     package = load_package(folder)
     holdout = package.provenance["holdout_check"]
@@ -58,13 +64,23 @@ def test_each_released_package_passes_every_check_and_records_its_release_check(
     assert package.provenance["code"]["uncommitted_changes"] is False
 
 
-def test_the_p6_1_3_package_passed_its_end_to_end_check():
-    check = load_package(P613).provenance["end_to_end_check"]
+@FUSIONS
+def test_each_combined_package_passed_its_end_to_end_check(folder):
+    check = load_package(folder).provenance["end_to_end_check"]
     assert check["top_cause_changed"] <= check["top_changes_allowed"]
     assert check["largest_difference"] <= check["tolerance"]
 
 
-@pytest.mark.parametrize("folder", [P3, P613], ids=["P3", "P6.1.3"])
+@FUSIONS
+def test_each_combined_package_counts_content_words_as_training_did(folder):
+    package = load_package(folder)
+    narrative = {c.name: c for c in package.upload.columns}["narrative"]
+    check = package.provenance["content_words_check"]
+    assert narrative.min_content_words == check["minimum"] == 3
+    assert check["records"] == 4519 and check["below_minimum"] == 0
+
+
+@ALL
 def test_each_package_rebuilds_its_training_files_exactly_from_the_one_file(folder):
     package = load_package(folder)
     assert package.upload is not None and package.upload.header == UPLOAD_HEADER
@@ -78,9 +94,11 @@ def test_each_package_rebuilds_its_training_files_exactly_from_the_one_file(fold
     ("folder", "files"),
     [
         (P3, {"main": "phmrc_harness.csv"}),
+        (P612, {"main": "phmrc_harness.csv", "raw": "phmrc_raw_questionnaire.csv"}),
         (P613, {"main": "phmrc_harness.csv", "raw": "phmrc_raw_questionnaire.csv"}),
+        (P616, {"main": "phmrc_harness.csv"}),
     ],
-    ids=["P3", "P6.1.3"],
+    ids=["P3", "P6.1.2", "P6.1.3", "P6.1.6"],
 )
 def test_the_template_is_the_questionnaire_layout_and_the_inputs_the_training_files(
     folder, files, tmp_path
@@ -93,7 +111,7 @@ def test_the_template_is_the_questionnaire_layout_and_the_inputs_the_training_fi
         assert list(package.input(input_id).header) == _header(DATA / training)
 
 
-@pytest.mark.parametrize("folder", [P3, P613], ids=["P3", "P6.1.3"])
+@ALL
 def test_every_training_record_passes_the_input_checks(folder, tmp_path):
     package = load_package(folder)
     rows = training_upload(QUESTIONNAIRE, DATA / "phmrc_harness.csv")
@@ -102,6 +120,16 @@ def test_every_training_record_passes_the_input_checks(folder, tmp_path):
     training = {row.record_id for row in assignment.rows if not row.holdout}
     assert not report.refused
     assert not training & set(report.excluded)
+
+
+@ALL
+def test_each_card_gives_the_models_cross_validation_figures(folder):
+    metrics = load_package(folder).card["metrics"]
+    assert metrics["deaths"] == 4519
+    # The final report's figures (Table 3), to three decimals.
+    expected = {"P3": (0.487, 0.650), "P6.1.2": (0.584, 0.720), "P6.1.3": (0.588, 0.717),
+                "P6.1.6": (0.516, 0.652)}[load_package(folder).pipeline]  # fmt: skip
+    assert (round(metrics["correctness"], 3), round(metrics["csmf_accuracy"], 3)) == expected
 
 
 def test_p3_runs_end_to_end_on_real_records(tmp_path):

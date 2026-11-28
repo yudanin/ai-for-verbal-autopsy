@@ -42,6 +42,11 @@ embed = [
     "torch>=2.14",
 ]
 
+# Input check R3: the Porter stemmer of the rule that admitted the PHMRC training narratives.
+narrative = [
+    "nltk>=3.9,<4",
+]
+
 [project.scripts]
 va = "va.cli:main"
 

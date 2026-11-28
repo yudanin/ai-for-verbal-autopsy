@@ -262,3 +262,26 @@ def test_the_derivation_check_counts_differing_cells():
     found = derivation_check(PHMRC_ADULT, TRAINING, (MAIN,), {"main": changed})
     assert found["files"]["main"]["differing"] == 1
     assert found["files"]["main"]["first_differences"] == ["t0:sex"]
+
+
+def test_the_narrative_rule_applies_to_the_users_narrative(tmp_path):
+    pytest.importorskip("nltk")
+    from dataclasses import replace
+
+    columns = tuple(
+        replace(c, min_content_words=3) if c.name == "narrative" else c for c in MAIN.columns
+    )
+    main = replace(MAIN, columns=columns)
+    components = (Component("a", "fake", files={"a.bin": ""}, reads=("main",)),)
+    package = _write(
+        tmp_path / "package", components=components, final="a", inputs=(main,),
+        upload=_upload((main,)),
+    )  # fmt: skip
+    assert {c.name: c for c in package.upload.columns}["narrative"].min_content_words == 3
+    records = [
+        _record("r1", narrative="Fever, cough and chest pain for two weeks"),
+        _record("r2", narrative="Thank you for the visit"),
+    ]
+    report = check_inputs(package, {"main": _file(tmp_path, records)})
+    assert report.accepted == ["r1"]
+    assert report.excluded == {"r2": ["R3: fewer than 3 content words in narrative"]}

@@ -1,4 +1,4 @@
-# Model card: Enhanced, P6.1.3 (package `P6.1.3-phmrc_adult_gs34`)
+# Model card: Logistic regression combining questionnaire XGBoost, narrative e5 and Claude Opus 5.5, P6.1.3 (package `P6.1.3-phmrc_adult_gs34`)
 
 **What it is.** Learned fusion of three models, combined by a penalised multinomial regression
 (combiner `logistic-00`):
@@ -47,7 +47,10 @@ Against P3 on the outer folds: agreement +10.2 points (+8.6 to +11.7), CSMF accu
 3. End to end, the holdout deaths as a user's one file, through the input checks, the conversion,
    the live e5 model and Claude's stored answers (no call made): 1,122 pass the checks (9 have a
    value no training death had, D11), largest probability difference 9.2e-7, no top cause
-   changed. e5 gives slightly different last bits when batches differ, hence a tolerance here.
+   changed. e5 gives slightly different last bits when batches differ, hence a tolerance here
+   (1e-4, no top cause changed).
+4. The narrative rule (at least 3 content words, R3) is the one that admitted the training
+   narratives: each of the 4,519 meets it.
 
 **Intended use.** Mortality surveillance and research on adult PHMRC-format verbal autopsies whose
 owner allows sending records to Anthropic. Not for certifying an individual death.
@@ -56,6 +59,8 @@ owner allows sending records to Anthropic. Not for certifying an individual deat
 
 - As P3: PHMRC only; values not seen in training exclude a death; the 0.4 threshold should be
   chosen again on local data.
+- A narrative with fewer than 3 content words (words beyond interviewer wording and remarks on
+  the care) excludes the death, as it excluded it from training.
 - Claude's answer to the same death can differ between calls (in a repeat check of P5 on Claude,
   the top cause was the same 86–90% of the time). Each answer is kept with the results.
 - If Anthropic retires the model, the package can no longer run: the combiner learned from that

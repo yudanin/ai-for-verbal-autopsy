@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { PackageSummary, RunState } from "@/lib/tool";
+import { metricsLine, modelTitle } from "./modal";
 
 type Listed = PackageSummary | { ok: false; error: string; folder: string };
 type Check = {
@@ -11,10 +12,6 @@ type Check = {
   accepted: number; excluded: number; reasons: Record<string, number>;
 };
 const CENTS = { batch: 0.02, live: 0.04 }; // per death, estimated from the P6.2.2 run
-
-function title(p: PackageSummary) {
-  return typeof p.card.title === "string" && p.card.title ? p.card.title : p.pipeline;
-}
 
 function templateUrl(p: PackageSummary, file: string) {
   return `/api/tool/packages/${encodeURIComponent(p.name)}/template/${file}`;
@@ -146,7 +143,8 @@ export default function NewRun() {
           {packages.map(p => p.ok ? (
             <label key={p.name} className={`tool-card ${p.name === chosen ? "chosen" : ""}`}>
               <input type="radio" name="pipeline" checked={p.name === chosen} onChange={() => reset(p.name)} />
-              <strong>{title(p)}</strong>
+              <strong>{modelTitle(p)}</strong>
+              {metricsLine(p) && <span className="tool-metrics">{metricsLine(p)}</span>}
               <span>
                 {typeof p.card.subtitle === "string" ? p.card.subtitle
                   : p.sends_records ? `Needs the internet and your key for ${p.requirements.hosted_service}`

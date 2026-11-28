@@ -1,7 +1,14 @@
-"""``va model export P6.1.3``: learned fusion of P3, P4.1 and P6.2.2 (Claude) as a checked package.
+"""``va model export P6.1.2 | P6.1.3 | P6.1.6``: a P6.1 option as a checked package.
+
+A P6.1 option combines stored arms with one combiner (``va/pipelines/p6_1_fusion.py``). The
+export handles the options whose parts the tool can run (:data:`VARIANTS`): P3 (XGBoost on the
+coded questionnaire), P4.1 (e5 narrative embeddings with a classifier) and P6.2.2 (Claude Opus
+5.5 on the raw questionnaire and the narrative). Which parts an option has is read from its stored
+run and must equal the list here.
 
 Every part is the stored run's final model (``holdout-model``), refitted exactly as the harness
-fitted it, or, for P6.2.2, pinned exactly as it was run. The release test has two parts:
+fitted it, or, for P6.2.2, pinned exactly as it was run. The combiner is the one the stored run
+chose: a trained model, or soft voting (the mean of the inputs, nothing fitted). The release test:
 
 **1. Refits, exact.** P3, P4.1 and the combiner are each refitted (restricted to the candidate the
 stored run chose, with the same records, selection folds and seeds) and each must reproduce its
@@ -17,13 +24,14 @@ user's one-file layout and compared cell by cell (``va/export.py``, ``upload_for
 records would: written as the one file the user fills in, checked and derived, then P3 from its
 saved estimator, the narratives through the live e5 embedder (the weights checked by hash) and
 P4.1's saved classifier, P6.2.2's stored holdout answers (no call is made), and the saved
-combiner. e5 gives vectors that differ in the last bits from the stored ones (about 2e-7;
-batches pad differently), so this part reports the largest probability difference and how many
-top causes differ, and requires both within :data:`END_TO_END_TOLERANCE` and
-:data:`END_TO_END_TOP_CHANGES`.
+combiner, for the parts the option has. e5 gives vectors that differ in the last bits from the
+stored ones (about 2e-7; batches pad differently), so this part reports the largest probability
+difference and how many top causes differ, and requires both within
+:data:`END_TO_END_TOLERANCE` and :data:`END_TO_END_TOP_CHANGES`.
 
 Nothing is written unless every part passes. Nothing is scored or chosen on the holdout records:
-they are only compared with predictions already stored. No Claude call is made.
+they are only compared with predictions already stored. No Claude call is made. The card's
+correctness and CSMF accuracy are the stored run's pooled outer folds (``outer_metrics``).
 
 Process order: XGBoost (P3) is refitted and used before anything imports torch, which skops and
 the embedder do (``va/classifiers.py``).
@@ -51,23 +59,70 @@ from va.export import (
     _read_csv,
     _stored_choice,
     main_input,
+    outer_metrics,
     training_upload,
     upload_for,
 )
 from va.folds import read_folds
 from va.ingest import load_dataset
 from va.labels import get_label_space
+from va.narrative_words import MIN_CONTENT_WORDS, RULE, content_word_count, nltk_version
 from va.package import Column, InputFile, Package, file_sha256, write_package
 from va.paths import refuse_inside_repository
 from va.pipelines.base import SELECTION_FOLDS, FitContext
 from va.store import arm_run, find_arm_runs, load_arm_run
 from va.worker import load_output, run_pipeline
 
-#: The largest probability difference part 2 allows, and how many top causes may differ.
-#: Proposed defaults, pending Michael's decision.
+#: The largest probability difference part 2 allows, and how many top causes may differ (D19).
 END_TO_END_TOLERANCE = 1e-4
 END_TO_END_TOP_CHANGES = 0
-FUSION = "P6.1.3"
+
+P3_ID, P41_ID, CLAUDE_ID = "P3", "P4.1", "P6.2.2-claude-opus-5-5"
+#: The P6.1 options this export handles, each with its stored inputs in the run's order.
+VARIANTS: dict[str, tuple[str, ...]] = {
+    "P6.1.2": (P3_ID, CLAUDE_ID),
+    "P6.1.3": (P3_ID, P41_ID, CLAUDE_ID),
+    "P6.1.6": (P3_ID, P41_ID),
+}
+#: Each input's component id in the package, its name in the model's title, and its plain name
+#: in the explanation of a death.
+COMPONENT = {P3_ID: "p3", P41_ID: "p4_1", CLAUDE_ID: "p6_2_2"}
+TITLE_NAME = {P3_ID: "questionnaire XGBoost", P41_ID: "narrative e5", CLAUDE_ID: "Claude Opus 5.5"}
+PART_NAME = {
+    P3_ID: "Questionnaire XGBoost",
+    P41_ID: "Narrative e5 + logistic regression",
+    CLAUDE_ID: "Claude Opus 5.5 prompt",
+}
+#: How the model's title names its combiner, by family.
+COMBINER_TITLE = {
+    "soft_vote": "Average of",
+    "logistic": "Logistic regression combining",
+    "random_forest": "Random forest combining",
+    "xgboost": "XGBoost combining",
+    "mlp": "Neural network combining",
+}
+
+
+def model_title(family: str, inputs: Sequence[str]) -> str:
+    """The model's name on the cards: its combiner and its parts ("Average of questionnaire
+    XGBoost and narrative e5")."""
+    names = [TITLE_NAME[i] for i in inputs]
+    parts = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"{COMBINER_TITLE[family]} {parts}"
+
+
+def model_subtitle(inputs: Sequence[str]) -> str:
+    """What the model reads and what it needs, for the cards."""
+    if CLAUDE_ID in inputs:
+        text = (
+            "Reads the questionnaire and the narrative, and asks Claude. Needs the internet and "
+            "your Anthropic key; about 2-4 cents a death."
+        )
+    else:
+        text = "Reads the questionnaire and the narrative. Runs on this computer, free."
+    if P41_ID in inputs:
+        text += " The first run downloads 1.3 GB."
+    return text
 
 
 def _check(name: str, refit: np.ndarray, stored: np.ndarray, say) -> dict[str, Any]:
@@ -130,14 +185,42 @@ def raw_input(data: Path, codebook: Path, training_ids: Sequence[str]) -> InputF
     )
 
 
-def export_p6_1_3(
+def content_words_check(data: Path, train: Sequence[str]) -> dict[str, Any]:
+    """R3's counter on every training narrative: the rule admitted them all, so none may fall
+    below the minimum here. One that does means the counter is not the training rule."""
+    wanted = set(train)
+    with data.open(encoding="utf-8", newline="") as handle:
+        counts = [
+            content_word_count(row["narrative"])
+            for row in csv.DictReader(handle)
+            if row["sid"] in wanted
+        ]
+    below = sum(1 for n in counts if n < MIN_CONTENT_WORDS)
+    if len(counts) != len(wanted):
+        raise ExportError(f"{data} does not hold every training narrative")
+    if below:
+        raise ExportError(
+            f"{below} training narratives have fewer than {MIN_CONTENT_WORDS} content words: "
+            "the counter is not the rule that admitted them"
+        )
+    return {
+        "rule": RULE,
+        "minimum": MIN_CONTENT_WORDS,
+        "nltk": nltk_version(),
+        "records": len(counts),
+        "below_minimum": below,
+    }
+
+
+def export_p6_1(
+    pipeline: str,
     *,
     results: Path,
     data: Path,
     codebook: Path,
-    raw_data: Path,
+    raw_data: Path | None,
     raw_codebook: Path,
-    prompt: Path,
+    prompt: Path | None,
     folds: Path,
     label_space: str,
     out: Path,
@@ -149,9 +232,17 @@ def export_p6_1_3(
     from va.embeddings import E5Embedder, EmbeddingCache
     from va.pipelines.p3_structured import StructuredSupervised
     from va.pipelines.p4_1_embedding import FrozenEmbeddingClassifier
-    from va.pipelines.p6_1_fusion import FusionInput, LearnedFusion
+    from va.pipelines.p6_1_fusion import SOFT_VOTE, FusionInput, LearnedFusion
     from va.select_a6 import comparator_constraints
 
+    if pipeline not in VARIANTS:
+        raise ExportError(f"{pipeline} is not one of the P6.1 options this export handles")
+    expected = list(VARIANTS[pipeline])
+    claude, narrative_model = CLAUDE_ID in expected, P41_ID in expected
+    if claude and (raw_data is None or prompt is None):
+        raise ExportError(f"{pipeline} asks Claude, so it needs the raw answers and the prompt")
+    FUSION = pipeline
+    final_id = pipeline.lower().replace(".", "_")
     say = progress
     out = refuse_inside_repository(out, "A model package")
     if out.exists():
@@ -180,7 +271,6 @@ def export_p6_1_3(
         raise ExportError(f"no stored {FUSION} run under {results}")
     log = json.loads((fusion_dir / "selection.json").read_text(encoding="utf-8"))
     input_runs = {i["model_id"]: i["config_hash"] for i in log["config"]["inputs"]}
-    expected = ["P3", "P4.1", "P6.2.2-claude-opus-5-5"]
     if list(input_runs) != expected:
         raise ExportError(f"{FUSION} combines {list(input_runs)}; this export expects {expected}")
     runs = {
@@ -198,7 +288,7 @@ def export_p6_1_3(
     # 1a. P3: XGBoost, refitted and used before anything imports torch.
     p3_ref = StructuredSupervised(space)
     if p3_ref.config_hash != input_runs["P3"]:
-        raise ExportError("P3's configuration differs from the one P6.1.3 was trained on")
+        raise ExportError(f"P3's configuration differs from the one {FUSION} was trained on")
     p3_candidate = _candidate(p3_ref, runs["P3"])
     say(f"refitting P3 ({p3_candidate.name}) on {len(train)} records")
     p3 = StructuredSupervised(space, candidates=(p3_candidate,))
@@ -211,41 +301,49 @@ def export_p6_1_3(
         p3_component = classifier.write_p3(p3, dataset.questions, staging, "p3")
 
         # 1b. P4.1 on the stored e5 vectors.
-        cache = EmbeddingCache()
-        e5 = E5Embedder()
-        p41_ref = FrozenEmbeddingClassifier(space, embedder=e5, cache=cache)
-        if p41_ref.config_hash != input_runs["P4.1"]:
-            raise ExportError("P4.1's configuration differs from the one P6.1.3 was trained on")
-        p41_candidate = _candidate(p41_ref, runs["P4.1"])
-        say(f"refitting P4.1 ({p41_candidate.name}) on the stored e5 vectors")
-        p41 = FrozenEmbeddingClassifier(
-            space, embedder=e5, cache=cache, candidates=(p41_candidate,)
-        )
-        p41.fit(dataset.subset(train), labels, context=context)
-        p41.config_hash = p41_ref.config_hash
-        p41_holdout = p41.predict(holdout, stage=Stage.PREDICT).probs
-        checks["P4.1"] = _check("P4.1", p41_holdout, loaded["P4.1"].holdout.probs, say)
-        e5_component = embedder.write_e5(
-            "p4_1_embedder",
-            embedder.snapshot_folder(
-                embedder.Component("e5", "embedder", settings={"spec": asdict(e5.spec)}), hub
-            ),
-        )
-        p41_component = classifier.write_p4_1(p41, staging, "p4_1", "p4_1_embedder")
+        parts: dict[str, Any] = {P3_ID: p3_component}
+        p41_candidate = None
+        if narrative_model:
+            cache = EmbeddingCache()
+            e5 = E5Embedder()
+            p41_ref = FrozenEmbeddingClassifier(space, embedder=e5, cache=cache)
+            if p41_ref.config_hash != input_runs["P4.1"]:
+                raise ExportError(
+                    f"P4.1's configuration differs from the one {FUSION} was trained on"
+                )
+            p41_candidate = _candidate(p41_ref, runs["P4.1"])
+            say(f"refitting P4.1 ({p41_candidate.name}) on the stored e5 vectors")
+            p41 = FrozenEmbeddingClassifier(
+                space, embedder=e5, cache=cache, candidates=(p41_candidate,)
+            )
+            p41.fit(dataset.subset(train), labels, context=context)
+            p41.config_hash = p41_ref.config_hash
+            p41_holdout = p41.predict(holdout, stage=Stage.PREDICT).probs
+            checks["P4.1"] = _check("P4.1", p41_holdout, loaded["P4.1"].holdout.probs, say)
+            e5_component = embedder.write_e5(
+                "p4_1_embedder",
+                embedder.snapshot_folder(
+                    embedder.Component("e5", "embedder", settings={"spec": asdict(e5.spec)}), hub
+                ),
+            )
+            p41_component = classifier.write_p4_1(p41, staging, "p4_1", "p4_1_embedder")
+            parts[P41_ID] = p41_component
 
         # 1c. P6.2.2: pinned, not refitted.
-        p622_id = "P6.2.2-claude-opus-5-5"
-        p622_log = json.loads((runs[p622_id] / "selection.json").read_text(encoding="utf-8"))
-        rule = next(f for f in p622_log["fits"] if f.get("fold_id") == HOLDOUT_MODEL_FIT)
-        p622_component = hosted.write_p6_2_2(
-            p622_log["config"],
-            rule["chosen"]["name"],
-            config_hash=input_runs[p622_id],
-            prompt=prompt,
-            codebook=raw_codebook,
-            folder=staging,
-            component_id="p6_2_2",
-        )
+        rule = None
+        if claude:
+            p622_log = json.loads((runs[CLAUDE_ID] / "selection.json").read_text(encoding="utf-8"))
+            rule = next(f for f in p622_log["fits"] if f.get("fold_id") == HOLDOUT_MODEL_FIT)
+            p622_component = hosted.write_p6_2_2(
+                p622_log["config"],
+                rule["chosen"]["name"],
+                config_hash=input_runs[CLAUDE_ID],
+                prompt=prompt,
+                codebook=raw_codebook,
+                folder=staging,
+                component_id="p6_2_2",
+            )
+            parts[CLAUDE_ID] = p622_component
 
         # 1d. The combiner, on the inputs' stored predictions.
         inputs = [FusionInput(m, input_runs[m], loaded[m]) for m in expected]
@@ -253,88 +351,101 @@ def export_p6_1_3(
         fusion_ref = LearnedFusion(space, name=FUSION, inputs=inputs)
         if fusion_ref.config_hash != fusion_dir.parent.name:
             raise ExportError(f"{FUSION}'s configuration differs from the stored run's")
-        fusion_candidate = _candidate(fusion_ref, fusion_dir)
+        # Soft voting is not in the trained candidates' list; it fits nothing.
+        soft = _stored_choice(fusion_dir) == SOFT_VOTE.as_dict()
+        fusion_candidate = SOFT_VOTE if soft else _candidate(fusion_ref, fusion_dir)
         say(f"refitting the {FUSION} combiner ({fusion_candidate.name})")
         fusion = LearnedFusion(
             space,
             name=FUSION,
             inputs=inputs,
             constraints=constraints,
-            candidates=(fusion_candidate,),
-            soft_vote=False,
+            candidates=() if soft else (fusion_candidate,),
+            soft_vote=soft,
         )
         fusion.fit(dataset.subset(train), labels, context=context)
         fusion.config_hash = fusion_ref.config_hash
+        if fusion.chosen is None or fusion.chosen.name != fusion_candidate.name:
+            raise ExportError(f"{FUSION}: the refit chose another combiner than the stored run")
         fused = fusion.predict(holdout, stage=Stage.HOLDOUT).probs
-        fusion_run = load_arm_run(fusion_dir, space)
-        checks[FUSION] = _check(f"{FUSION} combiner", fused, fusion_run.holdout.probs, say)
+        stored_fusion_run = load_arm_run(fusion_dir, space)
+        checks[FUSION] = _check(f"{FUSION} combiner", fused, stored_fusion_run.holdout.probs, say)
         combiner_component = combiner.write_fusion(
-            fusion, staging, "p6_1_3", ("p3", "p4_1", "p6_2_2")
+            fusion, staging, final_id, tuple(COMPONENT[m] for m in expected)
         )
 
         main_spec = main_input(
-            data, codebook, train, narrative_read=True, site_read=True, min_content_words=0
+            data,
+            codebook,
+            train,
+            narrative_read=True,
+            # P6.2.2's prompt names the site; no other part reads it.
+            site_read=claude,
+            min_content_words=MIN_CONTENT_WORDS,
         )
-        raw_spec = raw_input(raw_data, raw_codebook, train)
+        content_words = content_words_check(data, train)
+        say(
+            f"content words (R3): {content_words['records']} training narratives, "
+            f"{content_words['below_minimum']} below {MIN_CONTENT_WORDS}"
+        )
+        specs = (main_spec, raw_input(raw_data, raw_codebook, train)) if claude else (main_spec,)
         upload, derivation = upload_for(
             questionnaire=questionnaire,
             data=data,
-            raw_data=raw_data,
+            raw_data=raw_data if claude else None,
             raw_codebook=raw_codebook,
-            inputs=(main_spec, raw_spec),
-            read_inputs={"main", "raw"},
+            inputs=specs,
+            read_inputs={spec.id for spec in specs},
             train=train,
             progress=say,
         )
+        components = [parts[P3_ID]]
+        if narrative_model:
+            components += [e5_component, parts[P41_ID]]
+        if claude:
+            components.append(parts[CLAUDE_ID])
+        components.append(combiner_component)
+        candidates_used = {"P3": p3_candidate.name, "combiner": fusion_candidate.name}
+        if p41_candidate is not None:
+            candidates_used["P4.1"] = p41_candidate.name
+        if rule is not None:
+            candidates_used["P6.2.2 rule"] = rule["chosen"]["name"]
         arguments = dict(
             name=name,
             pipeline=FUSION,
             label_space=space,
-            inputs=(main_spec, raw_spec),
+            inputs=specs,
             upload=upload,
-            components=(
-                p3_component,
-                e5_component,
-                p41_component,
-                p622_component,
-                combiner_component,
-            ),
-            final="p6_1_3",
+            components=tuple(components),
+            final=final_id,
             abstention={"rule": "anchor-0.4", "threshold": 0.4},
             card={
-                "title": "Enhanced",
-                "part_names": {
-                    "p3": "Questionnaire XGBoost",
-                    "p4_1": "Narrative e5 + logistic regression",
-                    "p6_2_2": "Claude Opus 5.5 prompt",
-                },
-                "subtitle": (
-                    "Reads the questionnaire and the narrative, and asks Claude. Needs the "
-                    "internet and your Anthropic key; about 2-4 cents a death."
-                ),
-                "description": (
-                    "P6.1.3: learned fusion of P3 (XGBoost on the coded questionnaire), P4.1 "
-                    "(e5-large-v2 narrative embeddings with a classifier) and P6.2.2 (Claude Opus "
-                    "5.5 reading the raw questionnaire and the narrative)."
-                ),
-                "candidates": {
-                    "P3": p3_candidate.name,
-                    "P4.1": p41_candidate.name,
-                    "P6.2.2 rule": rule["chosen"]["name"],
-                    "combiner": fusion_candidate.name,
-                },
+                "title": model_title(fusion_candidate.family, expected),
+                "subtitle": model_subtitle(expected),
+                "metrics": outer_metrics(stored_fusion_run, dataset.truth, space),
+                "part_names": {COMPONENT[m]: PART_NAME[m] for m in expected},
+                "description": f"{FUSION}: " + model_title(fusion_candidate.family, expected) + ".",
+                "candidates": candidates_used,
                 "intended_use": (
                     "Mortality surveillance and research on adult PHMRC-format verbal autopsies; "
-                    "not the certification of an individual death. Sends each record to "
-                    "Anthropic: only for data whose owner allows it."
+                    "not the certification of an individual death."
+                    + (
+                        " Sends each record to Anthropic: only for data whose owner allows it."
+                        if claude
+                        else ""
+                    )
                 ),
             },
-            requirements={
-                "internet": True,
-                "hosted_service": "Anthropic (Claude Opus 5.5), with the user's own key",
-                "gpu": False,
-                "memory_gb": 6,
-            },
+            requirements=(
+                {
+                    "internet": True,
+                    "hosted_service": "Anthropic (Claude Opus 5.5), with the user's own key",
+                    "gpu": False,
+                    "memory_gb": 6 if narrative_model else 2,
+                }
+                if claude
+                else {"internet": False, "gpu": False, "memory_gb": 6 if narrative_model else 2}
+            ),
             provenance={
                 "run": f"{FUSION}/{fusion_dir.parent.name}/{assignment.hash}",
                 "inputs": input_runs,
@@ -342,10 +453,15 @@ def export_p6_1_3(
                 "label_space_hash": space.hash,
                 "data_sha256": file_sha256(data),
                 "codebook_sha256": file_sha256(codebook),
-                "raw_data_sha256": file_sha256(raw_data),
+                **(
+                    {"raw_data_sha256": file_sha256(raw_data)}
+                    if claude and raw_data is not None
+                    else {}
+                ),
                 "raw_codebook_sha256": file_sha256(raw_codebook),
                 "questionnaire_sha256": file_sha256(questionnaire),
                 "derivation_check": derivation,
+                "content_words_check": content_words,
                 "folds_sha256": file_sha256(folds),
                 "training_records": len(train),
                 "holdout_check": checks,
@@ -387,24 +503,27 @@ def export_p6_1_3(
             say(f"input checks: {len(report.accepted)} pass, {len(report.excluded)} excluded")
             files = write_accepted(package, {"main": user_file}, report, check_dir / "checked")
             # Claude's stored answers for the deaths that passed the checks, in their order.
-            stored_ids = list(loaded[p622_id].holdout.record_ids)
-            keep = [stored_ids.index(r) for r in report.accepted]
-            stored_answers = check_dir / "p6_2_2.stored.npz"
-            with stored_answers.open("xb") as handle:
-                np.savez(
-                    handle,
-                    record_ids=np.asarray(report.accepted),
-                    probs=loaded[p622_id].holdout.probs[keep],
-                )
+            substitutes = {}
+            if claude:
+                stored_ids = list(loaded[CLAUDE_ID].holdout.record_ids)
+                keep = [stored_ids.index(r) for r in report.accepted]
+                stored_answers = check_dir / "p6_2_2.stored.npz"
+                with stored_answers.open("xb") as handle:
+                    np.savez(
+                        handle,
+                        record_ids=np.asarray(report.accepted),
+                        probs=loaded[CLAUDE_ID].holdout.probs[keep],
+                    )
+                substitutes["p6_2_2"] = stored_answers
             final = run_pipeline(
                 package,
                 files,
                 check_dir / "run",
                 cache=hub,
-                substitutes={"p6_2_2": stored_answers},
+                substitutes=substitutes,
                 progress=say,
             )
-            p41_out = load_output(check_dir / "run" / "p4_1.npz")
+            p41_out = load_output(check_dir / "run" / "p4_1.npz") if narrative_model else None
         finally:
             for path in sorted(check_dir.rglob("*"), reverse=True):
                 path.unlink() if path.is_file() else path.rmdir()
@@ -415,16 +534,19 @@ def export_p6_1_3(
         # The check files follow the data file's order; compare record by record.
         position = {r: i for i, r in enumerate(final["record_ids"])}
         end_to_end = final["probs"][[position[r] for r in compared]]
-        p41_position = {r: i for i, r in enumerate(p41_out["record_ids"])}
-        p41_live = p41_out["probs"][[p41_position[r] for r in compared]]
         stored_position = {r: i for i, r in enumerate(holdout_ids)}
         rows = [stored_position[r] for r in compared]
-        stored_fusion = fusion_run.holdout.probs[rows]
+        stored_fusion = stored_fusion_run.holdout.probs[rows]
         difference = float(np.max(np.abs(end_to_end - stored_fusion)))
         changed = int(np.sum(end_to_end.argmax(axis=1) != stored_fusion.argmax(axis=1)))
-        vector_difference = float(np.max(np.abs(p41_live - loaded["P4.1"].holdout.probs[rows])))
+        vector_difference = None
+        if p41_out is not None:
+            p41_position = {r: i for i, r in enumerate(p41_out["record_ids"])}
+            p41_live = p41_out["probs"][[p41_position[r] for r in compared]]
+            vector_difference = float(np.max(np.abs(p41_live - loaded[P41_ID].holdout.probs[rows])))
+        alone = "" if vector_difference is None else f" (P4.1 alone {vector_difference:.3g})"
         say(
-            f"end to end: largest difference {difference:.3g} (P4.1 alone {vector_difference:.3g}),"
+            f"end to end: largest difference {difference:.3g}{alone},"
             f" top cause changed for {changed} of {len(compared)} records"
         )
         if difference > END_TO_END_TOLERANCE or changed > END_TO_END_TOP_CHANGES:
@@ -437,7 +559,7 @@ def export_p6_1_3(
             "records": len(compared),
             "excluded_by_input_checks": excluded,
             "largest_difference": difference,
-            "p4_1_largest_difference": vector_difference,
+            **({} if vector_difference is None else {"p4_1_largest_difference": vector_difference}),
             "top_cause_changed": changed,
             "tolerance": END_TO_END_TOLERANCE,
             "top_changes_allowed": END_TO_END_TOP_CHANGES,

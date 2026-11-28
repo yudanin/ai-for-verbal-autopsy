@@ -35,7 +35,7 @@ export const RESULT_FILES = [
 const MAX_UPLOAD = 200 * 1024 * 1024;
 
 export type PackageSummary = {
-  ok: true; name: string; pipeline: string; label_space: string; causes: number;
+  ok: true; name: string; pipeline: string; label_space: string; causes: number; cause_list?: string[];
   inputs: { id: string; template: string; columns: number; description: string }[];
   components: { id: string; kind: string }[]; final: string;
   abstention: { rule: string; threshold: number };
@@ -138,7 +138,7 @@ export async function packageByName(name: string): Promise<PackageSummary> {
   return match;
 }
 
-/** The short name a package's card gives ("Standard"), else its pipeline id. */
+/** The model name a package's card gives ("XGBoost on the coded questionnaire"), else its pipeline id. */
 export function displayName(summary: PackageSummary) {
   return typeof summary.card.title === "string" && summary.card.title ? summary.card.title : summary.pipeline;
 }

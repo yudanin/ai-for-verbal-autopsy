@@ -1,34 +1,36 @@
 # Verbal Autopsy Analyzer: user guide
 
 The Verbal Autopsy Analyzer estimates the likely cause of death of adults from a verbal autopsy
-questionnaire, or says "Undetermined" when the model is not sure enough. It explains each result. It is for mortality surveillance and research,
-not for certifying an individual death.
+questionnaire, or says "Undetermined" when the model is not sure enough. It explains each result.
+It is for mortality surveillance and research, not for certifying an individual death.
 
 Start it as the install guide says; it opens at http://127.0.0.1:3000/tool.
 
-## The two analyses
+## The models
 
-| | Standard (P3) | Enhanced (P6.1.3) |
-|---|---|---|
-| What it is | A classifier (XGBoost) on the coded questionnaire | Three models combined: P3, a classifier on the narrative (P4.1), and Claude reading the questionnaire and the narrative (P6.2.2) |
-| Agreement with the reference cause (PHMRC, held-out cases) | 0.499 | 0.593 |
-| Needs | nothing: offline, free | the internet, your own Anthropic key, and your confirmation that the records may be sent to Anthropic |
-| Cost | none | about 2 cents a death in batch mode, about 4 cents live |
-| File | the questionnaire file | the same questionnaire file |
+| Model | Correctness | CSMF accuracy | Needs | Cost |
+|---|---|---|---|---|
+| XGBoost on the coded questionnaire (P3) | 48.7% | 65.0% | nothing: offline | free |
+| Average of questionnaire XGBoost and narrative e5 (P6.1.6) | 51.6% | 65.2% | nothing: offline; the first run downloads 1.3 GB | free |
+| Logistic regression combining questionnaire XGBoost and Claude Opus 5.5 (P6.1.2) | 58.4% | 72.0% | the internet, your Anthropic key, your confirmation | about 2 cents a death in batch mode, 4 cents live |
+| Logistic regression combining questionnaire XGBoost, narrative e5 and Claude Opus 5.5 (P6.1.3) | 58.8% | 71.7% | as P6.1.2; the first run downloads 1.3 GB | as P6.1.2 |
 
-Agreement is the share of deaths where the tool's cause matched the reference cause recorded by
-the hospital in the PHMRC study. Enhanced sends each record to Anthropic: use it only for data
-whose owner allows that.
+**Correctness** is the share of deaths whose top cause matched the reference cause recorded by the
+hospital in the PHMRC study. **CSMF accuracy** says how close the predicted share of each cause is
+to the true share over all the deaths (1 is perfect). Both come from cross-validation on 4,519
+PHMRC adult deaths, with every death given a cause. The two models that ask Claude send each
+record to Anthropic: use them only for data whose owner allows that. All four take the same file.
 
 ## A run, step by step
 
-**1. Choose the analysis.** The page lists the analyses (model packages) the tool has: Standard
-and Enhanced, and any you added.
+**1. Choose the analysis.** The page lists the models the tool has. Each card gives the model's
+name (its combiner and its parts), its correctness and CSMF accuracy, and what it reads and
+needs.
 
 **2. Download the template.** "Download the template" gives the file to fill in (the header
 only). "Download data dictionary (codebook)" gives one row per column: the question, what to
 enter, whether it may be blank, whether the model reads it. "How to fill it in" opens a short
-page. Both analyses take the same file: the PHMRC adult questionnaire as collected (169 columns:
+page. Every model takes the same file: the PHMRC adult questionnaire as collected (169 columns:
 `sid`, site, sex, year of death, the two ages, the 162 answers of sections a1-a5 in the PHMRC
 file's order, and the narrative). From it, the tool builds the files the models were trained on.
 
@@ -45,7 +47,7 @@ file's order, and the narrative). From it, the tool builds the files the models 
 PHMRC data from GHDx is already in this layout: keep these columns, in this order, and add the
 narrative.
 
-**4. Upload and estimate the cause of death.** Choose the file. For Enhanced, also:
+**4. Upload and estimate the cause of death.** Choose the file. For a model that asks Claude, also:
 
 - choose the mode: live (answers as they come) or batch (half the price; answers can take up to a
   day, usually under an hour); automatic uses batch from 100 deaths;
@@ -56,8 +58,8 @@ Then press **Run evaluation**. The tool checks the file first:
 
 - **A refused file** (wrong layout, wrong encoding, duplicate ids): nothing runs. The check report
   says what to fix.
-- **Excluded deaths** (a value not seen in training, age under 15 or unknown): listed with their
-  reasons; the other deaths go on.
+- **Excluded deaths** (a value not seen in training, age under 15 or unknown, and for a model that
+  reads the narrative, a narrative with fewer than 3 content words): listed with their reasons; the other deaths go on.
 
 If any death passes, the run starts and its page opens.
 
@@ -66,8 +68,9 @@ If any death passes, the run starts and its page opens.
 The Results page lists every run, newest first, including earlier ones. Open a run to see:
 
 - **Summary:** how many deaths got a cause, were undetermined, got no result, or were excluded.
+  **Open report** opens the run's report page.
 - **Each death:** the assigned cause, or **Undetermined** (the top probability is below 0.4), or
-  **No result** (with the reason; for Enhanced this is the error Anthropic's service returned).
+  **No result** (with the reason; for a model that asks Claude, the error Anthropic's service returned).
   Click a death to see its explanation.
 - **Downloads:** `predictions.csv` (every death, its top three causes and all 34 probabilities),
   `interpretation.csv`, `report.html` (one page to read or print), `manifest.json` (what ran, on
@@ -76,29 +79,30 @@ The Results page lists every run, newest first, including earlier ones. Open a r
 **The explanation of a death**
 
 - **The top three causes** and their probabilities.
-- **Each part's own top cause** (Enhanced): where Questionnaire XGBoost, Narrative e5 + logistic
-  regression and Claude Opus 5.5 prompt agree or differ.
-- **How much each part favoured this cause** over the second (Enhanced): an exact split of the
-  final model's score. Positive numbers favour the assigned cause.
+- **Each part's own top cause** (combined models): where Questionnaire XGBoost, Narrative e5 +
+  logistic regression and Claude Opus 5.5 prompt agree or differ.
+- **How much each part favoured this cause** over the second (logistic regression combiners): an
+  exact split of the final model's score. Positive numbers favour the assigned cause.
 - **Questions that raised this cause's score most** (Questionnaire XGBoost): from the model's own
   calculation. They describe the model, not the death.
 - **Narrative sentences whose removal lowers this cause's probability most** (Narrative e5 +
-  logistic regression, Enhanced).
-- **Claude Opus 5.5 prompt's stated reason** (Enhanced): what the model said, not evidence of
+  logistic regression).
+- **Claude Opus 5.5 prompt's stated reason**: what the model said, not evidence of
   how it decided.
 
-## Adding a model package
+## The Models page
 
-On the Models page, choose a package folder (the one with `package.yaml`). The tool checks every
-file, the cause list, the input layout and the library versions, and keeps the package only if
-every check passes. Use packages from a trusted source only: the checks detect damage, not
-deliberate tampering.
+One section per model: its name, its correctness and CSMF accuracy, the causes it can assign
+(**34 causes** opens the list), the file it takes (**169 columns** opens the codebook), when it
+says Undetermined, what it needs, and its intended use.
+
+Adding a model package from this page is switched off for now.
 
 ## Good to know
 
 - The tool answers on your own computer only. Your files and results stay in your `va-tool`
-  folder; only Enhanced sends records out, to Anthropic, after you confirm.
+  folder; only the models that ask Claude send records out, to Anthropic, after you confirm.
 - The models were trained and checked on PHMRC adult deaths (six sites, hospital reference
   causes). On other populations, check the results against physician review before relying on
   them.
-- The first Enhanced run downloads the narrative model (1.3 GB) once.
+- The first run of a model with narrative e5 downloads it (1.3 GB) once.

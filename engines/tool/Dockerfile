@@ -27,7 +27,7 @@ COPY repo/pyproject.toml repo/uv.lock repo/README.md /tmp/lock/
 # the same release. --no-deps: the exported list is already complete.
 RUN cd /tmp/lock \
  && uv export --frozen --no-dev --no-hashes --no-emit-project \
-      --extra classifiers --extra deploy --extra embed \
+      --extra classifiers --extra deploy --extra embed --extra narrative \
     | grep -v -E '^(torch|triton|nvidia-|cuda-)' > /tmp/requirements.txt \
  && uv venv /app/venv --python "$(command -v python3)" \
  && uv pip install --python /app/venv/bin/python --no-deps -r /tmp/requirements.txt \

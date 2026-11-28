@@ -75,7 +75,7 @@ def write_report(
         "<meta name='viewport' content='width=device-width, initial-scale=1'>",
         f"<title>VA results: {_e(name)}</title>",
         f"<style>{STYLE}</style></head><body><main>",
-        f"<h1>Verbal autopsy results: {_e(name)} analysis</h1>",
+        f"<h1>Verbal autopsy results: {_e(name)}</h1>",
         f"<p class='muted'>Package {_e(package.name)}, run {_e(manifest['started_at'])}. "
         "For surveillance and research; not the certification of an individual death.</p>",
         "<h2>Summary</h2><table>",

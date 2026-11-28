@@ -306,6 +306,9 @@ should be sent only where its owner allows it.
 | D16 | The start scripts `start-va-tool.command` (Mac) and `start-va-tool.bat` (Windows) are shipped |
 | D17 | Changes during testing need no reinstall or new download: a dev container with the code mounted, and a release image whose updates download only the changed layers |
 | D18 | The user uploads one file, the PHMRC questionnaire as collected; the tool derives both training layouts from it (openVA 1.2.0's conversion, ported and checked exactly) instead of asking for the two training files (2026-11-27; replaces D3/D9's two files) |
+| D19 | The P6.1.3 end-to-end release check allows a probability difference of 1e-4 and no changed top cause (e5's last bits change with the batch mix) (2026-11-27) |
+| D20 | R3 uses the training rule's own counter, NLTK's Porter stemmer included; NLTK becomes a dependency of the tool (2026-11-27) |
+| D21 | Four models: P3, P6.1.2, P6.1.3 and P6.1.6. Each is named by its combiner and parts, not "Standard" or "Enhanced"; its card gives the outer-fold correctness and CSMF accuracy; "Add a package" is hidden for now, its code kept (2026-11-27) |
 
 ## 14. What is reused from PR #16
 
@@ -360,23 +363,31 @@ and a real Windows PC before it goes into a guide (acceptance test 8).
   reachable from this computer only.
 - The page is titled "Verbal Autopsy Analyzer", with the line "Estimates the likely cause of death
   from a verbal autopsy questionnaire".
-- Choose the analysis: **Standard** (P3; offline, free) or **Enhanced** (P6.1.3; needs a Claude
-  key and the internet; about 2 cents a death with the batch API, about 4 cents without; records
-  are sent to Anthropic after a confirmation). The short names come from each package's card.
+- Choose the analysis among four models (D21), each card giving the model's name (its combiner
+  and its parts), its outer-fold correctness and CSMF accuracy, and what it reads and needs:
+  XGBoost on the coded questionnaire (P3), Average of questionnaire XGBoost and narrative e5
+  (P6.1.6), both offline and free; Logistic regression combining questionnaire XGBoost and Claude
+  Opus 5.5 (P6.1.2), and the same with narrative e5 (P6.1.3), both needing a Claude key and the
+  internet (about 2 cents a death with the batch API, about 4 cents without; records are sent to
+  Anthropic after a confirmation).
 - Download the template (one header-only CSV) and its data dictionary (codebook); "How to fill it
   in" opens in the page. Fill one row per death in the PHMRC questionnaire's layout (D18): the same
-  file for both analyses.
+  file for every model.
 - Upload the file and press **Run evaluation**: the file is checked, and if any death passes, the
-  run starts at once. For Enhanced, the mode, the key and the confirmation are given before
+  run starts at once. For a model that asks Claude, the mode, the key and the confirmation are given before
   pressing it. A refused file runs nothing; the check report says what to fix.
 - Results: the list of runs (past runs too), a run's summary and table, each death's page with the
   assigned cause or "Undetermined" (top probability below 0.4), the top 3 causes, and the
-  interpretation. Downloads: predictions, interpretation, report, manifest.
+  interpretation. Downloads: predictions, interpretation, report, manifest; **Open report** opens
+  the report page.
 - A failed Claude call: that death has no result; the page shows the error Claude returned.
 - The key is kept only while the tool runs and is never saved.
-- Adding a model package: Models page, add the folder; the tool checks it before listing it.
+- Models page: each model's name, figures, causes (a list in a dialog), codebook (in a dialog),
+  abstention, needs and intended use. Adding a package from the page is switched off for now
+  (the code is kept).
 - What the results are for: surveillance and research, not certifying an individual death.
-  Agreement with the PHMRC reference on the outer folds: P3 0.487, P6.1.3 0.588.
+  Correctness (agreement with the PHMRC reference) on the outer folds: P3 0.487, P6.1.6 0.516,
+  P6.1.2 0.584, P6.1.3 0.588; CSMF accuracy 0.650, 0.652, 0.720, 0.717.
 
 **Settled for the guides:** PyTorch is in the image (D14); the image comes from GitHub's
 container registry (D15); the two start scripts are shipped (D16). Still to decide: whether the
@@ -389,14 +400,16 @@ Built on branch `tool/inference-cli` (2026-11-27). Where the build departs from 
 | Topic | Design | As built, and why |
 |---|---|---|
 | Processes (§4) | one process per component | `va/worker.py`. Needed in practice: XGBoost and torch in one process deadlock (two OpenMP runtimes); the first P6.1.3 export hung that way |
-| Release check (§4) | refit reproduces the stored holdout predictions | P3: difference 0. P6.1.3: part 1, every refit difference 0; part 2, end to end from the one file through the checks, the derivation and the live e5: 1,122 of 1,131 holdout deaths pass the checks (9 have a value no training death had, D11), largest difference 9.2e-7, no top cause changed. Both: the derivation check, 0 differing cells over 5,798 records. e5's last bits change with the batch mix, so part 2 has a tolerance (1e-4, no top cause changed; Michael to confirm) |
-| R3 (§3) | at least 3 content words for P6.1.3 | the check is built; its counter needs the training rule's Porter stemmer (NLTK, not a dependency yet). Until then the P6.1.3 package asks for no minimum |
-| Site (§3) | not read | read for P6.1.3 (P6.2.2's prompt names the site), limited to the six PHMRC sites (D11); not read for P3 |
+| Release check (§4) | refit reproduces the stored holdout predictions | P3: difference 0. P6.1.2, P6.1.3, P6.1.6: part 1, every refit difference 0 (P6.1.6's combiner is soft voting, nothing fitted); part 2, end to end from the one file through the checks, the derivation and the live e5: 1,122 of 1,131 holdout deaths pass the checks (9 have a value no training death had, D11), largest difference 9.2e-7 (P6.1.3), 8.9e-7 (P6.1.6), 0 (P6.1.2, no e5), no top cause changed. All: the derivation check, 0 differing cells over 5,798 records. e5's last bits change with the batch mix, so part 2 has a tolerance (1e-4, no top cause changed; D19) |
+| R3 (§3) | at least 3 content words for P6.1.3 | built (D20): `va/narrative_words.py` ports `build_joined.content_word_count` with NLTK's Porter stemmer (the `narrative` extra, in the image and CI). Its lists equal the original's, and 0 of 17,776 PHMRC narratives (the 5,798 training-file narratives and every OSF narrative) get a different count (NLTK 3.10.4 here, 3.9.2 for the training build). The P6.1.2, P6.1.3 and P6.1.6 packages ask for 3; each export counts the 4,519 training narratives again and stops if one falls below (none does; no holdout death is excluded by R3 either) |
+| Site (§3) | not read | read for P6.1.2 and P6.1.3 (P6.2.2's prompt names the site), limited to the six PHMRC sites (D11); not read for P3 or P6.1.6 |
 | Dev mode (§9a) | a dev container with the code mounted | `scripts/tool_dev.sh` in a terminal: the repository's own .venv, the UI copied out of Google Drive and kept in step every 2 seconds. Google Drive's folder cannot be read by a container or by the desktop app's own processes |
 | PyTorch in the image (§9) | CPU build | installed from PyTorch's CPU index; it reports `2.14.0+cpu`, so the embedder compares releases |
 | Failed Claude call (§5) | no result, the error | as designed; the error now carries the service's request id |
 | Input (§3) | the two training layouts, as given (D3, D9) | one file in the PHMRC questionnaire's layout, both training layouts derived from it (D18, `va/derive.py`), the derivation checked exactly at each export |
-| New run page (§8) | choose, download, upload, check, then run | one "Run evaluation" button checks and, if any death passes, starts the run; short names from the package card (Standard, Enhanced); "How to fill it in" in a dialog |
+| New run page (§8) | choose, download, upload, check, then run | one "Run evaluation" button checks and, if any death passes, starts the run; each card: the model's name, its outer-fold correctness and CSMF accuracy, what it reads and needs (D21); "How to fill it in" in a dialog |
+| Pipelines (§2, D1) | P3 and P6.1.3 | also P6.1.2 and P6.1.6 (D21): `va model export` handles every P6.1 option whose parts the tool can run (`va/export_fusion.py`, `VARIANTS`) |
+| Models page (§8) | each package's card and release check; add a package | the model's name, figures, causes and codebook (each in a dialog), no release-check line; "Add a package" commented out, the code kept (D21) |
 | The image (§10, test 8) | built and run on Mac and Windows | not built yet: needs Docker's VM (Colima) started and buildx installed on this Mac, and a Windows PC |
 
 Guides and cards: `docs/tool/install-guide.md`, `docs/tool/user-guide.md`, `docs/tool/model-card-P3.md`,

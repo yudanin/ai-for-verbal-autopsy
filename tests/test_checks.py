@@ -215,7 +215,15 @@ def test_r3_excludes_a_narrative_with_too_few_content_words(narrative_input, tmp
     assert report.excluded == {"b": ["R3: fewer than 3 content words in narrative"]}
 
 
-def test_r3_without_the_training_rule_is_an_error_not_a_guess(narrative_input, tmp_path):
+def test_r3_with_the_training_rule_counts_as_training_did(narrative_input, tmp_path):
+    pytest.importorskip("nltk")
+    lines = ["a,He had fever and cough for two weeks", "b,The interviewer thanked the family"]
+    report = _check(narrative_input, tmp_path, lines, header="sid,narrative")
+    assert report.excluded == {"b": ["R3: fewer than 3 content words in narrative"]}
+
+
+def test_r3_without_a_counter_is_an_error_not_a_guess(narrative_input, tmp_path, monkeypatch):
+    monkeypatch.setattr(checks, "CONTENT_WORDS", None)
     with pytest.raises(ValueError, match="no counter"):
         _check(narrative_input, tmp_path, ["a,fever cough pain"], header="sid,narrative")
 

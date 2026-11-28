@@ -18,8 +18,8 @@ jobs:
         # CI needs neither torch nor the model. `rdata` is deliberately absent here: this job is
         # also the proof that the synth and openva extras stay optional. The generator job below
         # installs them and runs the tests that skip here. `deploy` (skops) is for the saved P3
-        # model tests.
-        run: uv sync --extra dev --extra classifiers --extra deploy
+        # model tests, `narrative` (NLTK) for the narrative rule of the input checks (R3).
+        run: uv sync --extra dev --extra classifiers --extra deploy --extra narrative
       - name: Lint
         run: uv run ruff check .
       - name: Format check
@@ -43,7 +43,7 @@ jobs:
         with:
           enable-cache: true
       - name: Install
-        run: uv sync --extra dev --extra classifiers --extra synth --extra openva
+        run: uv sync --extra dev --extra classifiers --extra synth --extra openva --extra narrative
       - name: Build the format twin, which caches the pinned inputs
         run: uv run va synth format-twin --out "$RUNNER_TEMP/twin"
       - name: Convert its answers to the WHO 2016 indicators P1 and P2 read

@@ -24,7 +24,11 @@ and the training file's narratives. Before anything is written, every record of 
 files is derived from its row and compared cell by cell (the ``derivation_check``); one
 differing cell stops the export.
 
-P6.1.3's export is in ``va/export_fusion.py``.
+The P6.1 options' export (P6.1.2, P6.1.3, P6.1.6) is in ``va/export_fusion.py``.
+
+Each package's card carries the model's pooled outer-fold correctness (agreement) and CSMF
+accuracy, with no cut-off, scored from the stored run as ``va score`` scores it: the figures the
+final report gives. They come from cross-validation, never from the holdout.
 """
 
 from __future__ import annotations
@@ -266,6 +270,24 @@ def _stored_choice(run_dir: Path) -> dict[str, Any]:
     return fits[0]["chosen"]
 
 
+def outer_metrics(run: Any, truth: Any, space: Any) -> dict[str, Any]:
+    """The stored run's pooled outer-fold correctness and CSMF accuracy, with no cut-off."""
+    from va.policy import ANSWER_ALWAYS
+    from va.score import score_arm
+
+    scores = next(s for s in score_arm(run, truth, space) if s.policy == ANSWER_ALWAYS.name)
+    return {
+        "correctness": scores.outer.agreement.agreement,
+        # Over 500 resampled cause mixes, as reported; the folds' own mix says little.
+        "csmf_accuracy": scores.outer.csmf_accuracy_resampled,
+        "deaths": sum(len(fold.record_ids) for fold in run.outer),
+        "basis": (
+            "pooled outer folds of the cross-validation, PHMRC adults, no cut-off; CSMF accuracy "
+            "over 500 resampled cause mixes"
+        ),
+    }
+
+
 def export_p3(
     *,
     results: Path,
@@ -374,8 +396,9 @@ def export_p3(
             final="p3",
             abstention={"rule": "anchor-0.4", "threshold": 0.4},
             card={
-                "title": "Standard",
+                "title": "XGBoost on the coded questionnaire",
                 "subtitle": "Reads the questionnaire. Runs on this computer, free.",
+                "metrics": outer_metrics(stored, dataset.truth, space),
                 "part_names": {"p3": "Questionnaire XGBoost"},
                 "description": "P3: XGBoost on the coded questionnaire, the structured baseline.",
                 "candidate": candidate.name,
@@ -432,7 +455,9 @@ def main(argv: Sequence[str]) -> int:
         description="refit a stored run's final model, check it against the run's stored "
         "holdout predictions, and write it as a model package",
     )
-    parser.add_argument("pipeline", choices=["P3", "P6.1.3"], help="the pipeline to export")
+    parser.add_argument(
+        "pipeline", choices=["P3", "P6.1.2", "P6.1.3", "P6.1.6"], help="the pipeline to export"
+    )
     parser.add_argument("--results", type=Path, required=True, help="the stored runs' root")
     parser.add_argument("--data", type=Path, required=True, help="the training data file")
     parser.add_argument("--codebook", type=Path, required=True, help="the data file's codebook")
@@ -447,7 +472,7 @@ def main(argv: Sequence[str]) -> int:
         "layout (D18). Without it (format-twin tests), the user supplies the training layout",
     )
     parser.add_argument("--raw-codebook", type=Path, help="the raw-answers file's codebook")
-    fusion = parser.add_argument_group("P6.1.3 only")
+    fusion = parser.add_argument_group("P6.1.2 and P6.1.3 (the options that ask Claude)")
     fusion.add_argument("--raw-data", type=Path, help="the raw-answers training file")
     fusion.add_argument("--prompt", type=Path, help="P6.2.2's prompt file")
     args = parser.parse_args(list(argv))
@@ -468,13 +493,18 @@ def main(argv: Sequence[str]) -> int:
         if args.pipeline == "P3":
             package = export_p3(**common)
         else:
-            if not (args.raw_data and args.prompt and args.questionnaire and args.raw_codebook):
-                parser.error(
-                    "P6.1.3 needs --raw-data, --prompt, --questionnaire and --raw-codebook"
-                )
-            from va.export_fusion import export_p6_1_3
+            from va.export_fusion import CLAUDE_ID, VARIANTS, export_p6_1
 
-            package = export_p6_1_3(
+            claude = CLAUDE_ID in VARIANTS[args.pipeline]
+            if not (args.questionnaire and args.raw_codebook) or (
+                claude and not (args.raw_data and args.prompt)
+            ):
+                parser.error(
+                    f"{args.pipeline} needs --questionnaire and --raw-codebook"
+                    + (", --raw-data and --prompt" if claude else "")
+                )
+            package = export_p6_1(
+                args.pipeline,
                 **common,
                 raw_data=args.raw_data,
                 prompt=args.prompt,

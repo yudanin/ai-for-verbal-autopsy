@@ -99,7 +99,7 @@ def how_to_fill_in(package: Package) -> str:
     title = package.card.get("title")
     name = title if isinstance(title, str) and title else package.pipeline
     lines = [
-        f"# How to fill in the template: {name} analysis",
+        f"# How to fill in the template: {name}",
         "",
         "One file, filled in and uploaded:"
         if len(files) == 1
