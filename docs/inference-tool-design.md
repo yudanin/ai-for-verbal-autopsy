@@ -410,8 +410,9 @@ Built on branch `tool/inference-cli` (2026-11-27). Where the build departs from 
 | New run page (§8) | choose, download, upload, check, then run | one "Run evaluation" button checks and, if any death passes, starts the run; each card: the model's name, its outer-fold correctness and CSMF accuracy, what it reads and needs (D21); "How to fill it in" in a dialog |
 | Pipelines (§2, D1) | P3 and P6.1.3 | also P6.1.2 and P6.1.6 (D21): `va model export` handles every P6.1 option whose parts the tool can run (`va/export_fusion.py`, `VARIANTS`) |
 | Models page (§8) | each package's card and release check; add a package | the model's name, figures, causes and codebook (each in a dialog), no release-check line; "Add a package" commented out, the code kept (D21) |
+| Claude smoke test (§10, item 13) | one live run, at most $2 | done 2026-11-28 by Michael: P6.1.3 twice on 10 holdout deaths, live, no failed call, about $0.30 a run; the same top cause as Claude's stored answers for 9 of 10 deaths in each run |
 | The image (§10, test 8) | built and run on Mac and Windows | not built yet: needs Docker's VM (Colima) started and buildx installed on this Mac, and a Windows PC |
 
 Guides and cards: `docs/tool/install-guide.md`, `docs/tool/user-guide.md`, `docs/tool/model-card-P3.md`,
-`docs/tool/model-card-P6.1.3.md`. Acceptance tests on real data: `tests/test_acceptance_phmrc.py`
+`docs/tool/model-card-P6.1.2.md`, `docs/tool/model-card-P6.1.3.md`, `docs/tool/model-card-P6.1.6.md`. Acceptance tests on real data: `tests/test_acceptance_phmrc.py`
 (run with `VA_PHMRC_DIR` and `VA_PACKAGES` set).

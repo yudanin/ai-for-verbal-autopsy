@@ -66,5 +66,7 @@ owner allows sending records to Anthropic. Not for certifying an individual deat
 - If Anthropic retires the model, the package can no longer run: the combiner learned from that
   model's answers.
 - Claude's stated reason is what the model said, not evidence of how it decided.
-- Not yet checked: inside the release image (Linux, CPU-only PyTorch), and one live run with
-  Claude (the smoke test, item 13).
+- Live smoke test (2026-11-28): two live runs on the same 10 holdout deaths, no failed call,
+  about $0.30 each. Against Claude's stored answers, the same top cause for 9 of 10 deaths in
+  each run (P6.2.2) and 8 and 9 of 10 (the combined model); between the two runs, 10 and 9 of 10.
+- Not yet checked: inside the release image (Linux, CPU-only PyTorch).
