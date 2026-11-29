@@ -10,6 +10,10 @@
 # SITE_DIR is what `va site build --out` wrote: index.html, data.enc, .nojekyll and, with
 # --records, records/. It must lie outside the repository (DATA_POLICY.md).
 #
+# The install page for users lives beside the viewer, under install/ (scripts/publish_install.sh).
+# Its files are carried over from the live gh-pages branch into each new commit, so publishing
+# the viewer does not remove it.
+#
 # --batched (added 2026-11-14, when every push of a ~270 MB site broke with "curl 55 Broken
 # pipe"): the site's files go up in small pushes, each retried, as a chain of commits on a
 # temporary branch, gh-pages-upload. A run that stops part way can be started again: it builds
@@ -51,6 +55,13 @@ export GIT_INDEX_FILE="$INDEX"
 git_site() { git --git-dir="$GIT_DIR_ABS" --work-tree="$SITE" "$@"; }
 
 (cd "$SITE" && git_site add -A -f -- .)
+# install/ (the install page), as the live branch has it.
+if git_site fetch -q origin "+refs/heads/gh-pages:refs/remotes/origin/gh-pages" 2>/dev/null; then
+  git_site rm -q -r --cached --ignore-unmatch -- install >/dev/null
+  git_site ls-tree -r refs/remotes/origin/gh-pages -- install |
+    awk -F '\t' '{split($1, f, " "); print f[1] " " f[3] "\t" $2}' |
+    git_site update-index --add --index-info
+fi
 TREE="$(git_site write-tree)"
 COMMIT="$(printf 'Run viewer: %s\n' "$(date +%F)" | git_site commit-tree "$TREE")"
 FILES="$(git_site ls-tree -r --name-only "$TREE" | wc -l | tr -d ' ')"
