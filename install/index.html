@@ -108,7 +108,8 @@
         <td>Windows 10 or 11, 64-bit, with virtualization turned on in the BIOS (it usually is)</td></tr>
     <tr><th>Memory</th><td colspan="2">8 GB or more (16 GB recommended)</td></tr>
     <tr><th>Disk</th><td colspan="2">About 4 GB free: the tool (about 2 GB), and the narrative model
-        (1.3 GB) that two of the models download the first time you use them</td></tr>
+        (1.3 GB) that two of the models (Two-model fusion, offline and Three-model fusion, online)
+        download the first time you use them</td></tr>
     <tr><th>Rights</th><td colspan="2">An administrator account, to install Docker Desktop only</td></tr>
     <tr><th>Internet</th><td colspan="2">To download the tool (about 450 MB the first time), and for each
         run of a model that asks Claude</td></tr>
@@ -173,17 +174,20 @@
     your computer: nobody else on your network can open it.</li>
 </ol>
 <figure>
-  <img src="images/new-run.png" alt="The New run page of the Verbal Autopsy Analyzer: step 1 shows four model cards, each with its correctness and CSMF accuracy">
+  <img src="images/new-run.png" alt="The New run page of the Verbal Autopsy Analyzer: step 1 shows four model cards (Questionnaire only, offline; Two-model fusion, online; Three-model fusion, online; Two-model fusion, offline), each with a description and its evaluation results on the PHMRC dataset">
   <figcaption>The tool after it starts: the New run page, with the four models.</figcaption>
 </figure>
 
 <h2 id="use">5. Use the tool</h2>
 <p>The New run page has three steps:</p>
 <ol>
-  <li><strong>Select a model.</strong> Each card gives the model's correctness and CSMF accuracy and
-    what it needs. Two models run on your computer and are free. Two models also ask Claude, a model
-    of the company Anthropic: they need the internet and your own Anthropic key, and cost about 2 to
-    4 US cents a death.</li>
+  <li><strong>Select a model.</strong> Each card gives the model's title, what the model does and
+    needs, and its evaluation results on the PHMRC dataset (correctness and CSMF accuracy). The
+    <strong>(i)</strong> button on a card opens its model card. The two "offline" models
+    (Questionnaire only, offline and Two-model fusion, offline) run on your computer and are free.
+    The two "online" models (Two-model fusion, online and Three-model fusion, online) also ask
+    Claude, a model of the company Anthropic: they need the internet and your own Anthropic key, and
+    cost about 2 to 4 US cents a death.</li>
   <li><strong>Fill in the data template.</strong> Download the template and the data dictionary
     (codebook), fill in one row for each death, and save the file as CSV UTF-8 (comma delimited).
     PHMRC data from the Global Health Data Exchange has these columns: keep them in this order and
@@ -246,7 +250,7 @@
       <code>sk-ant-</code>.</td></tr>
     <tr><td>Every death says "Anthropic did not accept the key"</td><td>The key is not correct, or it
       was deleted. Make a new key in your Anthropic account. Nothing was sent.</td></tr>
-    <tr><td>The first run of a narrative model is slow</td><td>It downloads the narrative model
+    <tr><td>The first run of Two-model fusion, offline or Three-model fusion, online is slow</td><td>It downloads the narrative model
       (1.3 GB) once. Later runs start at once.</td></tr>
   </tbody>
 </table>
