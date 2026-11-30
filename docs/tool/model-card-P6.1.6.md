@@ -1,4 +1,6 @@
-# Model card: Average of questionnaire XGBoost and narrative e5, P6.1.6 (package `P6.1.6-phmrc_adult_gs34`)
+# Model card: Two-model fusion, offline, P6.1.6 (package `P6.1.6-phmrc_adult_gs34`)
+
+**Method.** Average of questionnaire XGBoost and narrative e5.
 
 **What it is.** Two models combined by soft voting: the mean of their probabilities for each
 cause, with nothing fitted. The P6.1 combiner search over these two inputs chose soft voting for
@@ -24,7 +26,7 @@ model (1.3 GB) once; after that it needs no internet.
 **Training data.** As P3: 4,519 PHMRC adult training deaths, 6 sites, the PHMRC hospital gold
 standard as the reference. P3 and P4.1 are the September runs' final models, refitted.
 
-**Performance.**
+**Evaluation results, PHMRC dataset.**
 
 | | Agreement | CSMF accuracy | Cohen's κ | Top-5 | ECE |
 |---|---|---|---|---|---|

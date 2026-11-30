@@ -1,4 +1,6 @@
-# Model card: XGBoost on the coded questionnaire, P3 (package `P3-phmrc_adult_gs34`)
+# Model card: Questionnaire only, offline, P3 (package `P3-phmrc_adult_gs34`)
+
+**Method.** XGBoost on the coded questionnaire.
 
 **What it is.** A classifier on the coded verbal autopsy questionnaire: XGBoost (candidate
 `xgboost-15`), chosen by random search among four families on the outer folds. It reads the 166
@@ -18,7 +20,7 @@ analysis set), aged 15 or over: 4,519 training deaths (the non-holdout records o
 Pradesh). The reference cause is the PHMRC gold standard: a hospital diagnosis under strict
 clinical criteria, not physician review of the interview.
 
-**Performance** (agreement = share of deaths whose top cause equals the reference cause).
+**Evaluation results, PHMRC dataset** (agreement = share of deaths whose top cause equals the reference cause).
 
 | | Agreement | CSMF accuracy | Cohen's κ | Top-5 | ECE |
 |---|---|---|---|---|---|

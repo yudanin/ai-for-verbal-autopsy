@@ -14,7 +14,7 @@ the guide is given to users (acceptance test 8).
 | Memory | 16 GB | 16 GB |
 | Disk | about 4 GB free | about 4 GB free |
 | Rights | an administrator account, for installing Docker only | the same |
-| Internet | to download the tool once, and for each run of a model that asks Claude (P6.1.2, P6.1.3) | the same |
+| Internet | to download the tool once, and for each run of an online model, which asks Claude (Two-model fusion, online, P6.1.2; Three-model fusion, online, P6.1.3) | the same |
 
 ## 1. Install Docker Desktop (once)
 
@@ -65,7 +65,7 @@ Everything the tool keeps is in one folder: `va-tool` in your home folder (`~/va
 |---|---|
 | `runs/` | every run: your uploaded files, the check report, the results |
 | `models/` | model packages you added |
-| `cache/` | the narrative model e5 (1.3 GB), downloaded the first time you run a model with it (P6.1.3, P6.1.6) |
+| `cache/` | the narrative model e5 (1.3 GB), downloaded the first time you run a model with it (Three-model fusion, online, P6.1.3; Two-model fusion, offline, P6.1.6) |
 
 These are records of deaths: keep the folder under the same rules as the data you put in.
 

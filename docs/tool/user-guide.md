@@ -8,26 +8,30 @@ Start it as the install guide says; it opens at http://127.0.0.1:3000/tool.
 
 ## The models
 
-| Model | Correctness | CSMF accuracy | Needs | Cost |
-|---|---|---|---|---|
-| XGBoost on the coded questionnaire (P3) | 48.7% | 65.0% | nothing: offline | free |
-| Average of questionnaire XGBoost and narrative e5 (P6.1.6) | 51.6% | 65.2% | nothing: offline; the first run downloads 1.3 GB | free |
-| Logistic regression combining questionnaire XGBoost and Claude Opus 5.5 (P6.1.2) | 58.4% | 72.0% | the internet, your Anthropic key, your confirmation | about 2 cents a death in batch mode, 4 cents live |
-| Logistic regression combining questionnaire XGBoost, narrative e5 and Claude Opus 5.5 (P6.1.3) | 58.8% | 71.7% | as P6.1.2; the first run downloads 1.3 GB | as P6.1.2 |
+| Model | What it does | Correctness | CSMF accuracy | Needs | Cost |
+|---|---|---|---|---|---|
+| Questionnaire only, offline (P3) | XGBoost on the coded questionnaire answers; does not read the narrative | 48.7% | 65.0% | nothing: offline | free |
+| Two-model fusion, online (P6.1.2) | Logistic regression combines XGBoost on the coded questionnaire answers and Claude Opus 5.5, which gets the questionnaire answers and the narrative in one prompt | 58.4% | 72.0% | the internet, your Anthropic key, your confirmation | about 2 cents a death in batch mode, 4 cents live |
+| Three-model fusion, online (P6.1.3) | Logistic regression combines XGBoost on the coded questionnaire answers, logistic regression on e5-large-v2 embeddings of the narrative, and Claude Opus 5.5 | 58.8% | 71.7% | as Two-model fusion, online; the first run downloads the e5 model (1.3 GB) once | as Two-model fusion, online |
+| Two-model fusion, offline (P6.1.6) | The average of the cause probabilities of XGBoost on the coded questionnaire answers and logistic regression on e5-large-v2 embeddings of the narrative | 51.6% | 65.2% | nothing: offline; the first run downloads the e5 model (1.3 GB) once | free |
 
 **Correctness** is the share of deaths whose top cause matched the reference cause recorded by the
 hospital in the PHMRC study. **CSMF accuracy** says how close the predicted share of each cause is
 to the true share over all the deaths (1 is perfect). Both come from cross-validation on 4,519
-PHMRC adult deaths, with every death given a cause. The two models that ask Claude send each
+PHMRC adult deaths, with every death given a cause. The two online models ask Claude and send each
 record to Anthropic: use them only for data whose owner allows that. All four take the same file.
 
 ## A run, step by step
 
 The New run page has three steps.
 
-**Step 1. Select a model.** The page lists the models the tool has. Each card gives the model's
-name (its combiner and its parts), its correctness and CSMF accuracy, and what it reads and
-needs. **About the data** opens a page on the deaths the models learned from: the PHMRC study,
+**Step 1. Select a model.** The page lists the models the tool has, in the order of the table
+above. Each card has a blue title area with the radio button, the model's title and an **(i)**
+button. Below it: what the model does and needs, then "Evaluation results, PHMRC dataset:" with
+its correctness and CSMF accuracy. The selected card turns off-white. Point at **(i)** to see the
+model card (click it to keep the card open; Close or Escape closes it): what the model does, its
+parts and how they are combined, the PHMRC evaluation data, the evaluation results, what it needs,
+and its intended use and limits. **About the data** opens a page on the deaths the models learned from: the PHMRC study,
 its six sites, the two public files (questionnaires and narratives) and how they were joined,
 with links to the sources.
 
@@ -100,7 +104,8 @@ The Results page lists every run, newest first, including earlier ones. Open a r
 
 ## The Models page
 
-One section per model: its name, its correctness and CSMF accuracy, the causes it can assign
+One section per model: its title, its evaluation results on the PHMRC dataset (correctness and
+CSMF accuracy), the causes it can assign
 (**34 causes** opens the list), the file it takes (**169 columns** opens the codebook), when it
 says Undetermined, what it needs, and its intended use.
 
@@ -113,4 +118,5 @@ Adding a model package from this page is switched off for now.
 - The models were trained and checked on PHMRC adult deaths (six sites, hospital reference
   causes). On other populations, check the results against physician review before relying on
   them.
-- The first run of a model with narrative e5 downloads it (1.3 GB) once.
+- The first run of a model with narrative e5 (Three-model fusion, online, or Two-model fusion,
+  offline) downloads it (1.3 GB) once.

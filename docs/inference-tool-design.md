@@ -364,11 +364,15 @@ and a real Windows PC before it goes into a guide (acceptance test 8).
   reachable from this computer only.
 - The page is titled "Verbal Autopsy Analyzer", with the line "Estimates the likely cause of death
   from a verbal autopsy questionnaire".
-- Step 1, "Select a model": four models (D21), each card giving the model's name (its combiner
-  and its parts), its outer-fold correctness and CSMF accuracy, and what it reads and needs:
-  XGBoost on the coded questionnaire (P3), Average of questionnaire XGBoost and narrative e5
-  (P6.1.6), both offline and free; Logistic regression combining questionnaire XGBoost and Claude
-  Opus 5.5 (P6.1.2), and the same with narrative e5 (P6.1.3), both needing a Claude key and the
+- Step 1, "Select a model": four models (D21), in this order: Questionnaire only, offline (P3);
+  Two-model fusion, online (P6.1.2); Three-model fusion, online (P6.1.3); Two-model fusion,
+  offline (P6.1.6) (titles from 2026-11-30, Michael). Each card has a blue title area (radio
+  button, title, an (i) button that opens the model card), then a description that names each
+  method and what the model needs, then "Evaluation results, PHMRC dataset:" with the outer-fold
+  correctness and CSMF accuracy. The model card (the package card's `method`, `parts` and
+  `combination`) adds the PHMRC evaluation data, requirements, and intended use and limits. The
+  long names (for example "Average of questionnaire XGBoost and narrative e5") stay as each card's
+  `method`. P3 and P6.1.6 are offline and free; P6.1.2 and P6.1.3 need a Claude key and the
   internet (about 2 cents a death with the batch API, about 4 cents without; records are sent to
   Anthropic after a confirmation). Under the heading, one line on the training deaths and an
   "About the data" dialog: the PHMRC study, the two public files (GHDx, OSF) and how they were

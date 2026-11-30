@@ -1,4 +1,6 @@
-# Model card: Logistic regression combining questionnaire XGBoost, narrative e5 and Claude Opus 5.5, P6.1.3 (package `P6.1.3-phmrc_adult_gs34`)
+# Model card: Three-model fusion, online, P6.1.3 (package `P6.1.3-phmrc_adult_gs34`)
+
+**Method.** Logistic regression combining questionnaire XGBoost, narrative e5 and Claude Opus 5.5.
 
 **What it is.** Learned fusion of three models, combined by a penalised multinomial regression
 (combiner `logistic-00`):
@@ -23,7 +25,7 @@ it. PHMRC is public.
 **Training data.** As P3: 4,519 PHMRC adult training deaths, 6 sites, the PHMRC hospital gold
 standard as the reference. The combiner was trained on its inputs' out-of-fold predictions.
 
-**Performance.**
+**Evaluation results, PHMRC dataset.**
 
 | | Agreement | CSMF accuracy | Cohen's κ | Top-5 | ECE |
 |---|---|---|---|---|---|
