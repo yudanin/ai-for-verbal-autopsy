@@ -396,10 +396,22 @@ def export_p3(
             final="p3",
             abstention={"rule": "anchor-0.4", "threshold": 0.4},
             card={
-                "title": "XGBoost on the coded questionnaire",
-                "subtitle": "Reads the questionnaire. Runs on this computer, free.",
+                "title": "Questionnaire only, offline",
+                "subtitle": (
+                    "XGBoost on the coded questionnaire answers; does not read the narrative. "
+                    "Runs on this computer, so no records leave it and there is no cost."
+                ),
+                "method": "XGBoost on the coded questionnaire",
                 "metrics": outer_metrics(stored, dataset.truth, space),
                 "part_names": {"p3": "Questionnaire XGBoost"},
+                "parts": [
+                    {
+                        "reads": "The coded questionnaire answers, sex and age",
+                        "model": "XGBoost",
+                        "setting": candidate.name,
+                    }
+                ],
+                "combination": {"text": "None: one model."},
                 "description": "P3: XGBoost on the coded questionnaire, the structured baseline.",
                 "candidate": candidate.name,
                 "intended_use": (

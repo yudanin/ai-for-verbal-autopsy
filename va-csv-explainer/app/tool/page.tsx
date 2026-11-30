@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { PackageSummary, RunState } from "@/lib/tool";
-import { AboutTheData, Modal, metricsLine, modelTitle } from "./modal";
+import { AboutTheData, CENTS, Metrics, Modal, ModelCard, modelTitle } from "./modal";
 
 type Listed = PackageSummary | { ok: false; error: string; folder: string };
 type Check = {
@@ -11,7 +11,6 @@ type Check = {
   files: { input_id: string; rows: number; refused: string[] }[];
   accepted: number; excluded: number; reasons: Record<string, number>;
 };
-const CENTS = { batch: 0.02, live: 0.04 }; // per death, estimated from the P6.2.2 run
 
 /** The key as pasted, without spaces or quotation marks around it. */
 function cleanKey(text: string) {
@@ -72,7 +71,40 @@ export default function NewRun() {
   const [mode, setMode] = useState<"auto" | "live" | "batch">("auto");
   const [howTo, setHowTo] = useState("");
   const [about, setAbout] = useState(false);
+  // The model card of one package: open while the pointer is on its (i) or on the card; a click
+  // or a tap pins it open until Close, Escape or a click outside.
+  // It opens below its (i), or above when there is more room there, so it never covers the button.
+  const [info, setInfo] = useState<{ name: string; pinned: boolean; place: React.CSSProperties } | null>(null);
+  const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+
+  function showInfo(name: string, pin = false, button?: HTMLElement) {
+    if (closing.current) clearTimeout(closing.current);
+    let place: React.CSSProperties | undefined;
+    if (button) {
+      const r = button.getBoundingClientRect();
+      const below = window.innerHeight - r.bottom - 16, above = r.top - 16;
+      place = below >= 360 || below >= above
+        ? { top: r.bottom + 8, maxHeight: below }
+        : { bottom: window.innerHeight - r.top + 8, maxHeight: above };
+    }
+    setInfo(i => ({
+      name,
+      pinned: pin || (i?.name === name && i.pinned),
+      place: place ?? (i?.name === name ? i.place : { top: 16, maxHeight: window.innerHeight - 32 }),
+    }));
+  }
+  function leaveInfo() {
+    if (closing.current) clearTimeout(closing.current);
+    closing.current = setTimeout(() => setInfo(i => (i?.pinned ? i : null)), 300);
+  }
+  useEffect(() => {
+    if (!info) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setInfo(null); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [info]);
+  const infoPkg = info ? packages.find(p => p.ok && (p as PackageSummary).name === info.name) as PackageSummary | undefined : undefined;
 
   useEffect(() => {
     fetch("/api/tool/packages", { cache: "no-store" })
@@ -156,13 +188,22 @@ export default function NewRun() {
         <div className="tool-cards">
           {packages.map(p => p.ok ? (
             <label key={p.name} className={`tool-card ${p.name === chosen ? "chosen" : ""}`}>
-              <input type="radio" name="pipeline" checked={p.name === chosen} onChange={() => reset(p.name)} />
-              <strong>{modelTitle(p)}</strong>
-              {metricsLine(p) && <span className="tool-metrics">{metricsLine(p)}</span>}
-              <span>
-                {typeof p.card.subtitle === "string" ? p.card.subtitle
-                  : p.sends_records ? `Needs the internet and your key for ${p.requirements.hosted_service}`
-                    : "Runs offline on this computer, free"}
+              <span className="tool-card-title">
+                <input type="radio" name="pipeline" checked={p.name === chosen} onChange={() => reset(p.name)} />
+                <strong>{modelTitle(p)}</strong>
+                <button type="button" className="tool-info" aria-label={`Model card: ${modelTitle(p)}`}
+                  aria-expanded={info?.name === p.name}
+                  onMouseEnter={e => showInfo(p.name, false, e.currentTarget)} onMouseLeave={leaveInfo}
+                  onFocus={e => showInfo(p.name, false, e.currentTarget)} onBlur={leaveInfo}
+                  onClick={e => { e.preventDefault(); e.stopPropagation(); showInfo(p.name, true, e.currentTarget); }}>i</button>
+              </span>
+              <span className="tool-card-body">
+                <span>
+                  {typeof p.card.subtitle === "string" ? p.card.subtitle
+                    : p.sends_records ? `Needs the internet and your key for ${p.requirements.hosted_service}`
+                      : "Runs offline on this computer, free"}
+                </span>
+                <Metrics p={p} />
               </span>
             </label>
           ) : (
@@ -284,6 +325,24 @@ export default function NewRun() {
       )}
 
       {error && <p className="tool-bad" role="alert">{error}</p>}
+
+      {infoPkg && (
+        <>
+          <div className={`tool-card-backdrop ${info?.pinned ? "pinned" : ""}`} onClick={() => setInfo(null)} />
+          <div className="tool-model-card" role="dialog" aria-label={`Model card: ${modelTitle(infoPkg)}`} style={info?.place}
+            onMouseEnter={() => showInfo(infoPkg.name)} onMouseLeave={leaveInfo}>
+            <div className="tool-model-card-head">
+              <div>
+                <h2>{modelTitle(infoPkg)}</h2>
+                {typeof infoPkg.card.method === "string" && <span>{infoPkg.card.method}</span>}
+              </div>
+              <span className="tool-model-card-id">Model card · {infoPkg.pipeline}</span>
+              {info?.pinned && <button type="button" onClick={() => setInfo(null)}>Close</button>}
+            </div>
+            <div className="tool-model-card-body"><ModelCard p={infoPkg} /></div>
+          </div>
+        </>
+      )}
 
       <Modal open={about} onClose={() => setAbout(false)} title="About the data">
         <AboutTheData />

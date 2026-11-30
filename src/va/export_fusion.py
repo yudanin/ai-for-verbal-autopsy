@@ -111,18 +111,79 @@ def model_title(family: str, inputs: Sequence[str]) -> str:
     return f"{COMBINER_TITLE[family]} {parts}"
 
 
-def model_subtitle(inputs: Sequence[str]) -> str:
-    """What the model reads and what it needs, for the cards."""
-    if CLAUDE_ID in inputs:
-        text = (
-            "Reads the questionnaire and the narrative, and asks Claude. Needs the internet and "
-            "your Anthropic key; about 2-4 cents a death."
-        )
+#: Each input's method, as the card's description names it.
+METHOD = {
+    P3_ID: "XGBoost on the coded questionnaire answers",
+    P41_ID: "logistic regression on e5-large-v2 embeddings of the narrative",
+    CLAUDE_ID: (
+        "Claude Opus 5.5, which gets the questionnaire answers and the narrative in one prompt"
+    ),
+}
+#: What each input reads and which model it is, for the model card's table of parts.
+PART_DETAIL = {
+    P3_ID: {"reads": "The coded questionnaire answers, sex and age", "model": "XGBoost"},
+    P41_ID: {"reads": "The narrative", "model": "e5-large-v2 embeddings + logistic regression"},
+    CLAUDE_ID: {
+        "reads": "The questionnaire answers and the narrative, in one prompt",
+        "model": "Claude Opus 5.5",
+    },
+}
+COUNT_WORD = {2: "two", 3: "three"}
+#: The description's last sentences: where the model runs, and the e5 download.
+ONLINE = (
+    "Sends each record to Anthropic: needs the internet and your Anthropic key; "
+    "about 2–4 cents a death."
+)
+OFFLINE = "Runs on this computer, so no records leave it and there is no cost."
+E5_DOWNLOAD = "The first run downloads the e5 model (1.3 GB) once."
+
+
+def model_short_title(inputs: Sequence[str]) -> str:
+    """The card's title: how many models it fuses, and whether it needs the internet
+    ("Two-model fusion, offline")."""
+    where = "online" if CLAUDE_ID in inputs else "offline"
+    return f"{COUNT_WORD[len(inputs)].capitalize()}-model fusion, {where}"
+
+
+def model_subtitle(family: str, inputs: Sequence[str]) -> str:
+    """The card's description: each part's method, how they are combined, and what the model
+    needs."""
+    methods = [METHOD[i] for i in inputs]
+    joined = ", ".join(methods[:-1]) + ", and " + methods[-1]
+    n = COUNT_WORD[len(inputs)]
+    if family == "soft_vote":
+        averaged = f"The tool averages the {n} models' cause probabilities."
+        text = f"{joined[0].upper()}{joined[1:]}. {averaged}"
     else:
-        text = "Reads the questionnaire and the narrative. Runs on this computer, free."
+        combiner = COMBINER_TITLE[family].removesuffix(" combining")
+        text = f"{combiner} combines {n} models: {joined}."
+    text += " " + (ONLINE if CLAUDE_ID in inputs else OFFLINE)
     if P41_ID in inputs:
-        text += " The first run downloads 1.3 GB."
+        text += " " + E5_DOWNLOAD
     return text
+
+
+def combination_text(family: str, n_inputs: int) -> str:
+    """How the parts are combined, for the model card."""
+    n = COUNT_WORD[n_inputs]
+    if family == "soft_vote":
+        return f"The average of the {n} models' cause probabilities (soft vote)."
+    combiner = COMBINER_TITLE[family].removesuffix(" combining")
+    return f"{combiner} on the {n} models' cause probabilities."
+
+
+def fold_choices(selection_log: dict[str, Any]) -> dict[str, Any]:
+    """Which combiner family the selection rule chose in each outer fold, against the final
+    model's: the card's figures pool the outer folds, so they describe these choices."""
+    fits = {fit["fold_id"]: fit["chosen"]["family"] for fit in selection_log["fits"]}
+    final = fits.pop(HOLDOUT_MODEL_FIT)
+    outer = [fits[k] for k in sorted(fits)]
+    return {
+        "final": final,
+        "outer_folds": len(outer),
+        "same_as_final": sum(f == final for f in outer),
+        "others": {f: outer.count(f) for f in sorted(set(outer)) if f != final},
+    }
 
 
 def _check(name: str, refit: np.ndarray, stored: np.ndarray, say) -> dict[str, Any]:
@@ -410,6 +471,11 @@ def export_p6_1(
             candidates_used["P4.1"] = p41_candidate.name
         if rule is not None:
             candidates_used["P6.2.2 rule"] = rule["chosen"]["name"]
+        settings = {P3_ID: p3_candidate.name}
+        if p41_candidate is not None:
+            settings[P41_ID] = p41_candidate.name
+        if rule is not None:
+            settings[CLAUDE_ID] = f"rule {rule['chosen']['name']}"
         arguments = dict(
             name=name,
             pipeline=FUSION,
@@ -420,10 +486,17 @@ def export_p6_1(
             final=final_id,
             abstention={"rule": "anchor-0.4", "threshold": 0.4},
             card={
-                "title": model_title(fusion_candidate.family, expected),
-                "subtitle": model_subtitle(expected),
+                "title": model_short_title(expected),
+                "subtitle": model_subtitle(fusion_candidate.family, expected),
+                "method": model_title(fusion_candidate.family, expected),
                 "metrics": outer_metrics(stored_fusion_run, dataset.truth, space),
                 "part_names": {COMPONENT[m]: PART_NAME[m] for m in expected},
+                "parts": [{**PART_DETAIL[m], "setting": settings[m]} for m in expected],
+                "combination": {
+                    "text": combination_text(fusion_candidate.family, len(expected)),
+                    "setting": fusion_candidate.name,
+                    "folds": fold_choices(log),
+                },
                 "description": f"{FUSION}: " + model_title(fusion_candidate.family, expected) + ".",
                 "candidates": candidates_used,
                 "intended_use": (

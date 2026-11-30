@@ -67,7 +67,7 @@ export default function Models() {
         <section key={p.folder} className="tool-step">
           <h2>{modelTitle(p)}</h2>
           <table className="tool-table"><tbody>
-            {metricsLine(p) && <tr><th>Performance</th><td>{metricsLine(p)}</td></tr>}
+            {metricsLine(p) && <tr><th>Evaluation results, PHMRC dataset</th><td>{metricsLine(p)}</td></tr>}
             <tr><th>Label space</th><td>
               <button type="button" className="tool-linkbutton"
                 onClick={() => setShown({ title: `Causes: ${modelTitle(p)}`, kind: "causes", causes: p.cause_list ?? [] })}>
