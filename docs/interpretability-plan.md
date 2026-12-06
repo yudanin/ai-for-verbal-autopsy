@@ -41,7 +41,7 @@ plan is that answer; it also explains the results behind RQ1, RQ3 and RQ4.
 
 ### 2.1 Data
 
-- **PHMRC adult data only** (the 34-cause label space `phmrc_adult_gs34`). The partner's data is set
+- **PHMRC adult data only** (the 34-cause label space `phmrc_adult_gs34`). The Rakai data is set
   aside for now.
 - **Two stages, the same analysis.**
   1. **The pooled outer-fold predictions** of the runs H1–H5 were decided on: 4,519 cases, each

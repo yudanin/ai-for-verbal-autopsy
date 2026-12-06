@@ -14,8 +14,8 @@ inputs is a new key and a new fit.
 
 **Labels leave this machine only for the records a job trains on** (and, in a search job, for its
 validation records, which are part of the same fit's training partition). The text set the pod
-holds has no labels. For public PHMRC data that is fine; for private data it waits on the data
-owner's ruling (``partner-processing-environment``).
+holds has no labels. For public PHMRC data that is fine; for Rakai it waits on RHSP's ruling
+(``rhsp-processing-environment``).
 
 The harness never starts, stops or changes a pod (``pod-control``, ``training-pod``):
 :func:`pod_settings` prints what to enter in the RunPod console, and Michael starts the pod.

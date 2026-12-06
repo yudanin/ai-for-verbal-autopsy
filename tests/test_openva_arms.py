@@ -28,7 +28,7 @@ from va.pipelines.openva_base import (
 from va.pipelines.p1_openva import InterVA5Pipeline
 from va.pipelines.p2_insilicova import InSilicoVAPipeline
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 SHIPPED = CauseMap.load()
 TB, HIV = "Pulmonary tuberculosis", "HIV/AIDS related death"
 NEONATAL = "Neonatal sepsis"
@@ -50,7 +50,7 @@ def engine_output(record_ids, causes, probs, *, dropped=(), meta=None):
     )
 
 
-def small_map(tmp_path, mapping, out_of_population=(NEONATAL,), label_space="study34"):
+def small_map(tmp_path, mapping, out_of_population=(NEONATAL,), label_space="rakai_study34"):
     path = tmp_path / CAUSE_MAP_FILE
     path.write_text(
         yaml.safe_dump(
@@ -157,10 +157,10 @@ def test_an_engine_cause_the_map_does_not_cover_is_refused(tmp_path):
 
 def test_a_map_is_refused_when_it_targets_another_label_space(tmp_path):
     other = small_map(tmp_path, {TB: "HIV/AIDS/TB"}, label_space="phmrc_adult_gs34")
-    with pytest.raises(PipelineError, match="not to 'study34'"):
+    with pytest.raises(PipelineError, match="not to 'rakai_study34'"):
         other.check_against(SPACE)
     wrong = small_map(tmp_path, {TB: "Tuberculosis"})
-    with pytest.raises(PipelineError, match="not in study34"):
+    with pytest.raises(PipelineError, match="not in rakai_study34"):
         wrong.check_against(SPACE)
 
 
@@ -207,7 +207,7 @@ PHMRC_MAP_FILE = "who2016_to_phmrc_adult_gs34.yaml"
 
 
 def test_the_phmrc_map_covers_interva5_and_says_what_it_cannot_reach():
-    """The PHMRC map has the same duty as the study34 one — cover all 61 engine causes — but the two
+    """The PHMRC map has the same duty as the Rakai one — cover all 61 engine causes — but the two
     lists cross-cut, so six study causes have no engine cause at all. That is a limit of P1 and P2
     on this data, and the file has to say so rather than leave it to be discovered in a score."""
     phmrc = get_label_space("phmrc_adult_gs34")
@@ -244,7 +244,7 @@ def test_both_shipped_maps_use_the_same_dropped_causes_for_adults():
     phmrc = CauseMap.load(PHMRC_MAP_FILE)
     assert set(phmrc.out_of_study_population) >= set(SHIPPED.out_of_study_population)
     only_phmrc = set(phmrc.out_of_study_population) - set(SHIPPED.out_of_study_population)
-    # The study34 map sends congenital malformation to a maternal cause; PHMRC's adult list has no
+    # The Rakai study maps congenital malformation to a maternal cause; PHMRC's adult list has no
     # home for it at all, so this map drops it. docs/cause-maps.md explains both.
     assert only_phmrc == {"Congenital malformation"}
 

@@ -25,29 +25,29 @@ population:
   last_year: 2021
 
 sites:
-  site_a:
-    code: SA
+  rakai:
+    code: RAK
     physician_review: true
     # Table 1, "VAs (n = 1037)"
     vas_by_year: {2013: 142, 2014: 108, 2015: 111, 2016: 117, 2017: 115, 2018: 110, 2019: 113, 2020: 124, 2021: 97}
     # Table 1, "PCVA (n = 876)"
     reviewed_by_year: {2013: 124, 2014: 98, 2015: 96, 2016: 101, 2017: 108, 2018: 104, 2019: 98, 2020: 92, 2021: 55}
-    # Table 2, "Deaths with a VA" — footnotes give site A's N = 551 men, 486 women
+    # Table 2, "Deaths with a VA" — footnotes give Rakai N = 551 men, 486 women
     vas_by_sex_age:
       male: {"15-29": 67, "30-49": 176, "50+": 308}
       female: {"15-29": 59, "30-49": 109, "50+": 318}
-    # Table 2, "Deaths with a VA and a physician review CoD" — site A's N = 457 men, 419 women
+    # Table 2, "Deaths with a VA and a physician review CoD" — Rakai N = 457 men, 419 women
     reviewed_by_sex_age:
       male: {"15-29": 54, "30-49": 145, "50+": 258}
       female: {"15-29": 52, "30-49": 93, "50+": 274}
     declared: {vas: 1037, reviewed: 876, vas_male: 551, vas_female: 486, reviewed_male: 457, reviewed_female: 419}
 
-  site_b:
-    code: SB
+  kyamulibwa:
+    code: KYA
     physician_review: false
     # Table 1, "VAs (n = 527)"
     vas_by_year: {2013: 0, 2014: 55, 2015: 44, 2016: 76, 2017: 54, 2018: 0, 2019: 25, 2020: 116, 2021: 157}
-    # Table 2, "Deaths with a VA" — footnotes give site B's N = 285 men, 242 women
+    # Table 2, "Deaths with a VA" — footnotes give Masaka N = 285 men, 242 women
     vas_by_sex_age:
       male: {"15-29": 27, "30-49": 45, "50+": 213}
       female: {"15-29": 19, "30-49": 37, "50+": 186}
@@ -56,10 +56,10 @@ sites:
 physician_review:
   # S2 Table: "Classification of undetermined Physician CoD (N = 236) by the algorithms".
   # The paper does not say whether these deaths are among the 876 reviewed deaths. At least
-  # 75 must be: only 1,037 - 876 = 161 site A VAs have no physician review.
+  # 75 must be: only 1,037 - 876 = 161 Rakai VAs have no physician review.
   undetermined: 236
 
-  # Table 3, "Physician reviews" columns, site A: percent of determinate deaths, by sex.
+  # Table 3, "Physician reviews" columns, Rakai: percent of determinate deaths, by sex.
   # The broad rows sum to exactly 100.00 for each sex.
   broad_totals_percent:
     Communicable diseases: {male: 14.85, female: 17.54}
@@ -107,7 +107,7 @@ physician_review:
 
 known_inconsistencies:
   - >-
-    Table 1: site A's deaths by year sum to 1,244, but the column header says n = 1243. The
+    Table 1: Rakai deaths by year sum to 1,244, but the column header says n = 1243. The
     generator does not use the deaths column.
   - >-
     Table 3: the nine male external-cause rows sum to 21.46%, but the broad row says 18.57%,

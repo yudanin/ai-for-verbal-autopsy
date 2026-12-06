@@ -2,7 +2,7 @@
 # Mechanical enforcement of DATA_POLICY.md.
 #
 # Record-level VA data never enters git history. Once committed, it is in every clone
-# and every fork forever, and the data partner's data-use terms do not allow that. Relying on
+# and every fork forever, and the RHSP data-use terms do not allow that. Relying on
 # memory is not a control; this script is.
 #
 # Allowed:

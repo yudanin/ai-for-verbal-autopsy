@@ -16,7 +16,7 @@ from va.labels import get_label_space
 from va.pipelines.base import SELECTION_FOLDS, STRUCTURED, Capabilities, Pipeline
 from va.pipelines.null import NullUniform
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 
 
 class Prior(Pipeline):

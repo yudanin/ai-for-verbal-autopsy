@@ -21,7 +21,7 @@ from va.paths import REPO_ROOT, InsideRepositoryError
 from va.pipelines.p3_structured import StructuredSupervised
 from va.store import save_arm_run
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 CANDIDATES = (
     Candidate("xgboost", 0, (("n_estimators", 5), ("max_depth", 2))),
     Candidate("xgboost", 1, (("n_estimators", 8), ("max_depth", 3))),

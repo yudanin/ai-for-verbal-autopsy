@@ -12,7 +12,7 @@ from twin_fixture import CAUSES, HEADER, QUESTIONS, rows, write_codebook, write_
 from va.ingest import UNDETERMINED, IngestError, load_dataset
 from va.labels import get_label_space
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -68,7 +68,7 @@ def test_labels_are_the_physician_causes_of_reviewed_determinate_records(data_fi
         (_with(0, physician_cause=""), "was reviewed but has no physician cause"),
         (_with(0, physician_reviewed="yes"), "physician_reviewed must be 0 or 1"),
         (_with(0, **{QUESTIONS[0]: "maybe"}), "not WHO 2012 export coding"),
-        (_with(1, sid="SA-00001"), "duplicate record id"),
+        (_with(1, sid="RAK-00001"), "duplicate record id"),
     ],
     ids=[
         "a cause outside the label space",
@@ -102,7 +102,7 @@ def test_the_loader_refuses_a_header_it_cannot_trust(tmp_path, header, message):
 
 def test_a_row_with_the_wrong_number_of_cells_is_refused(data_file):
     with data_file.open("a", encoding="utf-8") as fh:
-        fh.write("SA-99999,format-twin\n")
+        fh.write("RAK-99999,format-twin\n")
     with pytest.raises(IngestError, match="cells for"):
         load_dataset(data_file, SPACE)
 
@@ -132,7 +132,7 @@ def test_subset_keeps_the_requested_order_and_refuses_unknown_or_repeated_ids(da
     ids = dataset.record_ids
     assert dataset.subset([ids[5], ids[2]]).record_ids == (ids[5], ids[2])
     with pytest.raises(IngestError, match="not in the dataset"):
-        dataset.subset(["SA-99999"])
+        dataset.subset(["RAK-99999"])
     with pytest.raises(IngestError, match="twice"):
         dataset.subset([ids[0], ids[0]])
 
@@ -144,7 +144,7 @@ def test_answers_and_narratives_are_read_per_record(data_file):
     assert answers.shape == (70, 3)
     assert set(answers.ravel()) == {"yes", "no"}
     narratives = dataset.narratives()
-    assert narratives[6] is None  # SA-00007 has no narrative
+    assert narratives[6] is None  # RAK-00007 has no narrative
     assert narratives[0] == "narrative for record 1"
 
 

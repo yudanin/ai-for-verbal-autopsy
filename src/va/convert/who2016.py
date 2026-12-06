@@ -606,7 +606,7 @@ def write_who2016(
         "verified": False,
         "verification_note": (
             "pyCrossVA's mapping has not been confirmed to be the conversion the anchor study "
-            "used. Confirm with the data partner before any confirmatory run."
+            "used. Confirm with RHSP before any confirmatory run."
         ),
         "source": {"file": Path(source).name, "sha256": sha256_file(source)},
         **({"answers_file": dict(answers_source)} if answers_source else {}),

@@ -20,7 +20,7 @@ from va.labels import get_label_space
 from va.pipelines.base import FitContext, PipelineError
 from va.pipelines.p3_structured import StructuredSupervised
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 
 #: A candidate that reads the answer pattern, listed after one that cannot.
 CANDIDATES = (

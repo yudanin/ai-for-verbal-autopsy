@@ -49,7 +49,7 @@ jobs:
       - name: Convert its answers to the WHO 2016 indicators P1 and P2 read
         run: >-
           uv run va convert who2016 --data "$RUNNER_TEMP/twin/format_twin_who2012.csv"
-          --label-space study34 --out "$RUNNER_TEMP/who2016_indicators.csv"
+          --label-space rakai_study34 --out "$RUNNER_TEMP/who2016_indicators.csv"
       - name: Tests, against a real build
         env:
           VA_FORMAT_TWIN: ${{ runner.temp }}/twin

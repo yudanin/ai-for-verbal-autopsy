@@ -12,7 +12,7 @@ from va.paths import REPO_ROOT
 from va.pipelines.null import NullUniform
 from va.store import save_arm_run
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 
 
 def _build(tmp_path):

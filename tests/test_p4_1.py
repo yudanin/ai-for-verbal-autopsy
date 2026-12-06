@@ -20,7 +20,7 @@ from va.pipelines.base import FitContext, PipelineError
 from va.pipelines.p4_1_embedding import FrozenEmbeddingClassifier
 from va.policy import ANSWER_ALWAYS
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 
 #: A candidate that reads the cause from the embedding, listed after one that cannot.
 CANDIDATES = (

@@ -9,5 +9,5 @@ The `N` in `folds_vN` numbers the scheme: a new scheme is a new file with a new 
 separate number, so `folds_v1` can carry `version: 2`.
 
 The stratum code can be decoded by anyone who knows which causes occur in the data, so a fold
-file for private data — a partner's extract — never goes here. See `DATA_POLICY.md`;
+file for private data — the RHSP extract — never goes here. See `DATA_POLICY.md`;
 `scripts/check-no-data.sh` enforces it.

@@ -53,7 +53,7 @@ from va.score import pick_comparators
 from va.store import load_arm_run, save_arm_run
 from va.verbalize import FULL, POSITIVES_ONLY, Verbaliser
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 TOKEN = "test-token-0123456789abcdef"
 TEXTS = {q: f"Was there sign {q}?" for q in QUESTIONS}
 WORKER = Path(__file__).resolve().parent.parent / "src" / "va" / "finetune_worker.py"

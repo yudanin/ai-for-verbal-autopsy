@@ -66,7 +66,7 @@ def test_both_groupings_cover_every_phmrc_cause_once():
     assert (
         CHU_LEVEL_3.cause_group["TB"] == CHU_LEVEL_3.cause_group["AIDS"] == "HIV and pulmonary TB"
     )
-    assert groupings_for(get_label_space("study34")) == ()
+    assert groupings_for(get_label_space("rakai_study34")) == ()
 
 
 def _predictions(probs, records):
