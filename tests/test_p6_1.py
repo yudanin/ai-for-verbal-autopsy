@@ -30,7 +30,7 @@ from va.pipelines.p6_1_fusion import (
 from va.select_a6 import Constraint
 from va.store import save_arm_run
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 #: The cause each stage's predictions point to, so a test can tell where a number came from.
 MARK = {Stage.OOF: 0, Stage.OUTER: 1, Stage.HOLDOUT: 2}
 

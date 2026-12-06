@@ -89,7 +89,7 @@ export default function PipelinePage() {
             <label className="field-label">Saved P3 model folder<input value={model} onChange={e => setModel(e.target.value)} placeholder="C:\\Users\\you\\va-workspace\\p3-model" required disabled={!!running} /></label>
             <p className="field-help">A folder on the computer running this UI, containing model.json and the saved estimator. If you have no model yet, choose “Fit and save P3”. Prediction does not retrain it.</p>
           </> : <>
-            <label className="field-label">Label space<select name="labelSpace" disabled={!!running}><option value="study34">Study list, 34 causes</option><option value="phmrc_adult_gs34">PHMRC adult GS34</option></select></label>
+            <label className="field-label">Label space<select name="labelSpace" disabled={!!running}><option value="rakai_study34">Rakai study 34</option><option value="phmrc_adult_gs34">PHMRC adult GS34</option></select></label>
             <div className="fold-fields"><label className="field-label">Approved folds CSV{operation === "evaluate" && <span className="optional">optional</span>}<input name="folds" type="file" accept=".csv" required={operation === "fit"} disabled={!!running} /></label>
               <label className="field-label">Matching folds metadata YAML{operation === "evaluate" && <span className="optional">optional</span>}<input name="metadata" type="file" accept=".yaml,.yml" required={operation === "fit"} disabled={!!running} /></label></div>
             <p className="field-help">{operation === "fit" ? "Selection and fitting exclude the approved holdout records." : "Supply both approved fold files for comparable runs. Leaving both empty builds a new fold scheme; use this only for exploratory runs."}</p>

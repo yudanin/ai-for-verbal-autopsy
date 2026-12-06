@@ -20,7 +20,7 @@ from va.workflow_agent import Agent, turn
 def workflow(tmp_path):
     return Workflow(
         data=write_data_file(tmp_path / "data with spaces.csv"),
-        label_space="study34",
+        label_space="rakai_study34",
         output=tmp_path / "workflows",
     )
 

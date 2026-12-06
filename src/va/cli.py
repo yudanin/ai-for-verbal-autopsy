@@ -8,23 +8,23 @@ build`` writes the run viewer from it (docs/run-viewer.md).
     va labels list
     va labels show phmrc_adult_gs34
     va labels verify phmrc_adult_gs34 --data <csv> --column gs_text34
-    va labels verify study34 --data <csv> --column physician_cause --ignore Undetermined
-    va folds build --data <data file> --label-space study34 --out <folder>/folds_v1.csv
+    va labels verify rakai_study34 --data <csv> --column physician_cause --ignore Undetermined
+    va folds build --data <data file> --label-space rakai_study34 --out <folder>/folds_v1.csv
     va folds show <path>/folds_v1.csv
-    va convert who2016 --data <data file> --label-space study34
+    va convert who2016 --data <data file> --label-space rakai_study34
     va openva build
     va openva smoke --out <folder outside the repository>
     va openva run --model interva5 --indicators <who2016_indicators.csv> --out <folder>
     va embed download
-    va embed narratives --data <data file> --label-space study34
-    va run p1 --data <data file> --label-space study34 --folds <file> --results <folder>
+    va embed narratives --data <data file> --label-space rakai_study34
+    va run p1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
         --work <folder outside the repository>
-    va run p2 --data <data file> --label-space study34 --folds <file> --results <folder>
+    va run p2 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
         --work <folder outside the repository> [--nsim 10000 --seed 1]
-    va run p3 --data <data file> --label-space study34 --folds <file> --results <folder>
-    va run p4.1 --data <data file> --label-space study34 --folds <file> --results <folder>
-    va score --data <data file> --label-space study34 --folds <fold file> --results <folder>
-    va site build --data <data file> --label-space study34 --folds <file> --results <folder>
+    va run p3 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
+    va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
+    va score --data <data file> --label-space rakai_study34 --folds <fold file> --results <folder>
+    va site build --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
         --out <folder outside the repository>
     va synth format-twin --out <folder outside the repository>
     va selfcheck
@@ -408,7 +408,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p1.add_argument(
         "--cause-map",
         default=None,
-        help="cause map file in cause_maps/ (default: the map for study34)",
+        help="cause map file in cause_maps/ (default: the map for rakai_study34)",
     )
     p1.add_argument(
         "--allow-missing-records",
@@ -485,7 +485,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p2.add_argument(
         "--cause-map",
         default=None,
-        help="cause map file in cause_maps/ (default: the map for study34)",
+        help="cause map file in cause_maps/ (default: the map for rakai_study34)",
     )
     p2.add_argument(
         "--allow-missing-records",

@@ -1,18 +1,18 @@
-id: study34
+id: rakai_study34
 version: "0.1.0-unverified"
 verified: false
 source: >-
   Nabukalu et al. 2026, Table 3: the 34 specific causes of death from physician review of adult
-  verbal autopsies at the study's site, in the table's order. The table's 35th row, "Undetermined", is not
+  verbal autopsies at Rakai, in the table's order. The table's 35th row, "Undetermined", is not
   a cause here (HARNESS.md §8).
 
 # VERIFICATION REQUIRED BEFORE ANY CONFIRMATORY RUN.
 #
 # This list was transcribed from the paper's table, as src/va/synth/study_shape.yaml is, not read
-# off the partner's data. The first ingest of that data must compare it with the distinct physician causes and
+# off RHSP's data. The first RHSP ingest must compare it with the distinct physician causes and
 # either flip `verified: true` or record the difference:
 #
-#     va labels verify study34 --data <data file> --column physician_cause \
+#     va labels verify rakai_study34 --data <data file> --column physician_cause \
 #         --encoding utf-8 --ignore Undetermined
 #
 # Deaths the physician recorded as "Undetermined" are not labels: pipelines never train on them

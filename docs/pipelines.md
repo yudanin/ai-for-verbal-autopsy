@@ -24,7 +24,7 @@ Engines:
 | P6.2: Data-level LLM fusion | A6 (primary, Holm–Bonferroni family) | Both | Structured responses verbalised + narrative in one prompt to the pinned LLM (LAVA style, Chen et al. 2025). Two arms: P6.2.1 on the harness's coded symptoms, P6.2.2 on the raw questionnaire | Fusion model (data-level) |
 | P6.3: Fine-tuned data-level fusion | A6 (secondary, outside H1) | Both | P4.2's model and training on P6.2.1's V3 text: demographics, every coded question with its answer, and the narrative. No out-of-fold set | Fine-tuned fusion classifier (data-level) |
 | P7: Conventional + narrative ensemble | A7 (secondary, on hold since 2026-10-04) | Both | Both P1 and P2 probability vectors + best narrative model → meta-learner | Ensemble with conventional algorithm |
-| Ref. | — | — | Physician-assigned cause, eligible subset of the partner's data; inter-rater agreement = ceiling | Reference |
+| Ref. | — | — | Physician-assigned cause, eligible Rakai subset; inter-rater agreement = ceiling | Reference |
 
 > Best-performing models are chosen on development folds — the training partitions reserved
 > for tuning and selection — under nested cross-validation; held-out folds are used only for
@@ -183,7 +183,7 @@ soft voting maximised accuracy (0.695) while stacking maximised CSMF and CCCSMF 
 not by what we hope to achieve. On our own data, the anchor study reports CSMF accuracy of
 88% for InterVA-5 and 83% for InSilicoVA — a 5-point gap between two methods openVA ships
 side by side and that practitioners treat as interchangeable. That is the field's revealed
-tolerance, measured on the anchor study's two populations.
+tolerance, measured on the Rakai and Kyamulibwa populations.
 
 We expect to clear it comfortably: Chu saw no CSMF loss from fusion at all (LightGBM 0.899,
 fusion 0.902–0.950). That is the right shape for a constraint. It exists to catch a fusion
@@ -224,13 +224,13 @@ produces a different model with the same name. We use the **built-in** knowledge
 1. **It is the only version that answers our question.** We ask whether the narrative carries
    information beyond what conventional VA algorithms already extract. The conventional
    algorithm as used in the field uses its built-in table. A trained InterVA is deployed
-   nowhere and is not what the data partner would run.
+   nowhere and is not what RHSP would run.
 2. **Comparability with the anchor study.** Our reproduction tolerance is defined against
    40.5% and 38.2%, produced with the built-in KB, InterVA-5 and InSilicoVA-v1.4, the same
    SCI matrix and a 0.4 cutoff. A reproduction against a different configuration is not one.
 3. **It costs no labels.** A trained KB consumes our scarcest resource. The built-in KB spends
-   none — which is also what lets P1/P2 run over all 1,564 records including site B,
-   where we have no physician codes. A trained KB would confine them to the labelled site A
+   none — which is also what lets P1/P2 run over all 1,564 records including Kyamulibwa,
+   where we have no physician codes. A trained KB would confine them to the labelled Rakai
    subset and make the cross-site CSMF comparison impossible.
 4. **It keeps the leakage claim true.** `trains=False` is what lets P1/P2 skip out-of-fold
    treatment and feed P7 directly. Under a trained KB that declaration in
@@ -338,7 +338,7 @@ inputs (`va/pipelines/p4_2_lora.py`); the pod side is one file the harness uploa
 | Nothing to read | P4.2: a record without a narrative gets its fit's training cause frequencies, as in P4.1. P6.3: none, every record has a questionnaire |
 | Jobs | P4.2: per outer fold 4 + 5 + 1, the holdout model 4 + 1 = 55. P6.3: per outer fold 4 + 1, the holdout model 4 + 1 = 30. Independent jobs run together, one per GPU |
 | Cache | Every result in `~/.cache/va/finetune`, keyed by the model, the revision, the trainer and its version, the text set, the training labels, the settings and the records predicted. `--cache-only` rebuilds a stored run with no pod |
-| Labels | Leave the laptop only for the records a job trains on (and a search job's validation records, from the same training partition). The text set on the pod has none. PHMRC is public; private data waits on `partner-processing-environment` |
+| Labels | Leave the laptop only for the records a job trains on (and a search job's validation records, from the same training partition). The text set on the pod has none. PHMRC is public; Rakai waits on `rhsp-processing-environment` |
 | Pod | Started and stopped by Michael (`training-pod`): `va finetune pod-settings` prints the console settings — 4 × H100 80 GB, `unsloth/unsloth:core` pinned by digest, a 120 GB container disk holding the Hugging Face cache (`HF_HOME=/root/hf`, `finetune-weights-local`), port 8001 only, a bearer token. The start command is a bootstrap that accepts the worker upload, because the repository is private |
 | Timing gate | `va finetune smoke`: one P4.2 search fit in full, and 150 P6.3 steps projected to a whole fit. It reports the speed, the memory, texts cut, where the adapters went and the versions, against the proposed gates (`finetune-timing-gates`: 1 H100-hour per P4.2 fit, 6 per P6.3 fit) |
 | Records | `finetune.json` beside the stored run: settings, what each search found, what each job cost, adapter checksums — no record. The viewer shows it under "Fine-tuned model" |
@@ -372,7 +372,7 @@ about $3.49 per H100-hour, before the loading fix: P4.2 about 11 H100-hours of t
 | No narrative | The fit's training cause frequencies. In the out-of-fold set, the frequencies of the selection fold that scored the record |
 | Fits | 20 candidates × 4 families × 30 selection fits (25 on inner folds, 5 on outer folds for the holdout model) = 2,400, plus 6 refits of the chosen candidates |
 | Timing gate | Measured 2026-09-14 on the format twin, on one inner split (293 narrated records, 1,024 numbers each, 34 causes), one CPU core per fit on this Mac. Penalised regression took 82–132 s per fit, XGBoost 26–35 s, Random Forest 1–7 s, the network 0.1 s or less. At 600 selection fits per family that is about 25 CPU-hours, three quarters of it regression; about 2.5 hours with `--jobs 10`. Real data with more labelled records will take longer |
-| Run | `va run p4.1 --data … --label-space study34 --folds … --results …`. Each fit's pick is written to `selection.json` beside the stored run |
+| Run | `va run p4.1 --data … --label-space rakai_study34 --folds … --results …`. Each fit's pick is written to `selection.json` beside the stored run |
 
 Search spaces. Ranges include both ends; "log" means drawn uniformly on a log scale.
 
@@ -594,12 +594,12 @@ twin they are circular, because the answers were drawn from InterVA-4's table gi
 `va run p1` and `va run p2` — the exact commands, with paths and times, are in
 [running.md](running.md). They have **two modes, and the data decides which**:
 
-| | WHO-instrument data (the partner's) | PHMRC data |
+| | WHO-instrument data (RHSP) | PHMRC data |
 |---|---|---|
 | What the engine reads | WHO 2016 indicators, converted from WHO 2012 answers | the PHMRC questionnaire itself |
 | Trains? | **No.** InterVA-5's built-in knowledge base | **Yes.** `codeVA(data.type="PHMRC")` requires training records and fits `interVA_train` |
 | Engine runs | one, over every record, sliced into the folds | one **per fit**: 5 outer, 25 inner for the out-of-fold matrix, 1 holdout — 1.6 minutes for P1, because `interVA_train` is fast and the cost is the container and the conversion |
-| Cause map | `who2016_to_study34.yaml` | none: the engine answers in the label space's own causes |
+| Cause map | `who2016_to_rakai_study34.yaml` | none: the engine answers in the label space's own causes |
 | Flag | (the default) | `--phmrc-questionnaire <file>` |
 
 Both modes are conventional: nothing is tuned, no configuration is selected, and the engine never
@@ -610,7 +610,7 @@ the standard tooling faithfully applied, is recorded in [decisions.md](decisions
 ### On WHO-instrument data
 
 The engine runs once over every record; the arm maps, slices and
-stores. Both share `cause_maps/who2016_to_study34.yaml`, transcribed from the anchor
+stores. Both share `cause_maps/who2016_to_rakai_study34.yaml`, transcribed from the anchor
 study's S1 table (harmonisation of physician, InterVA-5 and InSilicoVA causes) and S3 table
 (ICD-10 to the WHO and broad lists): the engines emit the same 61 causes, and S1's two algorithm
 columns never disagree.
@@ -689,7 +689,7 @@ rejected: see [who2016-conversion.md](who2016-conversion.md).
 
 **Still open:** the settings. The paper states no HIV or malaria level, no InSilicoVA chain
 length, burn-in, thinning or seed, and does not say whether the algorithms ran per site or over
-both together. Until the data partner answers, runs use openVA's defaults and record them, and our numbers
+both together. Until RHSP answers, runs use openVA's defaults and record them, and our numbers
 are not comparable with the study's. On WHO-instrument data one setting is deliberately *not*
 openVA's default: `auto.length = FALSE`. openVA extends a chain that has not converged; there we
 refuse the run instead, because a lengthened chain is a different configuration and the anchor
@@ -709,7 +709,7 @@ records the chain it ran (docs/openva-engine.md, docs/decisions.md
   path, P1 and P2 read WHO 2016 indicators converted from the WHO 2012 answers with pyCrossVA's
   `2012WHO_to_InterVA5` mapping: `va convert who2016` (docs/who2016-conversion.md). 107 of the
   353 indicators have no WHO 2012 source and are always missing. The anchor study ran
-  InterVA-5 on this data, so it had a conversion; confirm with the data partner that it is this one.
+  InterVA-5 on this data, so it had a conversion; confirm with RHSP that it is this one.
 - On PHMRC input both conventional arms draw random numbers in R: InSilicoVA's R code before
   its Java sampler starts (which takes its own `seed`), and InterVA inside `interVA_train`, where
   openVA jitters exact 0/1 conditional probabilities before binning them. Nothing in openVA seeds
@@ -746,9 +746,9 @@ records the chain it ran (docs/openva-engine.md, docs/decisions.md
 ## Candidate arms not yet in the table
 
 - `physician_debias()` / `phy.debias` — lets InSilicoVA incorporate physician coding directly,
-  de-biased across coders. We have physician labels on site A only.
+  de-biased across coders. We have physician labels on Rakai only.
 - `subpop` — separate CSMFs per sub-population under a shared probability matrix; the right
-  way to handle site A vs site B.
+  way to handle Rakai vs Kyamulibwa.
 - **NBC** (`nbc4va`) — a nearly-free fifth baseline that beat everything at 0.77 in the
   openVA paper's own example.
 - **Bag-of-words baseline** (Jeblee et al. 2019 style, word counts + ANOVA feature

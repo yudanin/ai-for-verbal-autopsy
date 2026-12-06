@@ -405,7 +405,7 @@ a deletion result can also reflect the model's consistency with its own rational
 rationale's faithfulness [@parcalabescu2024].
 
 **Limitations.**
-- PHMRC only, and hospital deaths; nothing here describes community deaths or the partner's data.
+- PHMRC only, and hospital deaths; nothing here describes community deaths or RHSP.
 - The outer-fold stage describes the fold models and the holdout stage the final models. The
   holdout has 1,131 cases, so its per-cause figures are descriptive; asking the same question again
   changed 21% of Gemma's answers on the holdout sample, against 13% on the folds.

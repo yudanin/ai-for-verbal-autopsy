@@ -24,7 +24,7 @@ from va.package import Column, InputFile, load_package, write_package
 from va.pipelines.base import SELECTION_FOLDS, FitContext
 from va.pipelines.p3_structured import StructuredSupervised
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 XGBOOST = Candidate("xgboost", 0, (("n_estimators", 5),))
 FOREST = Candidate("random_forest", 0, (("n_estimators", 5),))
 

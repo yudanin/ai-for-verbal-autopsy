@@ -19,7 +19,7 @@ from va.pipelines.base import FitContext, PipelineError
 from va.pipelines.p5_prompted import PromptedLLM
 from va.policy import ANSWER_ALWAYS
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 
 
 class FakeBackend:

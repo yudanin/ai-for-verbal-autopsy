@@ -1,4 +1,4 @@
-id: who2016_to_study34
+id: who2016_to_rakai_study34
 version: 0.1.0
 verified: true
 source:
@@ -26,9 +26,9 @@ from_causes:
   - InterVA-5
   - InSilicoVA
 to_label_space:
-  id: study34
+  id: rakai_study34
   n: 34
-  hash_pinned_in: label_spaces/study34.yaml
+  hash_pinned_in: label_spaces/rakai_study34.yaml
 map:
   Abortion-related death: Abortion-related death
   Accid drowning and submersion: Accidental drowning and submersion

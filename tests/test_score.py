@@ -16,7 +16,7 @@ from va.pipelines.null import NullUniform
 from va.policy import ANCHOR_POLICY_NAME, ANSWER_ALWAYS_NAME
 from va.score import COMPARATOR_ID, decide, pick_comparators, pooled_comparator, score_arm
 
-SPACE = get_label_space("study34")
+SPACE = get_label_space("rakai_study34")
 
 
 class ReadsTheAnswers(Pipeline):

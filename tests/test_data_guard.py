@@ -200,7 +200,7 @@ def test_a_full_size_public_fold_file_passes_but_not_above_1_mb(repo):
     assert code == 1 and "Fold files must stay below" in out
 
 
-@pytest.mark.parametrize("label", ["null", "private_study35"])
+@pytest.mark.parametrize("label", ["null", "rhsp_study35"])
 def test_a_fold_file_for_any_other_label_space_is_blocked(repo, label):
     _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label=label))
     _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
@@ -215,7 +215,7 @@ def test_a_fold_file_without_a_meta_file_is_blocked(repo):
 
 
 def test_the_staged_meta_decides_not_the_working_copy(repo):
-    _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label="private_study35"))
+    _stage(repo, "data/folds/folds_v1.meta.yaml", META.format(label="rhsp_study35"))
     _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
     (repo / "data/folds/folds_v1.meta.yaml").write_text(META.format(label=PUBLIC))
     assert _guard(repo)[0] == 1
@@ -299,7 +299,7 @@ def test_a_fold_csv_with_other_columns_is_blocked(repo):
 
 
 def test_only_the_config_block_label_space_counts(repo):
-    meta = f"label_space: {PUBLIC}\n" + META.format(label="private_study35")
+    meta = f"label_space: {PUBLIC}\n" + META.format(label="rhsp_study35")
     _stage(repo, "data/folds/folds_v1.meta.yaml", meta)
     _stage(repo, "data/folds/folds_v1.csv", FOLD_CSV)
     assert _guard(repo)[0] == 1
@@ -366,7 +366,7 @@ def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_
     groups = list(ids)
     # A mixed group whose id YAML must quote, with spaces past column 80, so yaml.safe_dump
     # wraps it onto more than one line.
-    groups[0] = groups[1] = "partner: 12 # household of " + " ".join(["member"] * 15)
+    groups[0] = groups[1] = "rhsp: 12 # household of " + " ".join(["member"] * 15)
     config = FoldConfig(public_strata=public_strata, label_space=PUBLIC)
     assignment = build_folds(ids, strata, groups=groups, config=config)
     _, meta_path = write_folds(assignment, repo / "data" / "folds" / "folds_v1.csv")
@@ -387,7 +387,7 @@ def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_
 @pytest.mark.parametrize(
     "meta",
     [
-        META.format(label=PUBLIC) + "notes:\n  - partner-1: Tuberculosis, 34 y, cough\n",
+        META.format(label=PUBLIC) + "notes:\n  - rhsp-1: Tuberculosis, 34 y, cough\n",
         # A second config block that names no label space: only the repeat can refuse it.
         META.format(label=PUBLIC) + "config:\n  n_outer: 3\n",
         # PyYAML keeps the last of two config entries; this one declares no label space.
@@ -400,16 +400,16 @@ def test_real_write_folds_output_passes_in_both_modes(repo, public_strata, crlf_
         META.format(label=PUBLIC).replace("config:\n", "config: |\n"),
         # The same data in another spelling: the guard accepts only write_folds' form.
         META.format(label=PUBLIC).replace("\n  ", "\n    "),
-        META.format(label=PUBLIC) + "  notes: partner-1\n",
+        META.format(label=PUBLIC) + "  notes: rhsp-1\n",
         META.format(label=PUBLIC).replace("  seed: 0\n", ""),
         META.format(label=PUBLIC + " # public"),
-        META.format(label=PUBLIC) + "-notes: partner-1\n",
+        META.format(label=PUBLIC) + "-notes: rhsp-1\n",
         "---\n" + META.format(label=PUBLIC),
         "version: 2\nhash: abc\n",
         META.format(label=PUBLIC).replace("version: 2\nhash: abc\n", ""),
         META.format(label=PUBLIC).replace("hash: abc\n", ""),
         META.format(label=PUBLIC).replace("version: 2\n", ""),
-        META.format(label=PUBLIC).replace("  seed: 0\n", "  seed: 0 # partner extract, 2026\n"),
+        META.format(label=PUBLIC).replace("  seed: 0\n", "  seed: 0 # rhsp extract, 2026\n"),
         "version: 2\nconfig:\n  n_outer: 5\n    label_space: phmrc_adult_gs34\n",
         "version: 2\nconfig:\n  n_outer: 5\nthin_strata:\n  label_space: phmrc_adult_gs34\n",
     ],

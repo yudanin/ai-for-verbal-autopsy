@@ -32,7 +32,7 @@ FAKE_CROSSWALK = Crosswalk(
 
 
 def record(rid, cause, *, age=40, sex="female"):
-    return SkeletonRecord(rid, "site_a", 2015, sex, age, "30-49", True, cause, cause)
+    return SkeletonRecord(rid, "rakai", 2015, sex, age, "30-49", True, cause, cause)
 
 
 # -- demographics -----------------------------------------------------------------

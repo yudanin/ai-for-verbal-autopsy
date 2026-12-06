@@ -2,8 +2,8 @@
 
 The study covers adult deaths only. Every document of record says so:
 
-* the concept note: the pipeline is applied to 1,564 adult VA records from two sites
-  (1,037 and 527), collected between 2013 and 2021;
+* the concept note: "Apply the pipeline to the 1,564 adult VA records collected at Rakai
+  (n = 1,037) and Kyamulibwa (n = 527) between 2013 and 2021";
 * the Delivery Outline, Rev. 5: "Adult (15+) VA records", with "Pediatric/neonatal VA"
   listed as future work;
 * the anchor study (Nabukalu et al. 2026): "all data on adult deaths (15 years and above)
