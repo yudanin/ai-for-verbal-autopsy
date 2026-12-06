@@ -6,9 +6,9 @@ Later stages attach WHO 2012 indicators and a narrative to each skeleton record.
 How each field is produced, so the output can be checked against the paper table by table:
 
 * **Site, year, sex and age band.** Records are built in parts, and each part has both
-  marginals published: Rakai's reviewed deaths (Table 1 PCVA column by year, Table 2 by sex
-  and age band), Rakai's unreviewed deaths (the VA columns minus the PCVA columns), and
-  Kyamulibwa. Within a part, the list of years and the list of sex-and-band cells are shuffled
+  marginals published: site A's reviewed deaths (Table 1 PCVA column by year, Table 2 by sex
+  and age band), site A's unreviewed deaths (the VA columns minus the PCVA columns), and
+  site B. Within a part, the list of years and the list of sex-and-band cells are shuffled
   independently and paired. Both published marginals are reproduced exactly. Their joint
   distribution, which the paper does not give, is independent by construction.
 * **Age.** A uniform whole number of years within the band. The open 50+ band is capped at
@@ -17,7 +17,7 @@ How each field is produced, so the output can be checked against the paper table
   cause to draw symptoms from. Within each group of records — site part, sex, and
   undetermined-or-not — counts are apportioned from the Table 3 physician-review mix by largest
   remainder, then shuffled. So the mix is reproduced as exactly as whole numbers allow.
-  Kyamulibwa has no published physician mix and uses Rakai's; that is an assumption.
+  Site B has no published physician mix and uses site A's; that is an assumption.
 * **Maternal causes go to women aged 15-49 only.** Within a group, maternal causes are paired
   with the group's women in the 15-29 and 30-49 bands before any other cause is placed. The
   counts in every table are unchanged; only which woman gets which cause is constrained.

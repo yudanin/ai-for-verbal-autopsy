@@ -129,7 +129,7 @@ def test_the_raw_readers_check_their_columns(tmp_path):
     assert [q.variable for q in questions] == [*QUESTIONS, "a2_01"]
     assert questions[-1].kind == "number" and questions[-1].unit == "days"
     answers = read_raw_answers(table, questions)
-    assert answers["RAK-00001"]["a2_01"] == "30"
+    assert answers["SA-00001"]["a2_01"] == "30"
     with pytest.raises(VerbaliseError, match="codebook column"):
         read_raw_answers(table, (*questions, RawQuestion("a9_99", "x", "yes/no")))
     bad = tmp_path / "bad.csv"

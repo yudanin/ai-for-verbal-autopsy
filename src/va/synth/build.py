@@ -125,7 +125,7 @@ CODEBOOK_COLUMNS = (
     "interva4_indicators",
     "note",
 )
-_OUR_NAME = "Column name chosen by this generator; RHSP's name is not known yet."
+_OUR_NAME = "Column name chosen by this generator; the partner's name is not known yet."
 
 
 class BuildError(RuntimeError):
@@ -633,7 +633,8 @@ def _readme(manifest: Manifest) -> str:
     status = "all passed" if manifest.all_checks_passed else "SOME FAILED — do not use"
     return (
         "# Format twin\n\n"
-        "Synthetic stand-in for the RHSP verbal autopsy data. **Never report a result from it.**\n"
+        "Synthetic stand-in for the partner's verbal autopsy data. "
+        "**Never report a result from it.**\n"
         "How it was built: docs/stand-ins/format-twin.md in the ai-for-verbal-autopsy repository.\n"
         f"Exactly this copy: manifest.yaml (seed {manifest.seed}, checks {status}).\n\n"
         f"- `{DATA_FILE}`: one row per death, WHO 2012 questionnaire answers and narrative.\n"

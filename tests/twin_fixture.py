@@ -38,9 +38,9 @@ def rows(n_per_cause: int = 20, n_undetermined: int = 4, n_unreviewed: int = 6) 
         answers = {q: ("yes" if cause_index == j else "no") for j, q in enumerate(QUESTIONS)}
         out.append(
             {
-                "sid": f"RAK-{i:05d}",
+                "sid": f"SA-{i:05d}",
                 "study": "format-twin",
-                "site": "rakai",
+                "site": "site_a",
                 "module": "adult",
                 "physician_reviewed": "1" if reviewed else "0",
                 "physician_cause": cause,
