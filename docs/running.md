@@ -179,7 +179,7 @@ API offers no fine-tuning of these models.
 
 **Which data may go.** Records of a public label space only (`phmrc_adult_gs34`;
 `hosted-llm-phmrc` in `docs/decisions.md`). Any other label space waits on RHSP's ruling
-(`rhsp-processing-environment`); `VA_ALLOW_HOSTED_LLM=yes` is the switch for that day and must not
+(`partner-processing-environment`); `VA_ALLOW_HOSTED_LLM=yes` is the switch for that day and must not
 be set before it.
 
 **The key.** Create an API key in the Claude Console (platform.claude.com, API keys). It is billed

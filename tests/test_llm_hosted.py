@@ -93,7 +93,7 @@ def test_a_label_space_that_is_not_public_sends_nothing_without_the_switch():
         backend = _backend(transport, allow_hosted=False, label_space=label_space)
         with pytest.raises(LLMError, match="hosted-llm-phmrc") as caught:
             backend.chat(OPUS, "s", "u", decoding=DEFAULT_SAMPLING)
-        assert "rhsp-processing-environment" in str(caught.value) and ALLOW_HOSTED_VAR in str(
+        assert "partner-processing-environment" in str(caught.value) and ALLOW_HOSTED_VAR in str(
             caught.value
         )
     assert transport.requests == []

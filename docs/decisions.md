@@ -31,8 +31,8 @@ they are touched; nothing is restated from memory.
 |---|---|---|
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
-| `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
-| `rhsp-untouched-test` | How RHSP gets a test set no choice has seen | **Future work, outside this project's scope** (`holdout-confirmation-set`, 2026-10-08). RHSP's fields differ materially from PHMRC's, so PHMRC-trained models cannot be applied to it; every arm is rebuilt and retrained on Rakai labels. The plan: (1) fix the method before any Rakai label is seen: the arms, the selection rule, the search grids and epoch limit, the metrics and hypotheses, and the 20% holdout and its seed; (2) build the format-specific parts without labels: the field mapping, the verbalisation texts and the prompts' input paragraphs, on the format twin and on Rakai records with the cause column removed; (3) split off the Rakai holdout when the data is loaded, its labels kept apart from the working data until the method is locked; (4) make every choice on the Rakai outer folds, then score the Rakai holdout once, for the chosen configurations only |
+| `partner-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
+| `partner-untouched-test` | How RHSP gets a test set no choice has seen | **Future work, outside this project's scope** (`holdout-confirmation-set`, 2026-10-08). RHSP's fields differ materially from PHMRC's, so PHMRC-trained models cannot be applied to it; every arm is rebuilt and retrained on Rakai labels. The plan: (1) fix the method before any Rakai label is seen: the arms, the selection rule, the search grids and epoch limit, the metrics and hypotheses, and the 20% holdout and its seed; (2) build the format-specific parts without labels: the field mapping, the verbalisation texts and the prompts' input paragraphs, on the format twin and on Rakai records with the cause column removed; (3) split off the Rakai holdout when the data is loaded, its labels kept apart from the working data until the method is locked; (4) make every choice on the Rakai outer folds, then score the Rakai holdout once, for the chosen configurations only |
 | `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6. Smoke tests 2026-10-05, one H100: P4.2 about 2,000 training tokens/s, 0.14 H100-hours for a 3-epoch fit; P6.3 about 4,900 tokens/s, 1.0 H100-hour; both within, before about 12 minutes of loading per job |
 
 ---
@@ -590,7 +590,7 @@ or members of the H1 family; Michael decides before H1 is run.
 
 **2026-10-08.** Michael's decision, while reviewing PR #11 (the hosted backend). The hosted
 backend (`AnthropicBackend`, Claude Opus 5.5 and Fable 5.1) may send PHMRC records to Anthropic's
-API now: PHMRC is public data, and the open RHSP ruling (`rhsp-processing-environment`) is about
+API now: PHMRC is public data, and the open RHSP ruling (`partner-processing-environment`) is about
 RHSP's narratives. For any label space that is not public, the backend stays off until RHSP
 rules. The gate should follow the label space (the list `records.py` keeps for the viewer's
 per-record tables), not a single environment switch.
@@ -654,7 +654,7 @@ The operative rules:
    shows it would change no choice, and would remove a selection effect of 0.003 on average and
    0.016 at most for any arm.
 
-A test set that no choice has seen belongs to RHSP; see `rhsp-untouched-test` under Open.
+A test set that no choice has seen belongs to RHSP; see `partner-untouched-test` under Open.
 
 ### `finetune-epoch-limit-10` — the fine-tuned arms' search may train up to 10 epochs
 
@@ -862,7 +862,7 @@ whichever data centre has them. Michael starts and stops it; the harness and its
 start, stop, resume or change a pod (`pod-control`). The serving pod is separate. A pod outside
 EUR-IS-1 cannot mount the network volume, so it downloads the weights once, with the token. Every
 fit is checkpointed, so a stopped pod loses at most the fit in progress. Training sends labelled
-records to a rented GPU: fine for public PHMRC; for Rakai it waits on `rhsp-processing-environment`.
+records to a rented GPU: fine for public PHMRC; for Rakai it waits on `partner-processing-environment`.
 
 **2026-10-05:** the disks are a 120 GB container disk holding the weights
 (`finetune-weights-local`) and, optionally, a volume disk at `/workspace` for jobs and results.
@@ -894,7 +894,7 @@ model are the same weights at the same precision. `:latest` of the vLLM image wa
 first start (its transformers 5.17 broke Pixtral-based models, vllm-project/vllm#58755) — the tag
 is pinned for that reason too. The server's address and key live in the environment
 (`~/.config/va/llm.env`), outside every repository and outside Drive. Public PHMRC data only: the
-RHSP ruling on hosted processing (`rhsp-processing-environment`) is untouched.
+RHSP ruling on hosted processing (`partner-processing-environment`) is untouched.
 
 ### `p5-prompt-v1` — the prompt, the answer, the budgets and the fallbacks
 
