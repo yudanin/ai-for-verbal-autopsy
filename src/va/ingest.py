@@ -2,7 +2,7 @@
 
 The data file is laid out like IHME's gold-standard file, as the format twin writes it
 (docs/stand-ins/format-twin.md): one row per death, context and label columns first, one column
-per WHO 2012 question, and the narrative last. RHSP's file is expected in the same layout. Its
+per WHO 2012 question, and the narrative last. A partner's file is expected in the same layout. Its
 column names go in :class:`Columns`, so swapping the data is a configuration change.
 
 **The reference standard is the physician's cause** (HARNESS.md §8). A record is labelled when a
@@ -45,7 +45,7 @@ class IngestError(ValueError):
 
 @dataclass(frozen=True)
 class Columns:
-    """The data file's column names: the format twin's by default. RHSP's go here once known."""
+    """The data file's column names: the format twin's by default; a partner's once known."""
 
     record_id: str = "sid"
     site: str = "site"
