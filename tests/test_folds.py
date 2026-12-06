@@ -303,7 +303,7 @@ def test_an_empty_population_is_refused():
         ({"public_strata": "yes"}, "public_strata must be true or false"),
         ({"label_space": 3}, "label_space must be"),
         ({"public_strata": True}, "public label space"),
-        ({"public_strata": True, "label_space": "rhsp_study35"}, "public label space"),
+        ({"public_strata": True, "label_space": "private_study35"}, "public label space"),
     ],
 )
 def test_impossible_configurations_are_refused(kwargs, message):
@@ -719,7 +719,7 @@ def test_stratum_names_outside_the_declared_label_space_are_refused_on_write(tmp
     ids, strata = make_population(n=120)
     config = FoldConfig(public_strata=True, label_space=PUBLIC)
     assignment = build_folds(ids, strata, config=config)
-    foreign = tuple(f"rhsp_cause_{i}" for i in range(len(assignment.stratum_names)))
+    foreign = tuple(f"private_cause_{i}" for i in range(len(assignment.stratum_names)))
     with pytest.raises(FoldError, match="not causes of label space"):
         write_folds(replace(assignment, stratum_names=foreign), tmp_path / "folds_v1.csv")
 
@@ -810,7 +810,7 @@ def test_a_meta_key_write_folds_never_writes_is_refused(tmp_path):
     ids, strata = make_population(n=60)
     csv_path, meta_path = write_folds(build_folds(ids, strata), tmp_path / "folds_v1.csv")
     meta = yaml.safe_load(meta_path.read_text())
-    meta["notes"] = ["rhsp-1: Tuberculosis, 34 y"]
+    meta["notes"] = ["partner-1: Tuberculosis, 34 y"]
     meta_path.write_text(yaml.safe_dump(meta, sort_keys=False))
     with pytest.raises(FoldError, match="never writes"):
         read_folds(csv_path)

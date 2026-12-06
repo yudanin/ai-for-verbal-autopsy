@@ -207,7 +207,7 @@ PHMRC_MAP_FILE = "who2016_to_phmrc_adult_gs34.yaml"
 
 
 def test_the_phmrc_map_covers_interva5_and_says_what_it_cannot_reach():
-    """The PHMRC map has the same duty as the Rakai one — cover all 61 engine causes — but the two
+    """The PHMRC map has the same duty as the study34 one — cover all 61 engine causes — but the two
     lists cross-cut, so six study causes have no engine cause at all. That is a limit of P1 and P2
     on this data, and the file has to say so rather than leave it to be discovered in a score."""
     phmrc = get_label_space("phmrc_adult_gs34")
@@ -244,7 +244,7 @@ def test_both_shipped_maps_use_the_same_dropped_causes_for_adults():
     phmrc = CauseMap.load(PHMRC_MAP_FILE)
     assert set(phmrc.out_of_study_population) >= set(SHIPPED.out_of_study_population)
     only_phmrc = set(phmrc.out_of_study_population) - set(SHIPPED.out_of_study_population)
-    # The Rakai study maps congenital malformation to a maternal cause; PHMRC's adult list has no
+    # The study34 map sends congenital malformation to a maternal cause; PHMRC's adult list has no
     # home for it at all, so this map drops it. docs/cause-maps.md explains both.
     assert only_phmrc == {"Congenital malformation"}
 

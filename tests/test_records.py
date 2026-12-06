@@ -176,10 +176,10 @@ def test_an_answer_missing_from_the_cache_still_has_a_row_without_the_models_wor
 
 
 def test_the_table_is_refused_for_a_label_space_that_is_not_public(tmp_path):
-    rakai = get_label_space("study34")
-    dataset = load_dataset(write_data_file(tmp_path / "data.csv"), rakai)
+    space = get_label_space("study34")
+    dataset = load_dataset(write_data_file(tmp_path / "data.csv"), space)
     ids = dataset.labelled_ids
-    config = FoldConfig(n_outer=3, n_inner=2, holdout_fraction=0.2, label_space=rakai.id)
+    config = FoldConfig(n_outer=3, n_inner=2, holdout_fraction=0.2, label_space=space.id)
     assignment = build_folds(ids, [dataset.truth[r] for r in ids], config=config)
     with pytest.raises(RecordsError, match="public label space"):
         record_tables(tmp_path / "results", dataset, assignment, cache=AnswerCache(tmp_path / "c"))
