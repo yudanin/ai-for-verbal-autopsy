@@ -305,6 +305,8 @@ def predict(
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(ask, i) for i in range(len(records))]
         for future in futures:
+            if future.cancelled():  # a refused key stopped the run; marked "not asked" below
+                continue
             try:
                 index, answer, error = future.result()
             except _Stop as exc:
