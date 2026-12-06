@@ -46,12 +46,16 @@ class Capabilities:
         consumes: input modalities required.
         requires_oof_inputs: meta-learners must be trained on out-of-fold base
             predictions, never in-fold ones.
+        makes_oof: whether the runner builds the arm's out-of-fold sets. ``False`` only for an
+            arm nothing is trained on (P6.3, docs/decisions.md ``p6-3-no-oof``): the runner
+            builds none, the store records none, and the arm cannot feed a meta-learner.
     """
 
     trains: bool
     is_conventional: bool
     consumes: frozenset[str]
     requires_oof_inputs: bool = False
+    makes_oof: bool = True
     notes: str = ""
 
     def __post_init__(self) -> None:
@@ -62,12 +66,20 @@ class Capabilities:
             raise ValueError("a pipeline must consume something")
         if self.requires_oof_inputs and PREDICTIONS not in self.consumes:
             raise ValueError("requires_oof_inputs only means something for a meta-learner")
+        if not self.makes_oof and not self.trains:
+            raise ValueError("an untrained arm's out-of-fold set costs nothing; it makes one")
 
 
 #: ``FitContext.extras`` key under which the runner passes an arm its selection folds: a tuple of
 #: ``(fit record ids, score record ids)`` pairs. They are the inner folds of an outer fold, or,
 #: for the final (holdout) model, the outer folds (HARNESS.md §2).
 SELECTION_FOLDS = "selection_folds"
+
+#: ``FitContext.extras`` key for an optional progress hook: a callable taking one line of text.
+#: The runner sets it when its caller wants to watch a long fit; an arm that selects among many
+#: candidates reports through it every tenth of the way. A line names counts, times and fold ids
+#: — never a record, never a label.
+PROGRESS = "progress"
 
 
 @dataclass

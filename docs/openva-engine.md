@@ -12,7 +12,7 @@ inspection"). The P1 and P2 pipeline classes, the cause map and `va run p1` / `v
 | File | Contents |
 |---|---|
 | `engines/openva/Dockerfile` | The image: `rocker/r-ver:4.5.1` pinned by digest, a headless JDK, rJava, jsonlite, InterVA5, InSilicoVA, openVA, from a dated package snapshot |
-| `engines/openva/run_openva.R` | Runs one model over a WHO 2016 indicator file and writes every record's probabilities |
+| `engines/openva/run_openva.R` | Runs one model over a WHO 2016 indicator file, or trains it on PHMRC questionnaire records, and writes every record's probabilities |
 | `engines/openva/export_sample.R` | Writes InterVA-5's `RandomVA5` sample for the smoke test |
 | `src/va/engines/openva.py` | Builds the image, runs the container, checks and reads the output |
 | `tests/test_openva_engine.py` | Adapter tests with a stand-in for `docker`; one real-image test |
@@ -86,6 +86,46 @@ The engine output is over the engine's own causes: 61 for InterVA-5. Mapping the
 
 `load_engine_output()` reads a finished run back and refuses it if `probabilities.csv` changed.
 
+### PHMRC mode: the engine trains
+
+With `data_type: "PHMRC"` the input file is the PHMRC questionnaire rather than WHO 2016
+indicators, and `codeVA` **fits a model**: it requires `data.train` and, for `model = "InterVA"`,
+calls `interVA_train` instead of the built-in knowledge base. The adapter therefore takes two files
+and a cause column:
+
+```python
+run_engine(
+    test_csv, EngineConfig.for_phmrc("InterVA5"), work, train=train_csv, cause_column="Cause"
+)
+```
+
+What the adapter enforces, because openVA does not:
+
+- **The two frames may not share a record.** A fit that sees a record it will be scored on is a
+  leak, and the run is refused before the container starts.
+- **`cutoff = "default"`**, PHMRC's published thresholds. `adapt` picks thresholds from the causes
+  of every record passed in, test records included, so it cannot be used inside a fold.
+- **`cutoff` is passed by name through `codeVA`'s `...`.** `codeVA`'s own `convert.type` argument
+  does not reach `ConvertData.phmrc`, whose parameter is `cutoff`; `convert.type` falls into `...`
+  on this path. It is not dead (corrected 2026-09-28): `codeVA` hands it to `insilico.train` and
+  `interVA_train` as `type`, the letter-grade conversion of the learned probbase, so the script pins
+  it to `"quantile"` — openVA's default and the choice in its published PHMRC example — and records
+  it (`convert_type` in `r_session.json`).
+
+What openVA itself requires, and the frames therefore look like:
+
+- The first column is taken as the record id unless it is called `site`, so `ID` comes first.
+- `phmrc_adult_convert` stops unless the two frames have **identical column names**, so both carry
+  a `Cause` column. The records being scored carry `(withheld)` there — a value that is not a cause
+  — so no label crosses into the container.
+- The converter finds age by `g1_07a`, sex by `g1_05`, and the symptom block from `a1_01_1` to
+  `a5_04` **by position**, so the questionnaire's own column order is preserved.
+
+`engine.json` gains a `training` block: the training file's name and SHA-256, its record count and
+the cause column. `r_session.json` records the module, the cutoff and how many training records and
+causes the fit saw. The arm that drives this mode is `va/pipelines/openva_phmrc.py`, and why it
+trains is in [decisions.md](decisions.md) under `phmrc-conventional-arms-train`.
+
 **A probability that cannot be read fails the run.** A cell R wrote that is not a number becomes
 NaN when the adapter parses it. Such a row would otherwise reach a pipeline as a record with no
 usable probability, counted only in `engine.json`, so any row that is not finite stops the run and
@@ -142,12 +182,41 @@ every pair. A run over an unverified map prints a warning.
 
 Each item answers a problem found in Nilesh's openVA fork (2026-09-16).
 
-### Seed (InSilicoVA)
+### Seed (both models)
 
-InSilicoVA's sampler runs in Java, so R's `set.seed()` does not reach it. `run_openva.R` passes
-`seed` to `codeVA()`, which passes it to `insilico()`. `codeVA()` stores its arguments as
-expressions and evaluates them later, so the script calls it through `do.call()` with plain values.
-The seed is part of the config hash. The smoke test checks that the seed works.
+One `seed` per model, and `run_openva.R` seeds R's generator with it before `codeVA()`.
+InSilicoVA's is also passed to `codeVA()`, which passes it to `insilico()` and on to the Java
+sampler `InsilicoSampler2.Fit`. `codeVA()` stores its arguments as expressions and evaluates them
+later, so the script calls it through `do.call()` with plain values.
+
+**Seeding R is required on PHMRC input, for both models** (added 2026-09-28). Nothing in openVA
+seeds R, and on the trained path both models draw from R's generator: InSilicoVA's R code before
+the sampler starts, and InterVA inside `interVA_train` — openVA's `extract.prob` replaces every
+conditional probability that is exactly 0 or 1 with a `runif` jitter before the quantile binning
+that builds the letter-grade probbase, so the jitter can move cells across bins. Measured on one
+PHMRC fit each: without `set.seed`, two InSilicoVA runs with the same seed and a fixed 2,000-draw
+chain differed on every record and changed 53 of 723 top causes; two InterVA runs differed on 897
+of 904 records and 16 top causes. With `set.seed`, identical to the last digit, chain extensions
+included; another seed differed. Every P1 and P2 run made before this date on PHMRC data was
+therefore one unrepeatable draw — which is also why the same fold could fail the convergence check
+in one run and pass in the next with nothing changed. On WHO 2016 input InterVA draws nothing and
+its seed is inert. Each seed is part of the config hash. The smoke test checks that the seed works
+on the untrained path (RandomVA5), which is why it never caught this.
+
+### Java heap (InSilicoVA)
+
+The sampler keeps a probbase-sized block, about 35 KB, for every draw it keeps, so a chain of
+80,000 draws kept unthinned needs about 2.5 GB; openVA's own default heap is 1 GB, which is why it
+thins by 10 or 20. rJava starts the JVM once per R process and reads `options(java.parameters)`
+at that moment — and loading openVA loads InSilicoVA, whose package hook starts it, before
+`insilico` ever sets its 1 GB. So the JVM's own default applied, which in the engine image is
+**512 MB** (measured 2026-09-28), and every run before that date had that heap. `run_openva.R`
+now reads `java_heap` from `config.json` (`openva.JAVA_HEAP`, 4 GB) and sets the option before
+openVA is loaded, and passes the same value to `insilico`. It is an execution resource,
+not a setting: it is not part of the configuration hash, and the run records the heap the JVM
+actually got (`java_heap_mb` in `r_session.json`). The Docker VM must have room for it; Colima on
+this Mac has 8 GB. A chain that outgrows the heap fails the run with `OutOfMemoryError` in
+`engine.log` (measured 2026-09-28: `thin = 1` at 40,000 draws under the 1 GB default).
 
 ### Convergence (InSilicoVA)
 
@@ -159,7 +228,50 @@ test pass.
 
 If any cause fails, `va openva run` exits with an error after writing its output, `engine.json`
 says `converged: false`, and `load_engine_output()` refuses to read that output back. Rerun with a
-longer chain; that is a new configuration with a new hash. `auto.length` is off, so InSilicoVA never lengthens a chain on its own.
+longer chain; that is a new configuration with a new hash.
+
+The check is **two tests per cause**, and the record keeps both. Heidelberger-Welch tests
+stationarity (a Cramér-von Mises p-value) and then the half-width: the 95% interval of the mean
+must be within 10% of the mean. **The stationarity p-values are Holm-corrected across the causes
+tested in the fit, at 0.05** (since 2026-09-28; docs/decisions.md, `insilicova-convergence`,
+addendum): `csmf.diag`'s own verdict tests every cause at 0.05 and fails the fit on any one, which
+over ~18 causes and 31 fits is an uncorrected multiple test. A cause `csmf.diag` passes still
+passes; the half-width test is unchanged. One consequence of doing the correction on
+`heidel.diag`'s output: it withholds the half-width (NA) for a cause whose own stationarity test
+failed, so for a cause the correction keeps the script judges the half-width itself, on the last
+window `heidel.diag` tried (the one its p-value comes from), with coda's spectral estimate — the
+same arithmetic, and `halfwidth_rescued` marks the row. The script therefore selects and tests the
+causes as `csmf.diag(test = "heidel")` does rather than calling it. `convergence.causes` in
+`r_session.json` lists every tested cause with `stationary`, `stationary_uncorrected`, `start`,
+`pvalue`, `pvalue_adjusted`, `halfwidth_passed`, `halfwidth_rescued`, `mean` and `halfwidth`, and
+`convergence.stationarity` and `convergence.halfwidth` name the rule; runs before 2026-09-28 record
+only the names of the failed causes. The error message names the test each
+failed cause failed, because the two call for different remedies: a chain that wanders needs a
+longer burn-in or a different diagnostic, one that is merely imprecise needs more draws. Cause
+names only — no record is in the table.
+
+Note that openVA's `auto.length` decides its own extensions with the uncorrected check, so a chain
+may be doubled for a cause the corrected rule would have passed. That costs time, not correctness:
+the corrected check runs once, on the chain as it finished.
+
+**A cause the model cannot pin down can be accepted as imprecise, by name.** `run_engine(...,
+allow_imprecise=("Pneumonia",))` — `va run p2 --allow-imprecise Pneumonia` — accepts a run in which
+the named causes alone fail the half-width test with their stationarity passing; a stationarity
+failure, another cause's half-width failure, or a cause with no test result still refuses it, and
+runs recorded before the per-cause table existed are never accepted this way. `engine.json` keeps
+`converged: false` (the check's verdict) and lists the causes under `accepted_imprecise`;
+`load_engine_output` needs the same allowance to read the run back. Why this exists, and what a
+report must then say, is in docs/decisions.md under `insilicova-phmrc-chain`.
+
+**`auto.length` is off on WHO-instrument data and on for PHMRC.** Off, InSilicoVA never lengthens a
+chain on its own, so a run has one stated chain length. On, it doubles the chain **at most twice**,
+continuing from the last state, and if it still has not converged it only prints a message — so the
+check above still decides. PHMRC mode uses it because no fixed length converges on every fold
+there: measured on the holdout fit, 10,000 draws failed for Malaria, 20,000 passed, and 50,000
+failed for Pneumonia, while the arm's answers barely moved (holdout agreement 0.326, 0.332, 0.329).
+Each fold therefore records what it ran: `chain_extensions` and `nsim_effective` in
+`r_session.json`, and the same in the arm's per-fold log (docs/decisions.md,
+`insilicova-auto-length-on-phmrc`).
 
 ### What is pinned
 

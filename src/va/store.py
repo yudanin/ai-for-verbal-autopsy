@@ -5,7 +5,8 @@ A stored arm run is one folder, addressed by model, config hash and fold scheme:
     <root>/<model_id>/<config_hash>/<fold_scheme_hash>/
         run.json         what the folder holds
         outer-0.npz …    one set per outer fold
-        oof-0.npz …      one out-of-fold set per outer fold
+        oof-0.npz …      one out-of-fold set per outer fold (none for an arm that makes
+                         none; ``run.json`` records how many)
         holdout.npz      when the fold file has a holdout
 
 Each ``.npz`` holds the record ids, the probabilities, the abstention flags and the provenance as
@@ -66,6 +67,8 @@ def save_arm_run(run: ArmRun, root: str | Path, *, overwrite: bool = False) -> P
 
     for k, predictions in enumerate(run.outer):
         _write_set(predictions, directory / f"outer-{k}.npz")
+    if len(run.oof) not in (0, len(run.outer)):
+        raise StoreError(f"{len(run.oof)} out-of-fold sets for {len(run.outer)} outer folds")
     for k, predictions in enumerate(run.oof):
         _write_set(predictions, directory / f"oof-{k}.npz")
     if run.holdout is not None:
@@ -78,6 +81,7 @@ def save_arm_run(run: ArmRun, root: str | Path, *, overwrite: bool = False) -> P
         "label_space_id": first.label_space_id,
         "label_space_hash": first.label_space_hash,
         "n_outer": len(run.outer),
+        "n_oof": len(run.oof),
         "holdout": run.holdout is not None,
     }
     (directory / RUN_INDEX).write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
@@ -90,16 +94,20 @@ def load_arm_run(directory: str | Path, label_space: LabelSpace) -> ArmRun:
     try:
         index = json.loads((directory / RUN_INDEX).read_text(encoding="utf-8"))
         n_outer = int(index["n_outer"])
+        # Runs stored before arms could skip the out-of-fold set have one per outer fold.
+        n_oof = int(index.get("n_oof", n_outer))
         holdout = bool(index["holdout"])
         model_id = str(index["model_id"])
         scheme = str(index["fold_scheme_hash"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise StoreError(f"{directory} holds no readable {RUN_INDEX}: {exc}") from exc
+    if n_oof not in (0, n_outer):
+        raise StoreError(f"{directory}: {n_oof} out-of-fold sets for {n_outer} outer folds")
     run = ArmRun(
         model_id=model_id,
         fold_scheme_hash=scheme,
         outer=tuple(_read_set(directory / f"outer-{k}.npz", label_space) for k in range(n_outer)),
-        oof=tuple(_read_set(directory / f"oof-{k}.npz", label_space) for k in range(n_outer)),
+        oof=tuple(_read_set(directory / f"oof-{k}.npz", label_space) for k in range(n_oof)),
         holdout=_read_set(directory / "holdout.npz", label_space) if holdout else None,
     )
     sets = run.sets()
@@ -111,19 +119,48 @@ def load_arm_run(directory: str | Path, label_space: LabelSpace) -> ArmRun:
 
 
 def find_arm_runs(root: str | Path, fold_scheme_hash: str) -> dict[str, Path]:
-    """Every stored run under ``root`` for one fold scheme, by model id."""
+    """Every stored run under ``root`` for one fold scheme.
+
+    An arm with one configuration is keyed by its model id. An arm with several (a prompted arm
+    run under two frozen prompts, for example) has every one of them keyed
+    ``<model id>@<config hash>``, so nothing is hidden and nothing is picked silently; a caller
+    that needs exactly one run of an arm uses :func:`arm_run`.
+    """
     base = Path(root).resolve()
-    found: dict[str, Path] = {}
+    by_arm: dict[str, list[Path]] = {}
     for index in sorted(base.glob(f"*/*/{fold_scheme_hash}/{RUN_INDEX}")):
         directory = index.parent
-        model_id = directory.parent.parent.name
-        if model_id in found:
-            raise StoreError(
-                f"{model_id} has runs under more than one config hash for fold scheme "
-                f"{fold_scheme_hash}: {found[model_id].parent.name} and {directory.parent.name}"
-            )
-        found[model_id] = directory
+        by_arm.setdefault(directory.parent.parent.name, []).append(directory)
+    found: dict[str, Path] = {}
+    for model_id, directories in by_arm.items():
+        if len(directories) == 1:
+            found[model_id] = directories[0]
+        else:
+            for directory in directories:
+                found[f"{model_id}@{directory.parent.name}"] = directory
     return found
+
+
+def arm_run(stored: dict[str, Path], model_id: str, config_hash: str | None = None) -> Path | None:
+    """The one stored run of ``model_id`` in a :func:`find_arm_runs` result: by its config hash
+    when given, else the arm's only run. ``None`` when the arm is not stored. Raises when the
+    arm has several configurations and none was named: choosing one silently is how a
+    comparison goes wrong."""
+    if config_hash is not None:
+        key = f"{model_id}@{config_hash}"
+        if key in stored:
+            return stored[key]
+        directory = stored.get(model_id)
+        return directory if directory is not None and directory.parent.name == config_hash else None
+    if model_id in stored:
+        return stored[model_id]
+    several = sorted(k.split("@", 1)[1] for k in stored if k.startswith(model_id + "@"))
+    if several:
+        raise StoreError(
+            f"{model_id} is stored under {len(several)} config hashes ({', '.join(several)}); "
+            "name the one to use"
+        )
+    return None
 
 
 def _check_segment(value: str) -> None:

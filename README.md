@@ -131,6 +131,8 @@ The project needs Python 3.12 or newer.
 | Document | What it settles |
 |---|---|
 | [HARNESS.md](HARNESS.md) | The output contract, evaluation tiers, folds, abstention policy, metrics, hypotheses and decision rules, reproducibility |
+| [docs/running.md](docs/running.md) | **What to type to run each arm**, how long it takes, how to see the result, and what to do when it fails |
+| [docs/decisions.md](docs/decisions.md) | The decision register: what was decided, when, why, and what it replaced |
 | [docs/pipelines.md](docs/pipelines.md) | The P1–P7 table, the A6/A7 boundary, and the five pre-registration decisions with their reasoning |
 | [DATA_POLICY.md](DATA_POLICY.md) | What may be committed, and what enforces it |
 | [docs/data.md](docs/data.md) | The study population (adults 15+), the stand-in datasets, and how each was built |
@@ -147,9 +149,15 @@ Seven arms are not seven codebases. They are plugins that declare what they are 
 Capabilities(trains=False, is_conventional=True, consumes=frozenset({"structured"}))
 ```
 
-— and the harness reads that declaration. `trains=False` is why P1/P2 need no out-of-fold
-treatment: an untrained model cannot leak. `is_conventional=True` is what makes the A6/A7
-boundary mechanical instead of a convention someone remembers.
+— and the harness reads that declaration. `trains=False` is why an untrained arm needs no
+out-of-fold treatment: a model that never saw a label cannot leak. `is_conventional=True` is what
+makes the A6/A7 boundary mechanical instead of a convention someone remembers.
+
+The declaration belongs to the arm *and its data*. P1 and P2 are untrained on WHO-instrument data,
+where InterVA-5's built-in knowledge base needs no labels. On PHMRC data openVA has no such mode —
+its PHMRC path fits `interVA_train` on training records — so there they declare `trains=True` and
+the runner fits them inside every fold, out-of-fold sets included. They stay conventional: nothing
+is tuned and no configuration is selected (docs/decisions.md, `phmrc-conventional-arms-train`).
 
 ## Closed, and now binding
 

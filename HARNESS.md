@@ -53,20 +53,40 @@ Three tiers, plus deployment. Nested CV: the inner loop selects, the outer loop 
    reported as a confirmation — the estimate and its 97.5% interval, read on the no-cutoff run
    like the decision, with the 0.4-cutoff run beside it — and carries no second test.
 
+   **Since 2026-10-08 it is called the confirmation set** (`holdout-confirmation-set` in
+   docs/decisions.md). On PHMRC it was not touched once: the team saw its scores while choosing
+   the prompted arms' models, prompt versions and thinking modes. A check found that every such
+   choice is the same when made on the pooled outer folds alone, apart from three ties. From that
+   date, choices between configurations are made on the pooled outer folds, and the confirmation
+   set is read once, for the chosen configuration only. Code and stored runs keep `holdout`.
+
 `Stage.OOF` is the out-of-fold matrix: row *i* comes from a model that did not train on
 record *i*, stitched across inner folds by `contract.stack_oof()`. It is the only input a
 meta-learner (P6.1, P7) may train on, enforced by `pipelines.require_oof()`.
 
-P1/P2 need no out-of-fold treatment: they do not train on our labels. That is what
-`Capabilities.trains=False` declares, and it is a claim the harness reads, not a comment.
+**One arm makes none.** P6.3 declares `Capabilities.makes_oof=False` (docs/decisions.md
+`p6-3-no-oof`): nothing is trained on its outputs, and every figure it reports reads its
+outer-fold and holdout sets. The runner then builds no out-of-fold set for it, the store records
+`n_oof: 0`, and `cv.oof_sets()` refuses it wherever out-of-fold sets are read — as a comparator
+candidate or as a meta-learner's input — so it cannot be stacked by accident. An untrained arm
+cannot make that declaration; its out-of-fold set costs nothing.
+
+**Whether P1/P2 train depends on the data.** On WHO-instrument data they do not: InterVA-5's
+built-in knowledge base needs no labels, so they need no out-of-fold treatment, and
+`Capabilities.trains=False` declares it. On PHMRC data there is no such mode — openVA's PHMRC path
+requires training records and fits `interVA_train` — so the arms there are
+`Capabilities.trains=True`, are fitted per fold like any other trained arm, and do get out-of-fold
+sets (`va/pipelines/openva_phmrc.py`, docs/decisions.md `phmrc-conventional-arms-train`). Either
+way the declaration is a claim the harness reads, not a comment: a `trains=False` arm handed labels
+raises, and a `trains=True` arm is refitted inside every fold the runner asks for.
 
 Standard phrasing for tables and cards: *selected on development folds (tuning/selection
 data) via nested cross-validation.*
 
 **The runner enforces these boundaries** (`va/cv.py`). A fit receives only the records, and the
 labels, of its own training partition. Each outer-fold set must cover exactly `outer_test(k)`,
-each out-of-fold set exactly `outer_train(k)`, and the holdout set exactly the holdout, which
-only the final model predicts. Every set carries the fold file's hash as `fold_scheme_hash`, and
+each out-of-fold set (when the arm makes one) exactly `outer_train(k)`, and the holdout set
+exactly the holdout, which only the final model predicts. Every set carries the fold file's hash as `fold_scheme_hash`, and
 the fold file must cover exactly the data file's labelled records under the same label space.
 Engines return raw probabilities; `va/score.py` applies both runs. One boundary stays a
 convention: nothing stops a second run from predicting the holdout again. Downstream, two more
@@ -179,11 +199,12 @@ Defined once, used by every arm and every report:
 - per-cause sensitivity, always with its denominator;
 - calibration: reliability curves and ECE, reported for all arms (H4).
 
-Four choices are pinned here, because each one changes the numbers:
+Five choices are pinned here, because each one changes the numbers:
 
 | Choice | Pinned as | Why |
 |---|---|---|
 | CSMF definition | probability-aggregated (mean of the vectors) | Defined identically for every arm, since all emit full vectors, which is what a cross-arm comparison needs. It is *close to* but not identical to what openVA reports: InSilicoVA's `getCSMF()` returns the posterior of a population-level CSMF parameter, not the mean of per-record posteriors, and InterVA-5's `CSMF5()` carries an Undetermined category ours does not. So comparisons to the anchor study's 88%/83% carry that caveat until the M3 runner lets us check both paths on the same records. |
+| CSMF accuracy: which true composition | reported twice. On the test records' **natural** composition, descriptive only; and averaged over **500 Dirichlet-resampled compositions**, seed 0 (`N_COMPOSITIONS`, `COMPOSITION_SEED`), which is the figure that carries evidence and the one H5 is decided on (`H5_COMPOSITION`). CCCSMF is reported for both | Folds are stratified, so every test fold's true CSMF is the training cause frequencies — and a model fitted by likelihood is calibrated to those same frequencies, so its mean vector matches them whether or not it reads a record. Measured on PHMRC on 2026-09-27: a prediction that ignores every record and emits the training frequencies scores 1.000 on the natural composition, above P3's 0.989. Murray et al. (2011) met this by scoring CSMF accuracy on test sets resampled to random cause compositions, averaged over 500 draws; ours reweights the records to each composition instead of resampling them, which is the same procedure without its sampling noise (`metrics.csmf_accuracy_resampled()`, decision `h5-resampled-composition`). |
 | Abstention | disagreement in the all-records agreement number; conditional-on-answering for per-cause rates and CCC | See §4. One report, two rules, each number saying which. The counts agree — per-cause hits and `n_agreed` both count answered records only — but the denominators differ: per-cause rates divide by answered records, agreement by all records. |
 | Per-cause rates | withheld below 10 *answered* records | A sensitivity of 0.33 on n=3 is noise printed as a number. Both denominators — reference records and answered records — are always shown, so the size of the abstention exclusion is visible. |
 | Paired intervals | 10,000 bootstrap replicates, records resampled jointly, seed 0 (`BOOTSTRAP_SEED`), fixed in `h1_decision()` and `h5_decision()` and recorded in each interval | Both arms scored the same records under the same fold file, so the difference is paired. Resampling independently would widen the interval for nothing. |
@@ -328,20 +349,41 @@ on our own populations, and openVA ships both. Selection uses point estimates on
 folds of each outer fold and admits a configuration exactly 5 points below. H5 uses the interval on
 the same records as H1 — the pooled outer-fold predictions (§2): the lower bound of the
 two-sided **97.5%** interval on the CSMF difference (`H5_LEVEL`, a one-sided 0.0125 test) must
-sit strictly above −5 points; a bound exactly on −5 fails. The holdout reports the CSMF
+sit strictly above −5 points; a bound exactly on −5 fails. The CSMF accuracy in that difference
+is the **resampled-composition** figure (§5, `H5_COMPOSITION`), never the natural one: on
+stratified folds the natural figure cannot separate a model that reads records from one that
+repeats the base rate, so a difference measured on it could not fail. The holdout reports the CSMF
 difference and its interval as a confirmation, without a second test. Each primary A6
 variant is tested on its own, with no multiplicity correction: H5 is a constraint every
 variant must meet, not a claim made across them.
 
 **CSMF intervals are bootstrapped, not taken across folds.** Five outer folds give five
 numbers — too thin. Bootstrap records within the pooled outer-fold predictions, resampling
-the same records for both arms so the comparison stays paired. `h5_decision()` does this
+the same records for both arms so the comparison stays paired; each resample is scored on the
+same fixed 500 compositions, so the bootstrap carries the record sampling and the compositions
+carry the population variation. `h5_decision()` does this
 through `metrics.paired_csmf_difference()`; never write it by hand: the reference CSMF is
 estimated from the same records as the predictions, so it must be recomputed on every
 resample. Holding it fixed at the full sample treats the true cause distribution as known
 and misstates the interval — which is the natural way to write it wrong. Report CCCSMF alongside:
 an uninformative arm's CSMF accuracy averages about 0.632 over random true CSMFs (§5), so 5
 points near the top of the scale is a larger real difference than it looks.
+
+**H2–H4, the secondary family** (decision `h2-h4-tests`, 2026-11-04). Tested on P6.1.4, the H1
+model, on the same pooled outer-fold sets of the no-cutoff run:
+
+| | Difference | Records |
+|---|---|---|
+| H2 | top-1 agreement of P6.1.4 minus the H1 comparator | reference cause in Chu Level 3 "Non-communicable causes" |
+| H3 | the same | reference cause in "Injuries" |
+| H4 | ECE of P6.1.0-trained (the P6.1 combiner over P3 alone, trained families only) minus ECE of P6.1.4 | all |
+
+Margin **0**. Holm across the three at one-sided 0.025, on the share of paired replicates at or
+below 0; 97.5% intervals always reported; 10,000 replicates, seed 0, records sorted by id. Verdicts:
+**supported** (Holm rejects "difference ≤ 0"), **contradicted** (upper bound below 0),
+**inconclusive** otherwise. Whether each lower bound clears 3 points is reported, not tested.
+`secondary_decision()` (`va.metrics.inference`) fixes all of it; the guards it reports beside the
+verdicts are in `docs/decisions.md`.
 
 ## 6b. What a fit leaned on
 

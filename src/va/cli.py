@@ -44,7 +44,7 @@ from collections.abc import Sequence
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 
-from va import __version__
+from va import __version__, cli_finetune, cli_llm, cli_probe
 from va.contract import Stage, validate
 from va.cv import RunError, check_fold_file
 from va.folds import (
@@ -62,6 +62,7 @@ from va.paths import InsideRepositoryError, refuse_inside_repository
 from va.pipelines.null import NullRandom, NullUniform
 from va.score import decide, score_arm
 from va.store import find_arm_runs, load_arm_run
+from va.synth.provenance import sha256_file
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -143,6 +144,49 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="use only the cached pinned inputs; fail if they are not cached",
     )
+    convert_who2016.add_argument(
+        "--source",
+        default="who2012",
+        choices=("who2012", "phmrc-short"),
+        help="which questionnaire the answers are on (default: who2012, read from --data)",
+    )
+    convert_who2016.add_argument(
+        "--answers",
+        help="for --source phmrc-short: the file holding that questionnaire's answers, since the "
+        "data file does not carry them",
+    )
+    convert_who2016.add_argument(
+        "--answers-id-column", default="sid", help="the answers file's record id column"
+    )
+    convert_who2016.add_argument(
+        "--answers-id-prefix",
+        default="",
+        help="prefix to strip from the answers file's ids to match the data file's "
+        "(IHME's 2020 release writes Adult1205 for the record its 2013 release calls 1205)",
+    )
+    convert_who2016.add_argument(
+        "--answers-encoding", default="latin-1", help="the answers file's encoding"
+    )
+    convert_who2016.add_argument(
+        "--answers-from-data",
+        action="append",
+        default=[],
+        metavar="QUESTION=COLUMN",
+        help="answer one of the mapping's questions from the data file instead, for example "
+        "gen_5_4h=age_years when the answers file has no age-in-years column (repeatable)",
+    )
+    convert_who2016.add_argument(
+        "--allow-missing-questions",
+        action="store_true",
+        help="read a question the answers file does not have as never asked, making its "
+        "indicators missing (IHME's 2020 release omits three neonatal age columns)",
+    )
+    convert_who2016.add_argument(
+        "--allow-missing-answers",
+        action="store_true",
+        help="leave out records the answers file has no row for (P1 and P2 then need "
+        "--allow-missing-records, and those records take the run's cause fractions)",
+    )
 
     openva = sub.add_parser(
         "openva", help="the openVA engine behind P1 (InterVA-5) and P2 (InSilicoVA)"
@@ -188,6 +232,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     score.add_argument("--results", required=True, help="the result store's root folder")
     score.add_argument("--codebook", help="the data file's codebook, to check its columns")
     score.add_argument(
+        "--levels",
+        action="store_true",
+        help="also print each arm at the label space's cause-grouping levels (va.cause_groups): "
+        "the predictions summed into groups; H1 and H5 stay on the full cause list",
+    )
+    score.add_argument(
+        "--stage",
+        choices=["outer", "oof"],
+        default="outer",
+        help=(
+            "outer (default): the pooled outer folds and the holdout, the reportable figures. "
+            "oof: each outer fold's out-of-fold set, the development records — for comparing "
+            "prompt or configuration versions without reading a test fold"
+        ),
+    )
+    score.add_argument(
         "--family",
         action="append",
         default=[],
@@ -200,6 +260,61 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=[],
         metavar="MODEL",
         help="a stored A1-A3 model id; repeat in tie-break order",
+    )
+
+    hyp = sub.add_parser(
+        "hypotheses",
+        help="run H1 and H5 (and the separate Claude test, and H2-H4) on stored predictions; "
+        "prints the verdicts only, never a holdout figure",
+    )
+    hyp.add_argument("--data", required=True, help="the data file")
+    hyp.add_argument("--label-space", required=True, help="label space id")
+    hyp.add_argument("--folds", required=True, help="the fold file the runs were produced under")
+    hyp.add_argument("--results", required=True, help="the result store's root folder")
+    hyp.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    hyp.add_argument(
+        "--family",
+        action="append",
+        default=[],
+        metavar="NAME=MODEL",
+        required=True,
+        help="an H1 family member and its stored model id: P6.1=<id> and P6.2=<id>",
+    )
+    hyp.add_argument(
+        "--claude",
+        action="append",
+        default=[],
+        metavar="NAME=MODEL",
+        help="a hosted-model variant for the separate test (docs/decisions.md, "
+        "h1-claude-secondary-test): P6.1.1, P6.1.2, P6.1.3, P6.2.1 and P6.2.2",
+    )
+    hyp.add_argument(
+        "--secondary",
+        action="append",
+        default=[],
+        metavar="ROLE=MODEL",
+        help="the secondary family H2-H4 (docs/decisions.md, h2-h4-tests): tested=<id> (P6.1.4) "
+        "and control=<id> (P6.1.0-trained)",
+    )
+    hyp.add_argument(
+        "--pair",
+        action="append",
+        default=[],
+        metavar="NAME=MODEL,MODEL",
+        help="a descriptive pair for H2-H4, intervals only; either model may be 'comparator'",
+    )
+    hyp.add_argument(
+        "--comparator",
+        action="append",
+        default=[],
+        metavar="MODEL",
+        required=True,
+        help="a stored A1-A3 model id with out-of-fold sets; repeat in tie-break order",
+    )
+    hyp.add_argument(
+        "--save",
+        action="store_true",
+        help="write the verdicts to <results>/hypothesis_tests.json for the run viewer",
     )
 
     embed = sub.add_parser("embed", help="the frozen narrative embedder P4.1 uses")
@@ -240,12 +355,42 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--malaria", default="h", choices=("h", "l", "v"), help="InterVA-5 malaria level"
     )
     p1.add_argument(
+        "--phmrc-questionnaire",
+        default=None,
+        help="run openVA's PHMRC mode on this questionnaire file instead of WHO 2016 indicators. "
+        "The arm then TRAINS, fitted per fold (docs/decisions.md, phmrc-conventional-arms-train)",
+    )
+    p1.add_argument(
+        "--phmrc-id-column",
+        default="newid",
+        help="the questionnaire's record id column, matching the data file's ids (default: newid)",
+    )
+    p1.add_argument(
+        "--phmrc-module",
+        default="adult",
+        choices=("adult", "child", "neonate"),
+        help="which PHMRC questionnaire the file holds (default: adult)",
+    )
+    p1.add_argument(
+        "--cause-map",
+        default=None,
+        help="cause map file in cause_maps/ (default: the map for rakai_study34)",
+    )
+    p1.add_argument(
         "--allow-missing-records",
         action="store_true",
         help="accept labelled records the engine returned no row for (they take the fallback)",
     )
     p1.add_argument(
         "--overwrite", action="store_true", help="replace a stored run and the work folder"
+    )
+    p1.add_argument(
+        "--reuse",
+        action="store_true",
+        help=(
+            "read back a finished fit in the work folder whose configuration and inputs match "
+            "instead of running it again (fits are seeded, so it would come out identical)"
+        ),
     )
 
     p2 = run_sub.add_parser("p2", help="P2: InSilicoVA through the openVA engine")
@@ -277,12 +422,52 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="store a run that fails the convergence check (never for a result)",
     )
     p2.add_argument(
+        "--allow-imprecise",
+        action="append",
+        default=[],
+        metavar="CAUSE",
+        help=(
+            "accept a fit in which this cause alone fails the half-width test while its "
+            "stationarity passes; recorded in the run (insilicova-convergence). Repeatable"
+        ),
+    )
+    p2.add_argument(
+        "--phmrc-questionnaire",
+        default=None,
+        help="run openVA's PHMRC mode on this questionnaire file instead of WHO 2016 indicators. "
+        "The arm then TRAINS, fitted per fold (docs/decisions.md, phmrc-conventional-arms-train)",
+    )
+    p2.add_argument(
+        "--phmrc-id-column",
+        default="newid",
+        help="the questionnaire's record id column, matching the data file's ids (default: newid)",
+    )
+    p2.add_argument(
+        "--phmrc-module",
+        default="adult",
+        choices=("adult", "child", "neonate"),
+        help="which PHMRC questionnaire the file holds (default: adult)",
+    )
+    p2.add_argument(
+        "--cause-map",
+        default=None,
+        help="cause map file in cause_maps/ (default: the map for rakai_study34)",
+    )
+    p2.add_argument(
         "--allow-missing-records",
         action="store_true",
         help="accept labelled records the engine returned no row for (they take the fallback)",
     )
     p2.add_argument(
         "--overwrite", action="store_true", help="replace a stored run and the work folder"
+    )
+    p2.add_argument(
+        "--reuse",
+        action="store_true",
+        help=(
+            "read back a finished fit in the work folder whose configuration and inputs match "
+            "instead of running it again (fits are seeded, so it would come out identical)"
+        ),
     )
 
     p3 = run_sub.add_parser("p3", help="P3: the supervised baseline on the coded responses")
@@ -310,6 +495,80 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--overwrite", action="store_true", help="replace a stored run of the same configuration"
     )
 
+    p6_1 = run_sub.add_parser(
+        "p6.1",
+        help="P6.1: learned fusion of stored arms' out-of-fold predictions (P6.1.1 to P6.1.7, and "
+        "P6.1.0, H4's control over P3 alone)",
+    )
+    p6_1.add_argument(
+        "--name",
+        required=True,
+        help="the option's pipeline id: P6.1.1 to P6.1.7, or P6.1.0 (one input); with "
+        "--combiners, add the family as a suffix (P6.1.4-xgboost)",
+    )
+    p6_1.add_argument(
+        "--combiners",
+        nargs="+",
+        default=None,
+        help="restrict the combiners to these families (soft_vote, logistic, random_forest, "
+        "xgboost, mlp); default: all five, chosen by the A6 rule",
+    )
+    p6_1.add_argument(
+        "--inputs",
+        nargs="+",
+        required=True,
+        help="stored arms to combine, as <model id> or <model id>@<config hash> (for an arm "
+        "stored under several configurations), in the order their columns are joined",
+    )
+    p6_1.add_argument("--data", required=True, help="the data file")
+    p6_1.add_argument("--label-space", required=True, help="label space id")
+    p6_1.add_argument("--folds", required=True, help="the fold file")
+    p6_1.add_argument("--results", required=True, help="the result store's root folder")
+    p6_1.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    p6_1.add_argument("--jobs", type=int, default=1, help="fits run in parallel (default 1)")
+    p6_1.add_argument(
+        "--per-family",
+        type=int,
+        default=None,
+        help="searched settings per classifier family (default: P3's, 20); a smaller list is a "
+        "different configuration",
+    )
+    p6_1.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run of the same configuration"
+    )
+
+    p7 = run_sub.add_parser(
+        "p7",
+        help="P7: P1 or P2 with a narrative model, combined by one of P3's four families",
+    )
+    p7.add_argument("--name", required=True, help="the option's pipeline id: P7, P7.1, P7.2")
+    p7.add_argument(
+        "--inputs",
+        nargs="+",
+        required=True,
+        help="P1 or P2 and a narrative arm, as <model id> or <model id>@<config hash>, in the "
+        "order their columns are joined",
+    )
+    p7.add_argument("--data", required=True, help="the data file")
+    p7.add_argument("--label-space", required=True, help="label space id")
+    p7.add_argument("--folds", required=True, help="the fold file")
+    p7.add_argument("--results", required=True, help="the result store's root folder")
+    p7.add_argument("--codebook", help="the data file's codebook, to check its columns")
+    p7.add_argument("--jobs", type=int, default=1, help="fits run in parallel (default 1)")
+    p7.add_argument(
+        "--per-family",
+        type=int,
+        default=None,
+        help="searched settings per classifier family (default: P3's, 20)",
+    )
+    p7.add_argument(
+        "--overwrite", action="store_true", help="replace a stored run of the same configuration"
+    )
+
+    cli_llm.add_parsers(run_sub, sub)
+    cli_finetune.add_parsers(run_sub, sub)
+    cli_probe.add_parsers(sub)
+
     site = sub.add_parser("site", help="the run viewer: stored runs in a site locked with a code")
     site_sub = site.add_subparsers(dest="site_command", required=True)
     site_build = site_sub.add_parser(
@@ -330,6 +589,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     site_build.add_argument(
         "--overwrite", action="store_true", help="replace a site already in the folder"
+    )
+    site_build.add_argument(
+        "--records",
+        action="store_true",
+        help="also write the per-record tables of the prompted arms' answers (records/*.enc); "
+        "public label spaces only",
+    )
+    site_build.add_argument(
+        "--cache", help="the model-answer cache the table reads (default ~/.cache/va/llm)"
     )
 
     sub.add_parser("synth", help="build a stand-in dataset: va synth format-twin --out <folder>")
@@ -363,17 +631,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _show_folds(args.path)
 
     if args.command == "convert" and args.convert_command == "who2016":
-        return _convert_who2016(
-            args.data,
-            args.label_space,
-            args.out,
-            args.codebook,
-            args.overwrite,
-            not args.no_download,
-        )
+        return _convert_who2016(args)
 
     if args.command == "openva":
         return _openva(args)
+
+    handled = cli_llm.dispatch(args, _progress)
+    if handled is not None:
+        return handled
+    handled = cli_finetune.dispatch(args, _progress)
+    if handled is not None:
+        return handled
+    handled = cli_probe.dispatch(args, _progress)
+    if handled is not None:
+        return handled
 
     if args.command == "score":
         return _score(
@@ -384,8 +655,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.codebook,
             args.family,
             args.comparator,
+            stage=args.stage,
+            levels=args.levels,
         )
 
+    if args.command == "hypotheses":
+        return _hypotheses(args)
     if args.command == "embed" and args.embed_command == "download":
         return _embed_download()
 
@@ -400,6 +675,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "run" and args.arm == "p3":
         return _run_p3(args)
+
+    if args.command == "run" and args.arm in ("p6.1", "p7"):
+        return _run_p6_1(args)
 
     if args.command == "run" and args.arm == "p4.1":
         return _run_p4_1(
@@ -423,6 +701,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.codebook,
             args.data_url,
             args.overwrite,
+            records=args.records,
+            cache=args.cache,
         )
 
     if args.command == "synth":
@@ -578,37 +858,90 @@ def _indicator_file_ids(path: str | Path) -> set[str]:
         return {row[0] for row in reader if row and row[0]}
 
 
-def _convert_who2016(
-    data: str,
-    label_space_name: str,
-    out: str | None,
-    codebook: str | None,
-    overwrite: bool,
-    download: bool,
-) -> int:
-    """Write the WHO 2016 indicators P1 and P2 read, beside the data file unless told otherwise."""
+def _convert_who2016(args: argparse.Namespace) -> int:
+    """Write the WHO 2016 indicators P1 and P2 read, beside the data file unless told otherwise.
+
+    The answers come from the data file when they are on the WHO 2012 questionnaire, and from a
+    separate file when they are not: the PHMRC short form's columns are not the ones a PHMRC
+    structured release publishes, so `--answers` names the file that has them.
+    """
+    from collections import Counter
+
     from va.convert import who2016
 
-    space = _load_label_space(label_space_name)
+    space = _load_label_space(args.label_space)
     if space is None:
         return 2
-    target = Path(out) if out else Path(data).resolve().parent / who2016.DEFAULT_FILENAME
+    answers_format = who2016.FORMATS[args.source]
+    if (args.source == "phmrc-short") != bool(args.answers):
+        print(
+            "--answers is for --source phmrc-short, and that source needs it: the WHO 2012 "
+            "answers are read from --data, the PHMRC short form's from --answers.",
+            file=sys.stderr,
+        )
+        return 2
+    target = (
+        Path(args.out) if args.out else Path(args.data).resolve().parent / who2016.DEFAULT_FILENAME
+    )
     try:
         refuse_inside_repository(target, "A WHO 2016 indicator file")
     except InsideRepositoryError as exc:
         print(str(exc), file=sys.stderr)
         return 2
+    unreadable: Counter[str] = Counter()
     try:
-        mapping = who2016.load_mapping(download=download)
-        dataset = load_dataset(data, space, codebook=codebook)
-        table = who2016.convert_dataset(dataset, mapping)
+        mapping = who2016.load_mapping(download=not args.no_download, answers=answers_format)
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        answers_source = None
+        if args.answers:
+            rows, absent_questions = who2016.read_answers(
+                args.answers,
+                mapping,
+                id_column=args.answers_id_column,
+                id_prefix=args.answers_id_prefix,
+                encoding=args.answers_encoding,
+                allow_missing_questions=args.allow_missing_questions,
+            )
+            from_data = {}
+            for pair in args.answers_from_data:
+                question, _, column = pair.partition("=")
+                if not question or not column:
+                    print(
+                        f"--answers-from-data reads QUESTION=COLUMN, got {pair!r}", file=sys.stderr
+                    )
+                    return 2
+                from_data[question] = column
+            if from_data:
+                who2016.fill_from_dataset(rows, dataset, from_data)
+            table, without_answers = who2016.convert_records(
+                dataset.record_ids,
+                rows,
+                mapping,
+                unreadable,
+                skip_missing=args.allow_missing_answers,
+            )
+            answers_source = {
+                "file": Path(args.answers).name,
+                "sha256": sha256_file(args.answers),
+                "id_column": args.answers_id_column,
+                "id_prefix": args.answers_id_prefix,
+                "rows": len(rows),
+                "records_without_answers": len(without_answers),
+                "questions_not_in_the_file": list(absent_questions),
+                "questions_answered_from_the_data_file": dict(from_data),
+            }
+        else:
+            without_answers = ()
+            table = who2016.convert_dataset(dataset, mapping, unreadable)
         csv_path, meta_path = who2016.write_who2016(
             table,
             target,
             mapping=mapping,
-            source=data,
+            source=args.data,
             out_of_scope=dataset.out_of_scope,
-            overwrite=overwrite,
+            overwrite=args.overwrite,
+            answers_source=answers_source,
+            unreadable=unreadable,
         )
     except (ValueError, OSError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
@@ -621,9 +954,31 @@ def _convert_who2016(
     )
     print(
         f"{len(mapping.order)} indicators: {len(mapping.sourced)} from {len(mapping.questions)} "
-        f"WHO 2012 questions, {len(mapping.unsourced)} with no WHO 2012 source (always missing)"
+        f"{mapping.answers.id} questions, {len(mapping.unsourced)} with no source "
+        "(always missing)"
     )
     print("cells: " + ", ".join(f"{code} {n} ({n / cells:.1%})" for code, n in counts.items()))
+    if args.answers and from_data:
+        print(
+            "answered from the data file instead of the answers file: "
+            + ", ".join(f"{q} from {c}" for q, c in from_data.items())
+        )
+    if args.answers and absent_questions:
+        print(
+            f"{len(absent_questions)} question(s) the mapping reads are not in the answers file "
+            f"and were read as never asked: {', '.join(absent_questions)}"
+        )
+    if without_answers:
+        print(
+            f"{len(without_answers)} record(s) left out because the answers file has no row for "
+            f"them, the first being {without_answers[0]}"
+        )
+    if unreadable:
+        worst = ", ".join(f"{q} in {n}" for q, n in unreadable.most_common(5))
+        print(
+            f"{sum(unreadable.values())} cell(s) in {len(unreadable)} question(s) held no single "
+            f"value and were read as missing: {worst}"
+        )
     print(f"wrote {csv_path} and {meta_path.name}")
     print("UNVERIFIED: the anchor study's conversion has not been confirmed to be this mapping.")
     return 0
@@ -757,6 +1112,33 @@ def _show_folds(path: str) -> int:
     return 0
 
 
+def _labelled(line: str, model_id: str, key: str) -> str:
+    """A score line with the store key in place of the model id when an arm is stored under
+    several configurations (``P5-x@<config hash>``), so two configurations read apart."""
+    return line if key == model_id else line.replace(model_id, key, 1)
+
+
+def _oof_lines(run, truth, space) -> list[str]:
+    """One line per outer fold's out-of-fold set, in the answer-always run, and their mean."""
+    from va.metrics import evaluate
+    from va.policy import ANSWER_ALWAYS
+
+    lines = []
+    agreements = []
+    if not run.oof:
+        return [f"oof          {run.model_id}: no out-of-fold set (the arm makes none)"]
+    for oof in run.oof:
+        report = evaluate(ANSWER_ALWAYS.apply(oof), truth, space)
+        agreements.append(report.agreement.agreement)
+        lines.append(f"oof {oof.provenance.fold_id:<9} {report.summary()}")
+    if agreements:
+        lines.append(
+            f"oof mean     {run.model_id}: agreement {sum(agreements) / len(agreements):.3f} "
+            f"over {len(agreements)} folds (min {min(agreements):.3f}, max {max(agreements):.3f})"
+        )
+    return lines
+
+
 def _score(
     data: str,
     label_space_name: str,
@@ -765,6 +1147,8 @@ def _score(
     codebook: str | None,
     family_args: Sequence[str],
     comparators: Sequence[str],
+    stage: str = "outer",
+    levels: bool = False,
 ) -> int:
     """Score every stored arm run under the fold file, and the decisions when asked."""
     space = _load_label_space(label_space_name)
@@ -797,10 +1181,19 @@ def _score(
             f"fold scheme {assignment.hash}; reference: the physician cause of {len(truth)} "
             "labelled records"
         )
+        if stage == "oof":
+            print(
+                "DEVELOPMENT RECORDS: each outer fold's out-of-fold set. Not reportable; for "
+                "choosing between versions without reading a test fold."
+            )
+            for model in sorted(runs):
+                for line in _oof_lines(runs[model], truth, space):
+                    print(_labelled(line, runs[model].model_id, model))
+            return 0
         for model in sorted(runs):
             for scores in score_arm(runs[model], truth, space):
-                for line in scores.lines():
-                    print(line)
+                for line in scores.lines(levels=levels):
+                    print(_labelled(line, runs[model].model_id, model))
         if family or comparators:
             decisions = decide(
                 {name: runs[model] for name, model in family.items()},
@@ -816,6 +1209,79 @@ def _score(
     except (ValueError, RunError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    return 0
+
+
+def _pairs(items: list[str], flag: str) -> dict[str, str] | None:
+    out: dict[str, str] = {}
+    for item in items:
+        name, sep, model = item.partition("=")
+        if not sep or not name or not model:
+            print(f"{flag} expects NAME=MODEL, got {item!r}", file=sys.stderr)
+            return None
+        out[name] = model
+    return out
+
+
+def _hypotheses(args: argparse.Namespace) -> int:
+    """Run the hypothesis tests on stored predictions and print the verdicts."""
+    from va import hypotheses
+
+    space = _load_label_space(args.label_space)
+    if space is None:
+        return 2
+    family = _pairs(args.family, "--family")
+    claude = _pairs(args.claude, "--claude")
+    secondary = _pairs(args.secondary, "--secondary")
+    pair_specs = _pairs(args.pair, "--pair")
+    if family is None or claude is None or secondary is None or pair_specs is None:
+        return 2
+    if secondary and set(secondary) != {"tested", "control"}:
+        print("--secondary needs exactly tested=<id> and control=<id>", file=sys.stderr)
+        return 2
+    pairs = {name: tuple(spec.split(",")) for name, spec in pair_specs.items()}
+    if any(len(models) != 2 or not all(models) for models in pairs.values()):
+        print("--pair expects NAME=MODEL,MODEL", file=sys.stderr)
+        return 2
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        stored = find_arm_runs(args.results, assignment.hash)
+        from va.hypotheses import COMPARATOR
+
+        named = [*secondary.values(), *(m for models in pairs.values() for m in models)]
+        wanted = list(
+            dict.fromkeys(
+                [*family.values(), *claude.values(), *args.comparator]
+                + [m for m in named if m != COMPARATOR]
+            )
+        )
+        missing = sorted(set(wanted) - set(stored))
+        if missing:
+            print(f"not in the store under this fold scheme: {missing}", file=sys.stderr)
+            return 1
+        runs = {model: load_arm_run(stored[model], space) for model in wanted}
+        configs = {model: stored[model].parent.name for model in wanted}
+        record = hypotheses.run_tests(
+            runs,
+            configs,
+            family,
+            list(args.comparator),
+            dataset.truth,
+            space,
+            claude=claude or None,
+            secondary=secondary or None,
+            pairs=pairs or None,  # type: ignore[arg-type]
+        )
+    except (ValueError, RunError, OSError) as exc:
+        print(f"{type(exc).__name__}: {exc}" if str(exc) else repr(exc), file=sys.stderr)
+        return 1
+    print(f"fold scheme {assignment.hash}; nothing re-run, holdout not read")
+    for line in hypotheses.describe(record):
+        print(line)
+    if args.save:
+        print(f"saved {hypotheses.save(args.results, record)}")
     return 0
 
 
@@ -863,6 +1329,118 @@ def _embed_narratives(
     return 0
 
 
+def _progress(line: str) -> None:
+    """One milestone line, timestamped, to stderr and flushed, so a log file shows it at once."""
+    print(f"[{time.strftime('%H:%M:%S')}] {line}", file=sys.stderr, flush=True)
+
+
+def _run_p6_1(args: argparse.Namespace) -> int:
+    """Run one P6.1 or P7 option through every fold, store it, and log its combiner choices."""
+    space = _load_label_space(args.label_space)
+    if space is None:
+        return 2
+    from va.classifiers import FAMILIES, N_CANDIDATES, draw_candidates
+    from va.cv import run_arm
+    from va.pipelines.base import PipelineError
+    from va.pipelines.p6_1_fusion import (
+        COMBINER_FAMILIES,
+        SOFT_VOTE_FAMILY,
+        ConventionalNarrativeFusion,
+        FusionInput,
+        LearnedFusion,
+    )
+
+    # P7 is P6.1's machinery with P1 and P2 required and no soft voting (p7-reopened).
+    fusion_class = ConventionalNarrativeFusion if args.arm == "p7" else LearnedFusion
+    combiners = getattr(args, "combiners", None)
+    from va.select_a6 import comparator_constraints
+    from va.store import StoreError, arm_run, save_arm_run
+
+    made: list[LearnedFusion] = []
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        stored = find_arm_runs(args.results, assignment.hash)
+        inputs = []
+        for spec in args.inputs:
+            model_id, _, config_hash = spec.partition("@")
+            directory = arm_run(stored, model_id, config_hash or None)
+            if directory is None:
+                raise StoreError(
+                    f"{spec} is not stored under fold scheme {assignment.hash} in {args.results}"
+                )
+            inputs.append(
+                FusionInput(model_id, directory.parent.name, load_arm_run(directory, space))
+            )
+        constraints = comparator_constraints(args.results, dataset, assignment)
+        # Always the full list, filtered: the list is drawn family by family from one generator,
+        # so drawing one family alone would give it different settings.
+        candidates = draw_candidates(n=args.per_family or N_CANDIDATES)
+        soft_vote = args.arm != "p7"
+        if combiners:
+            known = set(COMBINER_FAMILIES)
+            unknown = sorted(set(combiners) - known)
+            if unknown:
+                raise ValueError(
+                    f"unknown combiner families {unknown}; choose from {sorted(known)}"
+                )
+            candidates = tuple(c for c in candidates if c.family in combiners)
+            soft_vote = SOFT_VOTE_FAMILY in combiners
+            # All four trained families and no soft voting is named "-trained": H4's control
+            # (P6.1.0-trained, h2-h4-tests), where soft voting over one input is that input.
+            trained = set(combiners) == set(FAMILIES)
+            suffix = "-trained" if trained else "-" + "-".join(sorted(combiners))
+            if not args.name.endswith(suffix):
+                raise ValueError(f"a run restricted to {combiners} is named <option>{suffix}")
+
+        def make() -> LearnedFusion:
+            arm = fusion_class(
+                space,
+                name=args.name,
+                inputs=inputs,
+                constraints=constraints,
+                candidates=candidates,
+                n_jobs=args.jobs,
+                soft_vote=soft_vote,
+            )
+            made.append(arm)
+            return arm
+
+        start = time.perf_counter()
+        arm_run_ = run_arm(make, dataset, assignment, progress=_progress)
+        directory = save_arm_run(arm_run_, args.results, overwrite=args.overwrite)
+        log = {"config": made[0].config(), "fits": [arm.selection_summary() for arm in made]}
+        (directory / "selection.json").write_text(
+            json.dumps(log, indent=2) + "\n", encoding="utf-8"
+        )
+        # Aggregates only: how much each input carried, never a record.
+        (directory / "importance.json").write_text(
+            json.dumps({"folds": list(arm_run_.explanations)}, indent=2) + "\n", encoding="utf-8"
+        )
+    except (ValueError, RunError, RuntimeError, OSError, PipelineError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if not constraints:
+        print(
+            "no comparator run (P1, P2, P3) is stored; the combiners were chosen with no CSMF "
+            "constraint"
+        )
+    for fit in log["fits"]:
+        print(
+            f"{fit['fold_id']}: chose {fit['chosen']['name']}, agreement "
+            f"{fit['chosen_agreement']:.3f} and resampled CSMF accuracy "
+            f"{fit['chosen_csmf_resampled']:.3f} on its selection folds"
+            + (" (no combiner met the CSMF constraint)" if fit["constraint_fallback"] else "")
+        )
+    for fold in arm_run_.explanations:
+        carried = ", ".join(f"{g['group']} {g['mean']:+.3f}" for g in fold.get("groups", []))
+        if carried:
+            print(f"{fold['fold_id']}: agreement lost when an input is shuffled: {carried}")
+    print(f"stored {arm_run_.model_id} in {time.perf_counter() - start:.0f}s under {directory}")
+    return 0
+
+
 def _run_p3(args: argparse.Namespace) -> int:
     """Run P3 through every fold, store the run, and log the selection and the explanations."""
     space = _load_label_space(args.label_space)
@@ -884,7 +1462,7 @@ def _run_p3(args: argparse.Namespace) -> int:
         assignment = read_folds(args.folds)
         check_fold_file(assignment, dataset)
         start = time.perf_counter()
-        arm_run = run_arm(make, dataset, assignment)
+        arm_run = run_arm(make, dataset, assignment, progress=_progress)
         directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
         log = {"config": made[0].config(), "fits": [arm.selection_summary() for arm in made]}
         (directory / "selection.json").write_text(
@@ -964,7 +1542,7 @@ def _run_p4_1(
             return arm
 
         start = time.perf_counter()
-        arm_run = run_arm(make, dataset, assignment)
+        arm_run = run_arm(make, dataset, assignment, progress=_progress)
         directory = save_arm_run(arm_run, results, overwrite=overwrite)
         log = {"config": made[0].config(), "fits": [arm.selection_summary() for arm in made]}
         (directory / "selection.json").write_text(
@@ -991,17 +1569,25 @@ def _site_build(
     codebook: str | None,
     data_url: str | None,
     overwrite: bool,
+    *,
+    records: bool = False,
+    cache: str | None = None,
 ) -> int:
-    """Summarize every stored run under the fold file and write the viewer, locked with the code."""
+    """Summarize every stored run under the fold file and write the viewer, locked with the code.
+
+    With ``records``, the per-record table of the prompted arm's answers goes beside the
+    summaries as ``records/<config hash>.enc`` — public label spaces only (DATA_POLICY.md).
+    """
     space = _load_label_space(label_space_name)
     if space is None:
         return 2
-    code = _site_code()
+    code = _site_code(Path(out) / "data.enc")
     if code is None:
         return 2
     from va.report import summarize_store
     from va.site import build_site
 
+    tables = None
     try:
         dataset = load_dataset(data, space, codebook=codebook)
         assignment = read_folds(folds_path)
@@ -1011,7 +1597,12 @@ def _site_build(
                 f"no stored run under fold scheme {assignment.hash} in {results}", file=sys.stderr
             )
             return 1
-        directory = build_site(summary, out, code, overwrite=overwrite)
+        if records:
+            from va.llm import AnswerCache
+            from va.records import record_tables
+
+            tables = record_tables(results, dataset, assignment, cache=AnswerCache(cache))
+        directory = build_site(summary, out, code, overwrite=overwrite, records=tables)
     except (ValueError, RuntimeError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -1021,13 +1612,25 @@ def _site_build(
             f"{run['model_id']} config {run['config_hash']}, created {run['created_at']}: "
             f"{len(run['fits'])} selection fits logged{stand_in}"
         )
-    print(f"wrote {directory}: index.html, data.enc (encrypted with the code) and .nojekyll")
+    files = "index.html, data.enc (encrypted with the code) and .nojekyll"
+    if tables is not None:
+        for table in tables["runs"].values():
+            print(
+                f"records/{table['config_hash']}.enc: {len(table['rows'])} rows for "
+                f"{table['model_id']} (record-level, public data)"
+            )
+        files += ", and records/<config hash>.enc per prompted run"
+    print(f"wrote {directory}: {files}")
     print(f"preview: python -m http.server --directory {directory}, then http://localhost:8000")
     return 0
 
 
-def _site_code() -> str | None:
-    """The site code from VA_SITE_CODE, or typed twice at a prompt. It is never printed."""
+def _site_code(previous: Path | None = None) -> str | None:
+    """The site code from VA_SITE_CODE, or typed at a prompt. It is never printed.
+
+    Typed once when it opens ``previous``, the last build's encrypted summary: then it is the
+    code that site already uses, and a typo cannot pass. Typed twice otherwise (the first build,
+    or a new code), so a typo cannot lock a site that nobody can open."""
     code = os.environ.get("VA_SITE_CODE")
     if code:
         return code
@@ -1038,16 +1641,47 @@ def _site_code() -> str | None:
     if not code:
         print("the code is empty", file=sys.stderr)
         return None
+    if previous is not None and _opens(previous, code):
+        print("the code opens the last build; building with it")
+        return code
+    if previous is not None and previous.exists():
+        print("the code does not open the last build: a new code, or a typo")
     if getpass.getpass("the code again: ") != code:
         print("the two codes differ", file=sys.stderr)
         return None
     return code
 
 
+def _opens(envelope: Path, code: str) -> bool:
+    """Whether ``code`` decrypts the encrypted summary at ``envelope``."""
+    from va.site import SiteError, decrypt
+
+    try:
+        decrypt(envelope.read_bytes(), code)
+    except (OSError, SiteError, ValueError):
+        return False
+    return True
+
+
 def _run_p1(args: argparse.Namespace) -> int:
-    """P1: one InterVA-5 run over every record, sliced into the fold structure."""
+    """P1: InterVA through openVA — one run over every record, or one fit per fold on PHMRC."""
     from va.engines import openva
     from va.pipelines.p1_openva import InterVA5Pipeline
+
+    if args.phmrc_questionnaire:
+        from va.pipelines.openva_phmrc import InterVA5PhmrcPipeline
+
+        return _run_openva_phmrc_arm(
+            args,
+            InterVA5PhmrcPipeline,
+            openva.EngineConfig.for_phmrc(
+                openva.INTERVA5,
+                phmrc_type=args.phmrc_module,
+                hiv=args.hiv,
+                malaria=args.malaria,
+            ),
+            require_convergence=False,
+        )
 
     def make_config():
         return openva.EngineConfig.for_interva5(hiv=args.hiv, malaria=args.malaria)
@@ -1056,9 +1690,27 @@ def _run_p1(args: argparse.Namespace) -> int:
 
 
 def _run_p2(args: argparse.Namespace) -> int:
-    """P2: one InSilicoVA run over every record, sliced into the fold structure."""
+    """P2: InSilicoVA through openVA — one run over every record, or one fit per fold on PHMRC."""
     from va.engines import openva
     from va.pipelines.p2_insilicova import InSilicoVAPipeline
+
+    if args.phmrc_questionnaire:
+        from va.pipelines.openva_phmrc import InSilicoVAPhmrcPipeline
+
+        return _run_openva_phmrc_arm(
+            args,
+            InSilicoVAPhmrcPipeline,
+            openva.EngineConfig.for_phmrc(
+                openva.INSILICOVA,
+                phmrc_type=args.phmrc_module,
+                nsim=args.nsim,
+                burnin=args.burnin,
+                thin=args.thin,
+                seed=args.seed,
+                conv_csmf=args.conv_csmf,
+            ),
+            require_convergence=not args.allow_unconverged,
+        )
 
     def make_config():
         return openva.EngineConfig.for_insilicova(
@@ -1075,6 +1727,120 @@ def _run_p2(args: argparse.Namespace) -> int:
         make_config,
         require_convergence=not args.allow_unconverged,
     )
+
+
+def _run_openva_phmrc_arm(
+    args: argparse.Namespace,
+    arm_class: type,
+    config,
+    *,
+    require_convergence: bool,
+) -> int:
+    """Run one conventional arm on the PHMRC questionnaire: one engine fit per fold.
+
+    On PHMRC input openVA trains, so the arm is fitted inside every fold the runner asks for —
+    the outer folds, the inner folds that make the out-of-fold matrix, and the holdout. That is
+    31 engine runs for a 5x5 scheme, which for InterVA takes minutes: the fit is fast and the cost
+    is the container and the conversion (docs/decisions.md, phmrc-conventional-arms-train).
+    """
+    from va.cv import run_arm
+    from va.engines import openva
+    from va.pipelines.openva_phmrc import read_questionnaire
+    from va.store import save_arm_run
+
+    space = _load_label_space(args.label_space)
+    if space is None:
+        return 2
+    try:
+        refuse_inside_repository(args.work, "The engine's work folder")
+    except InsideRepositoryError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    try:
+        dataset = load_dataset(args.data, space, codebook=args.codebook)
+        assignment = read_folds(args.folds)
+        check_fold_file(assignment, dataset)
+        questionnaire = read_questionnaire(args.phmrc_questionnaire, id_column=args.phmrc_id_column)
+        absent = questionnaire.missing(dataset.labelled_ids)
+        if absent and not args.allow_missing_records:
+            raise RunError(
+                f"{args.phmrc_questionnaire} has no answers for {len(absent)} of the "
+                f"{len(dataset.labelled_ids)} labelled records, the first being {absent[0]}. It "
+                "may be another release or another module; pass --allow-missing-records to accept "
+                "records the engine cannot answer."
+            )
+        work = Path(args.work)
+        allow_imprecise = tuple(getattr(args, "allow_imprecise", None) or ())
+        unknown = sorted(set(allow_imprecise) - set(space.causes))
+        if unknown:
+            raise RunError(
+                f"--allow-imprecise names cause(s) not in label space {space.id!r}: {unknown}"
+            )
+        arms: list[object] = []
+
+        def make():
+            arm = arm_class(
+                space,
+                questionnaire=questionnaire,
+                config=config,
+                work_root=work / f"fit-{len(arms):02d}",
+                image=args.image or openva.DEFAULT_IMAGE,
+                require_convergence=require_convergence,
+                allow_imprecise=allow_imprecise,
+                overwrite=args.overwrite,
+                reuse=bool(getattr(args, "reuse", False)),
+            )
+            arms.append(arm)
+            return arm
+
+        start = time.perf_counter()
+        arm_run = run_arm(make, dataset, assignment, progress=_progress)
+        seconds = time.perf_counter() - start
+        directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
+        folds = [run.as_dict() for arm in arms for run in arm.fold_runs]
+        converged = [arm.converged for arm in arms if arm.converged is not None]
+        imprecise = [
+            {"fold_id": f["fold_id"], "stage": f["stage"], "causes": f["imprecise_causes"]}
+            for f in folds
+            if f.get("imprecise_causes")
+        ]
+        log = {
+            "config": arms[0].config(),
+            "engine_fits": len(folds),
+            "seconds": round(seconds, 1),
+            "folds": folds,
+            "converged": (all(converged) if converged else None),
+            "allow_imprecise": list(allow_imprecise),
+            "imprecise_fits": imprecise,
+            "reused_fits": sum(1 for f in folds if f.get("reused")),
+        }
+        (directory / f"{arm_class.id.lower()}.json").write_text(
+            json.dumps(log, indent=2) + "\n", encoding="utf-8"
+        )
+    except (ValueError, RunError, RuntimeError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    scored = sum(f["scored_records"] for f in folds)
+    no_row = sum(f["records_without_a_row"] for f in folds)
+    print(
+        f"stored {arm_class.id} in {directory}: {len(folds)} engine fits, {scored} records scored, "
+        f"{no_row} of them answered by their fit's cause frequencies, {seconds / 60:.1f} min"
+    )
+    print(
+        f"TRAINED: on PHMRC input openVA fits a model per fold, so {arm_class.id} is a trained "
+        "conventional arm here (docs/decisions.md, phmrc-conventional-arms-train)."
+    )
+    if converged and not all(converged):
+        print("STORED WITHOUT CONVERGENCE: this run is not a result (insilicova-convergence).")
+    if imprecise:
+        named = sorted({c for fit in imprecise for c in fit["causes"]})
+        print(
+            f"ACCEPTED AS IMPRECISE: {', '.join(named)} in {len(imprecise)} of {len(folds)} fits — "
+            "the half-width test failed for those causes alone, with stationarity passing; every "
+            "other cause converged. Report their CSMF as not identified by the model on this data "
+            "(insilicova-convergence, addendum of 2026-09-28)."
+        )
+    return 0
 
 
 def _run_openva_arm(
@@ -1107,7 +1873,7 @@ def _run_openva_arm(
         dataset = load_dataset(args.data, space, codebook=args.codebook)
         assignment = read_folds(args.folds)
         check_fold_file(assignment, dataset)
-        cause_map = CauseMap.load()
+        cause_map = CauseMap.load(args.cause_map) if args.cause_map else CauseMap.load()
         cause_map.check_against(space)
         work = Path(args.work)
         work.mkdir(parents=True, exist_ok=True)
@@ -1149,7 +1915,10 @@ def _run_openva_arm(
         arm = arm_class.from_engine(output, cause_map, space)
         missing = arm.records_without_a_row(dataset.labelled_ids)
         arm_run = run_arm(
-            lambda: arm_class.from_engine(output, cause_map, space), dataset, assignment
+            lambda: arm_class.from_engine(output, cause_map, space),
+            dataset,
+            assignment,
+            progress=_progress,
         )
         directory = save_arm_run(arm_run, args.results, overwrite=args.overwrite)
         log = {

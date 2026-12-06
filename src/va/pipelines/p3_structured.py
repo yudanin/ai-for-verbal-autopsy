@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections import Counter
 from collections.abc import Sequence
 from typing import Any
@@ -47,6 +48,7 @@ from va.explain import FeatureView
 from va.features import STATES, encode_answers, informative_columns
 from va.labels import LabelSpace
 from va.pipelines.base import (
+    PROGRESS,
     SELECTION_FOLDS,
     STRUCTURED,
     Capabilities,
@@ -123,6 +125,7 @@ class StructuredSupervised(Pipeline):
             )
         ids = tuple(data.record_ids)
         truth = dict(zip(ids, labels, strict=True))
+        self.n_selection_folds = len(folds)
         matrix = encode_answers(data)
         self.columns = matrix.columns
         self.question_columns = matrix.question_columns
@@ -143,6 +146,7 @@ class StructuredSupervised(Pipeline):
             for fit, score in folds
         )
         causes = self.label_space.causes
+        started = time.perf_counter()
         self.selection = select(
             features,
             [truth[r] for r in answered_ids],
@@ -152,7 +156,10 @@ class StructuredSupervised(Pipeline):
             candidates=self.candidates,
             search_seed=self.search_seed,
             n_jobs=self.n_jobs,
+            progress=context.extras.get(PROGRESS),
+            name=f"{context.fold_id}: selection",
         )
+        selection_seconds = time.perf_counter() - started
 
         row = {r: i for i, r in enumerate(ids)}
         answered_row = {r: i for i, r in enumerate(answered_ids)}
@@ -166,6 +173,7 @@ class StructuredSupervised(Pipeline):
 
         self.prior = self._cause_frequencies(labels)
         chosen = self.selection.chosen
+        started = time.perf_counter()
         self.model = fit_model(
             chosen,
             features,
@@ -173,6 +181,11 @@ class StructuredSupervised(Pipeline):
             causes,
             fit_seed(self.search_seed, chosen, f"refit/{context.fold_id}"),
         )
+        # Wall-clock per fit, for the selection log: what a run costs is part of its record.
+        self.seconds = {
+            "selection": round(selection_seconds, 1),
+            "refit": round(time.perf_counter() - started, 1),
+        }
         self.fold_id = context.fold_id
         self._oof = PredictionSet(
             record_ids=ids, probs=oof, provenance=self.provenance(Stage.OOF, context.fold_id)
@@ -218,6 +231,8 @@ class StructuredSupervised(Pipeline):
             "scores": dict(self.selection.scores),
             "failures": self.selection.failures,
             "warnings": self.selection.warning_counts,
+            "selection_fits": self._selection_fits(),
+            "seconds": dict(getattr(self, "seconds", {})),
             "features": int(self.keep.sum()) if self.keep is not None else 0,
             "candidates": len(self.candidates),
         }
@@ -258,12 +273,16 @@ class StructuredSupervised(Pipeline):
         return {
             "coefficients": {
                 "family": "logistic",
-                # The family standardises its columns, so a coefficient is per standard
-                # deviation of that column inside the fit, not per yes-versus-no.
-                "scale": "per standard deviation",
+                # The family fits the columns as they are, and every column is an indicator, so a
+                # coefficient is the log-odds difference between that answer and its absence.
+                "scale": "per indicator, 0 to 1",
                 "per_cause": per_cause,
             }
         }
+
+    def _selection_fits(self) -> int:
+        """Candidates times selection folds: the fits the selection log's seconds paid for."""
+        return len(self.candidates) * int(getattr(self, "n_selection_folds", 0))
 
     def _cause_frequencies(self, labels: Sequence[str]) -> np.ndarray:
         counts = Counter(labels)

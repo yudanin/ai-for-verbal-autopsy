@@ -38,7 +38,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -91,6 +91,16 @@ WHO2012_TO_INTERVA5 = PinnedArtifact(
     license="GPL-3.0",
 )
 
+PHMRCSHORT_TO_INTERVA5 = PinnedArtifact(
+    name="pyCrossVA PHMRC short-form to InterVA-5 indicator mapping",
+    repository="verbal-autopsy-software/pyCrossVA",
+    commit="63f5afcd918a0ddc7defde88f66bdb2e8a81a150",
+    path="pycrossva/resources/mapping_configuration_files/PHMRCShort_to_InterVA5.csv",
+    sha256="e4ab378afb4e9804c9b124874cc35060fd1a16129b3e72c66e86bd0f38fe2f13",
+    size=47073,
+    license="GPL-3.0",
+)
+
 INTERVA5_SAMPLE = PinnedArtifact(
     name="InterVA-5 sample input RandomVA5 (indicator column order)",
     repository="verbal-autopsy-software/InterVA5",
@@ -106,35 +116,150 @@ class ConvertError(ValueError):
     """The mapping, the indicator order or the data cannot be converted as this module requires."""
 
 
+class UnreadableAnswer(ValueError):
+    """A source cell the questionnaire's format cannot turn into one value."""
+
+
+@dataclass(frozen=True)
+class Condition:
+    """When a rule's source answer makes its indicator present."""
+
+    relationship: str
+    bounds: tuple[float, ...]
+
+    def holds(self, value: float) -> bool:
+        low = self.bounds[0]
+        if self.relationship == "eq":
+            return value == low
+        if self.relationship == "ge":
+            return value >= low
+        if self.relationship == "gt":
+            return value > low
+        if self.relationship == "le":
+            return value <= low
+        if self.relationship == "lt":
+            return value < low
+        if self.relationship == "between":
+            return low <= value <= self.bounds[1]
+        raise ConvertError(f"unknown relationship {self.relationship!r}")
+
+    def as_text(self) -> str:
+        if self.relationship == "between":
+            return f"between {self.bounds[0]:g} and {self.bounds[1]:g}"
+        return f"{self.relationship} {self.bounds[0]:g}"
+
+
+@dataclass(frozen=True)
+class AnswerFormat:
+    """How one source questionnaire writes an answer, and which rules its mapping may use.
+
+    pyCrossVA ships a mapping per questionnaire, and the two we read differ in kind: a WHO 2012
+    export answers in words and every rule asks "is this yes?", while the PHMRC short form answers
+    in numeric codes and durations, so its rules compare (``ge 21``, ``between 15 to 49``).
+    """
+
+    id: str
+    #: Relationships the mapping may use. A mapping that uses another one is refused, rather than
+    #: quietly treated as something it is not.
+    relationships: frozenset[str]
+    #: Cells that mean "not known", which make the indicator missing.
+    unknown: frozenset[str]
+    #: Answers written as words, and the number each stands for.
+    names: Mapping[str, float]
+    #: Whether a cell may be a number. When false, a cell outside ``names`` and ``unknown`` is an
+    #: error in the data rather than an unreadable answer.
+    numeric: bool
+
+    def value(self, cell: str) -> float | None:
+        """The cell as a number, None when it means "not known"."""
+        text = cell.strip()
+        if text in self.unknown:
+            return None
+        if text in self.names:
+            return self.names[text]
+        if not self.numeric:
+            raise ConvertError(
+                f"{text!r} is not {self.id} coding ({', '.join(sorted(self.names) + ['empty'])})"
+            )
+        try:
+            return float(text)
+        except ValueError as exc:
+            # For example several codes in one cell ("4 6"), which a comparison cannot answer.
+            raise UnreadableAnswer(text) from exc
+
+    def condition(self, relationship: str, condition: str) -> Condition:
+        """Parse one rule's relationship and condition, refusing what this format does not use."""
+        if relationship not in self.relationships:
+            raise ConvertError(
+                f"{self.id} mappings use {sorted(self.relationships)}, not {relationship!r}"
+            )
+        words = condition.split(" to ") if relationship == "between" else [condition]
+        if relationship == "between" and len(words) != 2:
+            raise ConvertError(f"a 'between' condition reads '<low> to <high>', got {condition!r}")
+        bounds = []
+        for word in words:
+            try:
+                bounds.append(float(self.value(word)))  # type: ignore[arg-type]
+            except (TypeError, ValueError) as exc:
+                raise ConvertError(f"{condition!r} is not a {self.id} condition") from exc
+        if relationship == "between" and bounds[0] > bounds[1]:
+            raise ConvertError(f"a 'between' condition runs low to high, got {condition!r}")
+        return Condition(relationship=relationship, bounds=tuple(bounds))
+
+
+#: A WHO 2012 export as pyCrossVA reads it: words, and every rule asks "is this yes?".
+WHO2012 = AnswerFormat(
+    id="WHO 2012",
+    relationships=frozenset({"eq"}),
+    unknown=NA_ANSWERS,
+    names={CONDITION: 1.0, "no": 0.0},
+    numeric=False,
+)
+
+#: The PHMRC short form: numeric codes and durations, compared by the mapping's rules.
+PHMRC_SHORT = AnswerFormat(
+    id="PHMRC short form",
+    relationships=frozenset({"eq", "ge", "gt", "le", "lt", "between"}),
+    unknown=frozenset({""}),
+    names={},
+    numeric=True,
+)
+
+FORMATS = {"who2012": WHO2012, "phmrc-short": PHMRC_SHORT}
+
+
 @dataclass(frozen=True)
 class Rule:
-    """One row of the mapping. ``question`` is ``None`` for an indicator with no WHO 2012 source."""
+    """One row of the mapping. ``question`` is ``None`` for an indicator with no source."""
 
     indicator: str
     question: str | None
     prerequisite: str | None
+    #: None exactly when ``question`` is None.
+    condition: Condition | None = None
 
 
 @dataclass(frozen=True)
 class Who2016Mapping:
-    """The mapping's rules, in mapping order, and InterVA-5's indicator order."""
+    """The mapping's rules, in mapping order, InterVA-5's indicator order, and the source format."""
 
     rules: tuple[Rule, ...]
     order: tuple[str, ...]
+    answers: AnswerFormat = WHO2012
 
     @property
     def questions(self) -> tuple[str, ...]:
-        """The WHO 2012 questions the rules read, sorted."""
+        """The source questions the rules read, sorted."""
         return tuple(sorted({r.question for r in self.rules if r.question is not None}))
 
     @property
     def sourced(self) -> frozenset[str]:
-        """Indicators with at least one WHO 2012 source."""
+        """Indicators with at least one source question."""
         return frozenset(r.indicator for r in self.rules if r.question is not None)
 
     @property
     def unsourced(self) -> tuple[str, ...]:
-        """Indicators with no WHO 2012 source, in InterVA-5 order. Always missing."""
+        """Indicators with no source question, in InterVA-5 order. Always missing."""
         return tuple(i for i in self.order if i not in self.sourced)
 
 
@@ -159,8 +284,8 @@ class Who2016Table:
         )
 
 
-def read_rules(path: str | Path) -> tuple[Rule, ...]:
-    """Read pyCrossVA's WHO 2012 to InterVA-5 mapping, refusing a rule this module can't follow."""
+def read_rules(path: str | Path, answers: AnswerFormat = WHO2012) -> tuple[Rule, ...]:
+    """Read one of pyCrossVA's InterVA-5 mappings, refusing a rule this module cannot follow."""
     with Path(path).open(encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
         missing = [c for c in _MAPPING_COLUMNS if c not in (reader.fieldnames or [])]
@@ -187,17 +312,24 @@ def read_rules(path: str | Path) -> tuple[Rule, ...]:
                     f"line {line}: {indicator} has no source question but has a relationship, "
                     "condition or prerequisite"
                 )
-        elif (relationship, condition) != ("eq", CONDITION):
-            raise ConvertError(
-                f"line {line}: {indicator}: only 'eq {CONDITION}' rules are supported, got "
-                f"{relationship!r} {condition!r}"
-            )
+        else:
+            try:
+                parsed = answers.condition(relationship, condition)
+            except ConvertError as exc:
+                raise ConvertError(f"line {line}: {indicator}: {exc}") from exc
         if prerequisite is not None and prerequisite not in defined:
             raise ConvertError(
                 f"line {line}: {indicator}'s prerequisite {prerequisite!r} is not an earlier "
                 "indicator, so its value would not be known when the rule is applied"
             )
-        rules.append(Rule(indicator=indicator, question=question, prerequisite=prerequisite))
+        rules.append(
+            Rule(
+                indicator=indicator,
+                question=question,
+                prerequisite=prerequisite,
+                condition=None if question is None else parsed,
+            )
+        )
         defined.add(indicator)
     if not rules:
         raise ConvertError(f"{Path(path).name} has no rules")
@@ -222,7 +354,9 @@ def read_interva5_order(rda_path: str | Path) -> tuple[str, ...]:
     return tuple(columns[1:])
 
 
-def build_mapping(rules: Sequence[Rule], order: Sequence[str]) -> Who2016Mapping:
+def build_mapping(
+    rules: Sequence[Rule], order: Sequence[str], answers: AnswerFormat = WHO2012
+) -> Who2016Mapping:
     """Join the rules to InterVA-5's order, refusing any difference in the indicators they name."""
     order = tuple(order)
     repeated = sorted(name for name, n in Counter(order).items() if n > 1)
@@ -237,7 +371,7 @@ def build_mapping(rules: Sequence[Rule], order: Sequence[str]) -> Who2016Mapping
             f"{len(only_rules)} only in the mapping {only_rules[:5]}, "
             f"{len(only_order)} only in InterVA-5 {only_order[:5]}"
         )
-    return Who2016Mapping(rules=tuple(rules), order=order)
+    return Who2016Mapping(rules=tuple(rules), order=order, answers=answers)
 
 
 def check_interva5_shape(mapping: Who2016Mapping) -> None:
@@ -250,17 +384,35 @@ def check_interva5_shape(mapping: Who2016Mapping) -> None:
         raise ConvertError(f"InterVA-5's last indicator must be {LAST_INDICATOR!r}")
 
 
-def load_mapping(cache_dir: str | Path | None = None, *, download: bool = True) -> Who2016Mapping:
+#: Which pinned mapping each source questionnaire uses.
+MAPPING_ARTIFACTS = {WHO2012.id: WHO2012_TO_INTERVA5, PHMRC_SHORT.id: PHMRCSHORT_TO_INTERVA5}
+
+
+def load_mapping(
+    cache_dir: str | Path | None = None,
+    *,
+    download: bool = True,
+    answers: AnswerFormat = WHO2012,
+) -> Who2016Mapping:
     """The pinned mapping and indicator order, fetched into the cache if allowed and verified."""
-    rules = read_rules(ensure_artifact(WHO2012_TO_INTERVA5, cache_dir, download=download))
+    artifact = MAPPING_ARTIFACTS[answers.id]
+    rules = read_rules(ensure_artifact(artifact, cache_dir, download=download), answers)
     order = read_interva5_order(ensure_artifact(INTERVA5_SAMPLE, cache_dir, download=download))
-    mapping = build_mapping(rules, order)
+    mapping = build_mapping(rules, order, answers)
     check_interva5_shape(mapping)
     return mapping
 
 
-def convert_answers(answers: Mapping[str, str], mapping: Who2016Mapping) -> tuple[str, ...]:
-    """One record's WHO 2012 answers as WHO 2016 indicator codes, in InterVA-5 order."""
+def convert_answers(
+    answers: Mapping[str, str],
+    mapping: Who2016Mapping,
+    unreadable: Counter[str] | None = None,
+) -> tuple[str, ...]:
+    """One record's answers as WHO 2016 indicator codes, in InterVA-5 order.
+
+    A cell the format cannot read makes its indicator missing and is counted in ``unreadable``,
+    keyed by question, so a run reports how often it happened instead of hiding it.
+    """
     value: dict[str, int | None] = {}
     for rule in mapping.rules:
         if rule.question is None:
@@ -268,12 +420,19 @@ def convert_answers(answers: Mapping[str, str], mapping: Who2016Mapping) -> tupl
         if rule.question not in answers:
             raise ConvertError(f"no answer for {rule.question}, needed by {rule.indicator}")
         answer = answers[rule.question]
-        if answer not in ANSWER_VALUES:
+        if mapping.answers is WHO2012 and answer not in ANSWER_VALUES:
             raise ConvertError(
                 f"{rule.question} = {answer!r} is not WHO 2012 export coding (yes, no, dk, ref or "
                 "empty)"
             )
-        condition = None if answer in NA_ANSWERS else int(answer == CONDITION)
+        try:
+            number = mapping.answers.value(answer)
+        except UnreadableAnswer:
+            if unreadable is not None:
+                unreadable[rule.question] += 1
+            number = None
+        assert rule.condition is not None
+        condition = None if number is None else int(rule.condition.holds(number))
         prerequisite = 1 if rule.prerequisite is None else value.get(rule.prerequisite)
         if condition == 0 or prerequisite == 0:
             new: int | None = 0
@@ -286,20 +445,126 @@ def convert_answers(answers: Mapping[str, str], mapping: Who2016Mapping) -> tupl
     return tuple(_code(value.get(name)) for name in mapping.order)
 
 
-def convert_dataset(dataset: Dataset, mapping: Who2016Mapping) -> Who2016Table:
-    """Convert every record, refusing a data file without a question the rules read."""
+def convert_dataset(
+    dataset: Dataset, mapping: Who2016Mapping, unreadable: Counter[str] | None = None
+) -> Who2016Table:
+    """Convert every record of a data file, refusing one without a question the rules read."""
     position = {q: i for i, q in enumerate(dataset.questions)}
     absent = [q for q in mapping.questions if q not in position]
     if absent:
         raise ConvertError(
-            f"the data file lacks {len(absent)} WHO 2012 question(s) the mapping reads: "
-            f"{absent[:10]}"
+            f"the data file lacks {len(absent)} {mapping.answers.id} question(s) the mapping "
+            f"reads: {absent[:10]}"
         )
     rows = tuple(
-        convert_answers({q: record.answers[position[q]] for q in mapping.questions}, mapping)
+        convert_answers(
+            {q: record.answers[position[q]] for q in mapping.questions}, mapping, unreadable
+        )
         for record in dataset.records
     )
     return Who2016Table(record_ids=dataset.record_ids, indicators=mapping.order, rows=rows)
+
+
+def read_answers(
+    path: str | Path,
+    mapping: Who2016Mapping,
+    *,
+    id_column: str,
+    id_prefix: str = "",
+    encoding: str = "utf-8-sig",
+    allow_missing_questions: bool = False,
+) -> tuple[dict[str, dict[str, str]], tuple[str, ...]]:
+    """The mapping's questions for every record of a separate answers file, keyed by record id.
+
+    A questionnaire that the harness's data file does not itself carry lives in its own file: the
+    PHMRC short form, for example, whose columns the structured releases spell differently. The
+    ids there may carry a prefix the data file's do not (IHME's 2020 release writes ``Adult1205``
+    for the record the 2013 release calls ``1205``), so ``id_prefix`` is stripped when present.
+
+    Returns the answers and the questions the file does not have. A missing question is refused by
+    default, because the usual cause is the wrong file; ``allow_missing_questions`` reads it as
+    never asked instead, which makes its indicators missing, and reports it.
+    """
+    wanted = list(mapping.questions)
+    with Path(path).open(encoding=encoding, newline="") as fh:
+        reader = csv.DictReader(fh)
+        columns = reader.fieldnames or []
+        if id_column not in columns:
+            raise ConvertError(f"{Path(path).name} has no {id_column!r} column")
+        absent = tuple(q for q in wanted if q not in columns)
+        if absent and not allow_missing_questions:
+            raise ConvertError(
+                f"{Path(path).name} lacks {len(absent)} {mapping.answers.id} question(s) the "
+                f"mapping reads: {list(absent[:10])}. Pass allow_missing_questions to read them "
+                "as never asked."
+            )
+        present = [q for q in wanted if q in columns]
+        out: dict[str, dict[str, str]] = {}
+        for line, row in enumerate(reader, start=2):
+            record_id = (row[id_column] or "").strip()
+            if id_prefix and record_id.startswith(id_prefix):
+                record_id = record_id[len(id_prefix) :]
+            if not record_id:
+                raise ConvertError(f"{Path(path).name} line {line}: a record has no id")
+            if record_id in out:
+                raise ConvertError(f"{Path(path).name}: record id {record_id!r} appears twice")
+            out[record_id] = {q: (row[q] or "") if q in row else "" for q in present}
+            out[record_id].update(dict.fromkeys(absent, ""))
+    return out, absent
+
+
+def fill_from_dataset(
+    answers: MutableMapping[str, dict[str, str]],
+    dataset: Dataset,
+    from_data: Mapping[str, str],
+) -> None:
+    """Supply some of the mapping's questions from the data file instead of the answers file.
+
+    A release may not publish a column the mapping reads. IHME's 2020 PHMRC release, for example,
+    publishes no age-in-years column of its own, so the age indicators would all be missing and
+    InterVA-5 would return nothing at all. The data file's own age is the one the study population
+    filter and every arm already use, so taking it from there keeps one age in the pipeline instead
+    of two. Which column answers which question is the caller's decision, and the run records it.
+    """
+    columns = {
+        "sex": lambda r: r.sex,
+        "age_years": lambda r: "" if r.age_years is None else f"{r.age_years:g}",
+    }
+    for question, column in from_data.items():
+        if column not in columns:
+            raise ConvertError(
+                f"the data file's {column!r} cannot answer {question!r}: only {sorted(columns)} can"
+            )
+        read = columns[column]
+        for record in dataset.records:
+            if record.record_id in answers:
+                answers[record.record_id][question] = read(record)
+
+
+def convert_records(
+    record_ids: Sequence[str],
+    answers: Mapping[str, Mapping[str, str]],
+    mapping: Who2016Mapping,
+    unreadable: Counter[str] | None = None,
+    *,
+    skip_missing: bool = False,
+) -> tuple[Who2016Table, tuple[str, ...]]:
+    """Convert the named records from a separate answers file; return the table and what it lacks.
+
+    A record the answers file does not hold cannot be converted. That is refused by default,
+    because the usual cause is the wrong file or the wrong id rule; ``skip_missing`` leaves those
+    records out instead, and they are returned so a caller can report them.
+    """
+    absent = tuple(r for r in record_ids if r not in answers)
+    if absent and not skip_missing:
+        raise ConvertError(
+            f"the answers file has no row for {len(absent)} of the {len(record_ids)} records, "
+            f"the first being {absent[0]}. Check the id column and prefix, or pass "
+            "allow_missing_answers to leave them out."
+        )
+    kept = tuple(r for r in record_ids if r in answers)
+    rows = tuple(convert_answers(answers[r], mapping, unreadable) for r in kept)
+    return Who2016Table(record_ids=kept, indicators=mapping.order, rows=rows), absent
 
 
 def meta_path_for(csv_path: str | Path) -> Path:
@@ -315,6 +580,8 @@ def write_who2016(
     source: str | Path,
     out_of_scope: int = 0,
     overwrite: bool = False,
+    answers_source: Mapping[str, Any] | None = None,
+    unreadable: Mapping[str, int] | None = None,
 ) -> tuple[Path, Path]:
     """Write the indicator file and its ``.meta.yaml`` outside the repository; return both."""
     csv_path = refuse_inside_repository(out, "A WHO 2016 indicator file")
@@ -342,24 +609,31 @@ def write_who2016(
             "used. Confirm with RHSP before any confirmatory run."
         ),
         "source": {"file": Path(source).name, "sha256": sha256_file(source)},
+        **({"answers_file": dict(answers_source)} if answers_source else {}),
         "records": {"converted": len(table.rows), "out_of_scope_dropped": out_of_scope},
-        "mapping": _artifact(WHO2012_TO_INTERVA5),
+        "source_questionnaire": mapping.answers.id,
+        "mapping": _artifact(MAPPING_ARTIFACTS[mapping.answers.id]),
         "indicator_order": _artifact(INTERVA5_SAMPLE),
         "coding": {
             "present": PRESENT,
             "absent": ABSENT,
             "missing": MISSING,
-            "answers_read_as_missing": sorted(a if a else "(empty: not asked)" for a in NA_ANSWERS),
+            "answers_read_as_missing": sorted(
+                a if a else "(empty: not asked)" for a in mapping.answers.unknown
+            ),
         },
         "aliases": dict(INDICATOR_ALIASES),
         "indicators": {
             "total": len(mapping.order),
-            "with_who2012_source": len(mapping.sourced),
+            "with_a_source": len(mapping.sourced),
             "without_source": len(unsourced),
             "questions_read": len(mapping.questions),
         },
         "unsourced_indicators": list(mapping.unsourced),
         "sourced_but_missing_in_every_record": [i for i in always_missing if i not in unsourced],
+        # Cells no comparison could answer, for example several codes in one cell. They make their
+        # indicator missing, and are reported rather than left to be inferred from the counts.
+        "unreadable_cells": dict(sorted(unreadable.items())) if unreadable else {},
         "value_counts": table.value_counts(),
         "output": {
             "file": csv_path.name,

@@ -3,8 +3,8 @@
 Each arm hands it a feature matrix: P3 its encoded answers, P4.1 its narrative embeddings. The
 rules are those of docs/pipelines.md (P4.1) and HARNESS.md §6:
 
-* **Families**, in tie-break order: penalised multinomial regression, Random Forest, XGBoost and
-  a small neural net (scikit-learn's ``MLPClassifier``). No class weighting.
+* **Families**, in tie-break order: penalised multinomial regression (ridge, ``lbfgs``), Random
+  Forest, XGBoost and a small neural net (scikit-learn's ``MLPClassifier``). No class weighting.
 * **Random search.** :data:`N_CANDIDATES` settings per family, drawn once from
   :data:`SEARCH_SEED` from the ranges in :data:`SEARCH_SPACES`. The same list is used in every
   fold, so it can be written into the pipeline card before any run.
@@ -13,8 +13,10 @@ rules are those of docs/pipelines.md (P4.1) and HARNESS.md §6:
   cause, pooled over every score record, on the top cause with no cutoff. A tie goes to the
   candidate listed first: the earlier family, then the lower candidate number.
 * **Each fit** has its own seed, derived from the search seed, the candidate and the fold, so a
-  result does not depend on the order fits run in. Regression and the neural net scale their
-  inputs inside the fit. A cause absent from a fit's records gets probability 0.
+  result does not depend on the order fits run in. The neural net scales its inputs inside the
+  fit; the regression does not, because both arms' features are already on one scale and scaling
+  them moves the penalty (see :func:`build_estimator`). A cause absent from a fit's records gets
+  probability 0.
 * **A candidate whose fit fails** on any fold is left out, and the failure is recorded. Warnings
   (for example, a fit that stopped before converging) are counted, not hidden.
 
@@ -25,9 +27,9 @@ a model is built.
 from __future__ import annotations
 
 import hashlib
-import inspect
 import math
 import sys
+import time
 import warnings
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -65,10 +67,7 @@ def _choice(rng: np.random.Generator, options: Sequence[Any]) -> Any:
 #: How each family's searched settings are drawn. Everything else is fixed in
 #: :func:`build_estimator`.
 SEARCH_SPACES: dict[str, Callable[[np.random.Generator], dict[str, Any]]] = {
-    "logistic": lambda rng: {
-        "C": _log_uniform(rng, 1e-3, 1e2),
-        "l1_ratio": float(rng.uniform(0.0, 1.0)),
-    },
+    "logistic": lambda rng: {"C": _log_uniform(rng, 1e-3, 1e2)},
     "random_forest": lambda rng: {
         "n_estimators": _integer(rng, 200, 1000),
         "max_features": _choice(rng, ("sqrt", "log2", 0.1, 0.3)),
@@ -149,14 +148,15 @@ def build_estimator(candidate: Candidate, seed: int) -> Any:
     settings = candidate.settings()
     if candidate.family == "logistic":
         from sklearn.linear_model import LogisticRegression
-        from sklearn.pipeline import make_pipeline
-        from sklearn.preprocessing import StandardScaler
 
-        kwargs = {"solver": "saga", "max_iter": 5000, "random_state": seed, **settings}
-        penalty = inspect.signature(LogisticRegression).parameters.get("penalty")
-        if penalty is not None and penalty.default != "deprecated":
-            kwargs["penalty"] = "elasticnet"  # l1_ratio alone selects elastic net in newer versions
-        return make_pipeline(StandardScaler(), LogisticRegression(**kwargs))
+        # Ridge through lbfgs, on the features as they are. Measured on 3,614 PHMRC records and
+        # 503 indicator columns (2026-09-27): elastic net through saga took 903 s per fit with the
+        # inputs scaled and 123 s without, against 1.3 s here, and scaling *lowered* agreement
+        # (0.396 scaled, 0.445 unscaled). Scaling a 0/1 indicator divides it by its standard
+        # deviation, so a rare one is multiplied by about ten and the penalty stops reaching it —
+        # the opposite of what a penalised fit is for. The neural net below keeps its scaler,
+        # because gradient descent does better with scaled inputs (0.389 against 0.375).
+        return LogisticRegression(solver="lbfgs", max_iter=5000, random_state=seed, **settings)
     if candidate.family == "random_forest":
         from sklearn.ensemble import RandomForestClassifier
 
@@ -243,6 +243,10 @@ class Selection:
     #: The chosen candidate's probabilities for every record, in ``record_ids`` order, each from
     #: the fold that scored it.
     oof: np.ndarray
+    #: The same for every candidate that fitted on every fold, by name, when the caller asked for
+    #: them (``keep_probs``): an arm that chooses by more than agreement (P6.1, under the A6 rule)
+    #: needs each candidate's probabilities, not only the winner's.
+    probs: dict[str, np.ndarray] | None = None
 
 
 def select(
@@ -255,12 +259,20 @@ def select(
     candidates: Sequence[Candidate] | None = None,
     search_seed: int = SEARCH_SEED,
     n_jobs: int = 1,
+    progress: Callable[[str], None] | None = None,
+    name: str = "selection",
+    keep_probs: bool = False,
 ) -> Selection:
     """Fit every candidate on every selection fold and choose the best by pooled agreement.
 
     ``features`` and ``labels`` are row-aligned with ``record_ids``. ``folds`` are
     ``(fit ids, score ids)`` pairs whose score ids cover every record exactly once. The order of
     ``candidates`` is the tie-break order; by default it is :func:`draw_candidates`'s list.
+
+    ``progress``, when given, receives a line each time another tenth of the fits has finished,
+    prefixed with ``name``: how many fits are done, the minutes so far and a rough estimate of
+    the minutes left. With workers the count follows submission order, so it can lag a few fits
+    behind what has really finished; it never runs ahead.
     """
     features = np.asarray(features)
     labels = list(labels)
@@ -282,12 +294,21 @@ def select(
         for j, (fit_ids, score_ids) in enumerate(folds)
     ]
     run = [features, labels, causes, search_seed]
+    tick = _Progress(progress, name, len(tasks))
+    results = []
     if n_jobs == 1:
-        results = [_fit_fold(task, *run) for task in tasks]
+        for task in tasks:
+            results.append(_fit_fold(task, *run))
+            tick()
     else:
         from joblib import Parallel, delayed
 
-        results = Parallel(n_jobs=n_jobs)(delayed(_fit_fold)(task, *run) for task in tasks)
+        # A generator hands each result back as soon as it exists, in submission order, which is
+        # what lets a 2,000-fit selection say where it is instead of going quiet for an hour.
+        parallel = Parallel(n_jobs=n_jobs, return_as="generator")
+        for result in parallel(delayed(_fit_fold)(task, *run) for task in tasks):
+            results.append(result)
+            tick()
 
     probs = {c.name: np.zeros((len(record_ids), len(causes))) for c in candidates}
     failures: dict[str, str] = {}
@@ -323,7 +344,33 @@ def select(
         warning_counts={name: n for name, n in warning_counts.items() if n},
         record_ids=record_ids,
         oof=probs[chosen.name],
+        probs={n: p for n, p in probs.items() if n not in failures} if keep_probs else None,
     )
+
+
+class _Progress:
+    """Counts finished fits and speaks at every tenth of the total."""
+
+    def __init__(self, progress: Callable[[str], None] | None, name: str, total: int) -> None:
+        self.progress, self.name, self.total = progress, name, total
+        self.done = 0
+        self.next_mark = 10
+        self.started = time.perf_counter()
+
+    def __call__(self) -> None:
+        self.done += 1
+        if self.progress is None or self.total == 0:
+            return
+        percent = self.done * 100 // self.total
+        if percent < self.next_mark:
+            return
+        elapsed = time.perf_counter() - self.started
+        left = elapsed * (self.total - self.done) / self.done
+        self.progress(
+            f"{self.name}: {self.done} of {self.total} fits ({percent}%), "
+            f"{elapsed / 60:.1f} min so far, about {left / 60:.0f} min left"
+        )
+        self.next_mark = (percent // 10 + 1) * 10
 
 
 def _check_folds(

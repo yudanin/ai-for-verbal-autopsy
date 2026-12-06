@@ -5,7 +5,10 @@
 * ``index.html``, the viewer (``site_page.html``);
 * ``data.enc``, the store summary (:mod:`va.report`) encrypted with AES-256-GCM under a key derived
   from the code with PBKDF2-SHA256;
-* ``.nojekyll``, so GitHub Pages serves the files as they are.
+* ``.nojekyll``, so GitHub Pages serves the files as they are;
+* ``records/<config hash>.enc``, only when the build asked for it: one per prompted-arm run, the
+  per-record table of that run's answers (:mod:`va.records`), encrypted the same way, so the page
+  downloads only the arm on screen. Public data only.
 
 The page asks for the code and decrypts in the browser. The encryption runs in Node.js
 (``scripts/site_crypto.mjs``), with the same WebCrypto calls the page uses, so no Python package is
@@ -35,7 +38,10 @@ PAGE = Path(__file__).with_name("site_page.html")
 #: The Node.js script that encrypts and decrypts with WebCrypto.
 CRYPTO_SCRIPT = REPO_ROOT / "scripts" / "site_crypto.mjs"
 
-SITE_FILES = ("index.html", "data.enc", ".nojekyll")
+SITE_FILES = ("index.html", "data.enc", ".nojekyll", "records")
+
+#: The folder the per-run record tables go in.
+RECORDS_DIR = "records"
 
 
 class SiteError(RuntimeError):
@@ -43,9 +49,20 @@ class SiteError(RuntimeError):
 
 
 def build_site(
-    summary: dict[str, Any], out: str | Path, code: str, *, overwrite: bool = False
+    summary: dict[str, Any],
+    out: str | Path,
+    code: str,
+    *,
+    overwrite: bool = False,
+    records: dict[str, Any] | None = None,
 ) -> Path:
-    """Write the viewer and the encrypted summary to ``out``, and check that they decrypt."""
+    """Write the viewer and the encrypted summary to ``out``, and check that they decrypt.
+
+    ``records`` is the per-record tables (:func:`va.records.record_tables`); each run's table is
+    written as ``records/<config hash>.enc`` under the same code, wrapped as
+    ``{"format", "generated_at", "run"}``. Tables left by an earlier build are removed first, so a
+    site never carries a table its summaries do not go with.
+    """
     directory = Path(out).resolve()
     if inside_repository(directory):
         raise SiteError(
@@ -59,8 +76,28 @@ def build_site(
     envelope = encrypt(plaintext, code)
     if decrypt(envelope, code) != plaintext:
         raise SiteError("the encrypted summary does not decrypt back to the summary")
+    tables: dict[str, bytes] = {}
+    for config_hash, table in ((records or {}).get("runs") or {}).items():
+        wrapped = {
+            "format": records["format"],
+            "generated_at": records.get("generated_at"),
+            "run": table,
+        }
+        text = json.dumps(wrapped, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        sealed = encrypt(text, code)
+        if decrypt(sealed, code) != text:
+            raise SiteError(f"the encrypted records for {config_hash} do not decrypt back")
+        tables[config_hash] = sealed
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "data.enc").write_bytes(envelope)
+    (directory / "records.enc").unlink(missing_ok=True)  # the single file of earlier builds
+    records_dir = directory / RECORDS_DIR
+    if records_dir.exists():
+        shutil.rmtree(records_dir)
+    if tables:
+        records_dir.mkdir()
+        for config_hash, sealed in tables.items():
+            (records_dir / f"{config_hash}.enc").write_bytes(sealed)
     shutil.copyfile(PAGE, directory / "index.html")
     (directory / ".nojekyll").write_text("", encoding="utf-8")
     return directory

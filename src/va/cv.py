@@ -20,6 +20,7 @@ Engines emit raw probabilities with no abstention policy. :mod:`va.score` applie
 
 from __future__ import annotations
 
+import time
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -33,7 +34,7 @@ from va.folds import FoldAssignment
 from va.ingest import Dataset
 from va.labels import LabelSpace
 from va.metrics.agreement import individual_agreement
-from va.pipelines.base import SELECTION_FOLDS, FitContext, Pipeline
+from va.pipelines.base import PROGRESS, SELECTION_FOLDS, FitContext, Pipeline
 
 #: ``fold_id`` of a set pooled across the outer folds.
 POOLED_FOLD_ID = "pooled"
@@ -62,7 +63,9 @@ class ArmRun:
         model_id: the arm's ``Pipeline.id``.
         fold_scheme_hash: the fold file's hash, which every set carries.
         outer: one ``Stage.OUTER`` set per outer fold, in fold order.
-        oof: one ``Stage.OOF`` set per outer fold, over that fold's training records.
+        oof: one ``Stage.OOF`` set per outer fold, over that fold's training records; empty
+            for an arm that makes none (``Capabilities.makes_oof``, docs/decisions.md
+            ``p6-3-no-oof``), which therefore cannot feed a meta-learner (:func:`oof_sets`).
         holdout: the ``Stage.HOLDOUT`` set from the final pick and fit, or ``None`` when the
             fold file has no holdout.
         explanations: one entry per outer fold: what that fit leaned on, measured on the
@@ -81,12 +84,27 @@ class ArmRun:
         return (*self.outer, *self.oof, *(() if self.holdout is None else (self.holdout,)))
 
 
+def oof_sets(run: ArmRun) -> tuple[PredictionSet, ...]:
+    """The run's out-of-fold sets, one per outer fold, for anything trained or selected on them.
+
+    An arm that makes none (P6.3, docs/decisions.md ``p6-3-no-oof``) is refused here, so it can
+    never be stacked by accident.
+    """
+    if len(run.oof) != len(run.outer):
+        raise RunError(
+            f"{run.model_id} makes no out-of-fold set (docs/decisions.md p6-3-no-oof), so it "
+            "cannot be a comparator or feed a meta-learner"
+        )
+    return run.oof
+
+
 def run_arm(
     make_pipeline: Callable[[], Pipeline],
     dataset: Dataset,
     assignment: FoldAssignment,
     *,
     seed: int = 0,
+    progress: Callable[[str], None] | None = None,
 ) -> ArmRun:
     """Run one arm through every fold of ``assignment``.
 
@@ -94,10 +112,16 @@ def run_arm(
     state into another. An arm that selects a configuration reads its selection folds, as
     ``(fit ids, score ids)`` pairs, from ``context.extras[SELECTION_FOLDS]``: the inner folds of
     an outer fold, or, for the holdout model, the outer folds.
+
+    ``progress``, when given, receives one line at each milestone — a fold's fit begun and done,
+    its test records scored, its out-of-fold set built, with the minutes each took — and is
+    handed to every fit as ``context.extras[PROGRESS]``, so an arm can report from inside a long
+    selection. A run of hours otherwise prints nothing until it ends.
     """
     check_fold_file(assignment, dataset)
     scheme = assignment.hash
     n_outer, n_inner = assignment.config.n_outer, assignment.config.n_inner
+    say = progress or (lambda line: None)
     outer_sets: list[PredictionSet] = []
     oof_sets: list[PredictionSet] = []
     explanations: list[dict[str, Any]] = []
@@ -107,17 +131,42 @@ def run_arm(
         selection = tuple(
             (assignment.inner_train(k, j), assignment.inner_test(k, j)) for j in range(n_inner)
         )
-        pipeline = _fit(make_pipeline, dataset, train, selection, fold_id=fold_id, seed=seed)
+        started = time.perf_counter()
+        say(
+            f"{fold_id}: fitting on {len(train)} records ({n_inner} selection folds), "
+            f"fold {k + 1} of {n_outer}"
+        )
+        pipeline = _fit(
+            make_pipeline, dataset, train, selection, fold_id=fold_id, seed=seed, progress=progress
+        )
+        n_test = len(assignment.outer_test(k))
+        say(f"{fold_id}: fitted in {_minutes(started)}; scoring {n_test} test records")
         outer_sets.append(
             _predict(pipeline, dataset, assignment.outer_test(k), Stage.OUTER, fold_id, scheme)
         )
-        oof_sets.append(
-            _out_of_fold(pipeline, make_pipeline, dataset, train, selection, fold_id, scheme, seed)
-        )
+        if pipeline.capabilities.makes_oof:
+            oof_started = time.perf_counter()
+            oof_sets.append(
+                _out_of_fold(
+                    pipeline,
+                    make_pipeline,
+                    dataset,
+                    train,
+                    selection,
+                    fold_id,
+                    scheme,
+                    seed,
+                    progress,
+                )
+            )
+            say(f"{fold_id}: out-of-fold set built in {_minutes(oof_started)}")
+        else:
+            say(f"{fold_id}: no out-of-fold set (the arm makes none)")
         # After scoring, never before: the explanation is measured on the fold's test records.
         explanations.append(
             _explain(pipeline, dataset, assignment.outer_test(k), outer_sets[-1], train, fold_id)
         )
+        say(f"{fold_id}: done in {_minutes(started)}")
 
     holdout_set = None
     if assignment.holdout_ids:
@@ -125,12 +174,28 @@ def run_arm(
         selection = tuple(
             (assignment.outer_train(k), assignment.outer_test(k)) for k in range(n_outer)
         )
+        started = time.perf_counter()
+        say(
+            f"{HOLDOUT_MODEL_FIT}: fitting on {len(non_holdout)} records "
+            f"({n_outer} selection folds)"
+        )
         pipeline = _fit(
-            make_pipeline, dataset, non_holdout, selection, fold_id=HOLDOUT_MODEL_FIT, seed=seed
+            make_pipeline,
+            dataset,
+            non_holdout,
+            selection,
+            fold_id=HOLDOUT_MODEL_FIT,
+            seed=seed,
+            progress=progress,
+        )
+        say(
+            f"{HOLDOUT_MODEL_FIT}: fitted in {_minutes(started)}; scoring "
+            f"{len(assignment.holdout_ids)} holdout records"
         )
         holdout_set = _predict(
             pipeline, dataset, assignment.holdout_ids, Stage.HOLDOUT, None, scheme
         )
+        say(f"{HOLDOUT_MODEL_FIT}: done in {_minutes(started)}")
 
     run = ArmRun(
         model_id=outer_sets[0].provenance.model_id,
@@ -194,6 +259,10 @@ def check_fold_file(assignment: FoldAssignment, dataset: Dataset) -> None:
         )
 
 
+def _minutes(started: float) -> str:
+    return f"{(time.perf_counter() - started) / 60:.1f} min"
+
+
 def _fit(
     make_pipeline: Callable[[], Pipeline],
     dataset: Dataset,
@@ -202,6 +271,7 @@ def _fit(
     *,
     fold_id: str,
     seed: int,
+    progress: Callable[[str], None] | None = None,
 ) -> Pipeline:
     pipeline = make_pipeline()
     if pipeline.label_space.hash != dataset.label_space.hash:
@@ -214,7 +284,10 @@ def _fit(
         if not (set(fit_ids) | set(score_ids)) <= allowed:
             raise RunError(f"a selection fold of {fold_id} reaches outside its training records")
     labels = [dataset.truth[r] for r in train_ids] if pipeline.capabilities.trains else None
-    context = FitContext(fold_id=fold_id, seed=seed, extras={SELECTION_FOLDS: selection})
+    extras: dict[str, Any] = {SELECTION_FOLDS: selection}
+    if progress is not None:
+        extras[PROGRESS] = progress
+    context = FitContext(fold_id=fold_id, seed=seed, extras=extras)
     # The fit gets its labels as an argument, never inside the data.
     return pipeline.fit(dataset.subset(train_ids).blind(), labels, context=context)
 
@@ -315,6 +388,7 @@ def _out_of_fold(
     fold_id: str,
     scheme: str,
     seed: int,
+    progress: Callable[[str], None] | None = None,
 ) -> PredictionSet:
     if not pipeline.capabilities.trains:
         # An arm that never sees a label cannot have learned anything from these records.
@@ -322,10 +396,17 @@ def _out_of_fold(
     offered = pipeline.out_of_fold()
     if offered is not None:
         return _stamp(offered, dataset.label_space, train_ids, Stage.OOF, fold_id, scheme)
+    say = progress or (lambda line: None)
     parts = []
     for j, (fit_ids, score_ids) in enumerate(selection):
         inner_id = f"{fold_id}/inner-{j}"
+        started = time.perf_counter()
+        say(
+            f"{inner_id}: fitting on {len(fit_ids)} records for the out-of-fold set, "
+            f"inner fit {j + 1} of {len(selection)}"
+        )
         inner = _fit(make_pipeline, dataset, fit_ids, (), fold_id=inner_id, seed=seed)
         parts.append(_predict(inner, dataset, score_ids, Stage.OOF, inner_id, scheme))
+        say(f"{inner_id}: done in {_minutes(started)}")
     stacked = stack_oof(parts, dataset.label_space, expected_records=train_ids)
     return replace(stacked, provenance=replace(stacked.provenance, fold_id=fold_id))

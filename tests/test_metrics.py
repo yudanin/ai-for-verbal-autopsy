@@ -191,6 +191,90 @@ def test_truth_vector_refuses_to_drop_unlabelled_records():
         truth_vector(predictions.record_ids, {"r000": "Malaria"}, SPACE4)
 
 
+# -- resampled compositions: the figure that carries evidence -------------------------------
+
+
+def _stratified_truth(space, per_cause):
+    ids = tuple(f"r{i:03d}" for i in range(per_cause * len(space)))
+    truth = {r: space.causes[i % len(space)] for i, r in enumerate(ids)}
+    index = np.array([space.index(truth[r]) for r in ids])
+    return ids, truth, index
+
+
+def test_a_base_rate_prediction_saturates_the_natural_figure_and_not_the_resampled_one():
+    """The 2026-09-27 finding on PHMRC: a prediction that ignores every record and emits the
+    training cause frequencies scores 1.000 on a stratified fold's own composition. Averaged
+    over random compositions it scores as the uninformative arm it is."""
+    from va.metrics import CHANCE_CSMF_ACCURACY, csmf_accuracy_resampled, csmf_from_probs
+
+    space = make_space(20)
+    weights = np.arange(1, len(space) + 1, dtype=float)  # an unequal, fixed base rate
+    ids, truth, index = _stratified_truth(space, per_cause=1)
+    index = np.repeat(index, weights.astype(int))  # record counts follow the base rate
+    prior = weights / weights.sum()
+    probs = np.tile(prior, (len(index), 1))
+
+    natural = csmf_accuracy(csmf_from_probs(probs), np.bincount(index) / len(index))
+    resampled = csmf_accuracy_resampled(probs, index, len(space))
+    assert natural == pytest.approx(1.0)
+    assert resampled < CHANCE_CSMF_ACCURACY + 0.05
+
+
+def test_a_perfect_prediction_scores_one_on_both_compositions():
+    from va.metrics import csmf_accuracy_resampled, csmf_from_probs
+
+    ids, truth, index = _stratified_truth(SPACE4, per_cause=5)
+    probs = np.eye(len(SPACE4))[index]
+    assert csmf_accuracy(csmf_from_probs(probs), np.bincount(index) / len(index)) == 1.0
+    assert csmf_accuracy_resampled(probs, index, len(SPACE4)) == pytest.approx(1.0)
+
+
+def test_resampled_accuracy_equals_murray_done_by_brute_force():
+    """The matrix form is exactly Murray's procedure in expectation: for each composition, the
+    reweighted records' predicted CSMF scored against that composition, averaged over draws."""
+    from va.metrics import compositions, csmf_accuracy_resampled
+
+    rng = np.random.default_rng(3)
+    ids, truth, index = _stratified_truth(SPACE4, per_cause=6)
+    probs = rng.dirichlet(np.ones(len(SPACE4)), len(index))
+    drawn = compositions(np.arange(len(SPACE4)), len(SPACE4), n=50, seed=7)
+    by_hand = []
+    for w in drawn:
+        weights = w[index] / np.bincount(index, minlength=len(SPACE4))[index]
+        predicted = (weights[:, None] * probs).sum(axis=0)
+        by_hand.append(csmf_accuracy(predicted / predicted.sum(), w))
+    fast = csmf_accuracy_resampled(probs, index, len(SPACE4), n_compositions=50, seed=7)
+    assert fast == pytest.approx(float(np.mean(by_hand)))
+
+
+def test_resampled_accuracy_is_fixed_by_its_seed_and_draws_only_present_causes():
+    from va.metrics import compositions, csmf_accuracy_resampled
+
+    ids, truth, index = _stratified_truth(SPACE4, per_cause=3)
+    probs = np.random.default_rng(0).dirichlet(np.ones(len(SPACE4)), len(index))
+    assert csmf_accuracy_resampled(probs, index, 4) == csmf_accuracy_resampled(probs, index, 4)
+    assert csmf_accuracy_resampled(probs, index, 4, seed=1) != csmf_accuracy_resampled(
+        probs, index, 4
+    )
+    drawn = compositions(np.array([0, 2]), 4, n=10, seed=0)
+    assert drawn.shape == (10, 4)
+    assert np.all(drawn[:, [1, 3]] == 0)
+    assert drawn.sum(axis=1) == pytest.approx(np.ones(10))
+    with pytest.raises(MetricError, match="no cause is present"):
+        compositions(np.array([], dtype=int), 4)
+
+
+def test_resampled_accuracy_supports_the_assignment_form():
+    from va.metrics import ASSIGNMENT, csmf_accuracy_resampled
+
+    ids, truth, index = _stratified_truth(SPACE4, per_cause=5)
+    probs = np.eye(len(SPACE4))[index] * 0.6 + 0.1
+    assert csmf_accuracy_resampled(probs, index, 4, method=ASSIGNMENT) == pytest.approx(1.0)
+    assert csmf_accuracy_resampled(probs, index, 4) < 1.0
+    with pytest.raises(MetricError, match="unknown CSMF method"):
+        csmf_accuracy_resampled(probs, index, 4, method="votes")
+
+
 def test_cccsmf_is_negative_below_chance():
     assert cccsmf(CHANCE_CSMF_ACCURACY) == pytest.approx(0.0)
     assert cccsmf(1.0) == pytest.approx(1.0)
@@ -380,6 +464,7 @@ def test_evaluate_produces_a_complete_report():
     assert report.fold_id == "fold1"
     assert report.agreement.agreement == pytest.approx(0.75)
     assert report.cccsmf == pytest.approx(cccsmf(report.csmf_accuracy))
+    assert report.cccsmf_resampled == pytest.approx(cccsmf(report.csmf_accuracy_resampled))
     assert report.ccc is None  # no cause reaches 10 answered records
     assert report.ccc_n_causes == 0
     assert len(report.per_cause) == len(SPACE4)
@@ -620,6 +705,7 @@ def test_h1_decision_scores_top_causes_on_aligned_records_at_the_constants():
 def test_h5_decision_is_the_csmf_interval_at_the_pre_registered_constants():
     from va.metrics import (
         BOOTSTRAP_SEED,
+        H5_COMPOSITION,
         H5_CSMF_MARGIN,
         H5_LEVEL,
         N_BOOTSTRAP,
@@ -636,6 +722,7 @@ def test_h5_decision_is_the_csmf_interval_at_the_pre_registered_constants():
             truth,
             SPACE4,
             method=PROBABILITY,
+            composition=H5_COMPOSITION,
             level=H5_LEVEL,
             n_bootstrap=N_BOOTSTRAP,
             seed=BOOTSTRAP_SEED,
@@ -854,17 +941,13 @@ def _two_arms(n=200, seed=0):
 
 
 def test_paired_csmf_difference_favours_the_better_arm():
-    from va.metrics import paired_csmf_difference
+    from va.metrics import NATURAL, paired_csmf_difference
 
     good, poor, truth = _two_arms()
     interval = paired_csmf_difference(good, poor, truth, SPACE4, n_bootstrap=400, seed=0)
 
     assert interval.estimate > 0
     assert interval.low < interval.estimate < interval.high
-    # Note how small the gap is. The two arms differ hugely on individual agreement, and
-    # barely on CSMF accuracy — a population estimate survives individual errors that
-    # cancel. This is why CSMF accuracy alone cannot be a headline metric, and why H5 is a
-    # constraint rather than the thing H1 tests.
     good_causes, reference = assigned_causes(good, SPACE4, truth)
     poor_causes, _ = assigned_causes(poor, SPACE4, truth)
     agreement_gap = (
@@ -872,7 +955,25 @@ def test_paired_csmf_difference_favours_the_better_arm():
         - individual_agreement(poor_causes, reference).agreement
     )
     assert agreement_gap > 0.30
-    assert interval.estimate < agreement_gap / 5
+    # On the resampled compositions — the default, and the H5 setting — the poor arm's mean
+    # vector is uniform whatever the true mix, so it is caught, and the gap is real.
+    assert interval.estimate > agreement_gap / 5
+
+    # On the natural composition the gap nearly vanishes: the truth here is balanced, and a
+    # uniform mean prediction matches a balanced truth without reading a record. That is the
+    # saturation H5 must not be decided on (docs/decisions.md, h5-resampled-composition).
+    natural = paired_csmf_difference(
+        good, poor, truth, SPACE4, composition=NATURAL, n_bootstrap=400, seed=0
+    )
+    assert 0 < natural.estimate < agreement_gap / 5
+
+
+def test_paired_csmf_difference_refuses_an_unknown_composition():
+    from va.metrics import paired_csmf_difference
+
+    good, poor, truth = _two_arms(n=40)
+    with pytest.raises(MetricError, match="composition"):
+        paired_csmf_difference(good, poor, truth, SPACE4, composition="folds", n_bootstrap=5)
 
 
 def test_paired_csmf_difference_resamples_the_reference():
@@ -1047,10 +1148,14 @@ def test_agreement_input_guards(call, message):
 
 def test_the_pre_registered_constants_are_the_documented_ones():
     """HARNESS.md §5-§6. Each is a pre-registration decision, so a change must fail a test."""
+    import importlib
     import inspect
 
     from va import metrics
     from va.metrics import inference
+
+    # ``va.metrics.csmf`` the function shadows the submodule of the same name.
+    csmf_module = importlib.import_module("va.metrics.csmf")
 
     assert metrics.N_BOOTSTRAP == 10_000
     assert metrics.H1_LEVEL == 0.975
@@ -1079,6 +1184,13 @@ def test_the_pre_registered_constants_are_the_documented_ones():
         parameters = list(inspect.signature(decision).parameters)
         assert parameters == ["predictions", "comparator", "truth", "label_space"]
     assert default(inference.paired_csmf_difference, "method") == metrics.PROBABILITY
+    # H5 is decided on resampled compositions, 500 of them at seed 0 (h5-resampled-composition).
+    assert metrics.H5_COMPOSITION == metrics.RESAMPLED
+    assert metrics.N_COMPOSITIONS == 500
+    assert metrics.COMPOSITION_SEED == 0
+    assert default(inference.paired_csmf_difference, "composition") == metrics.RESAMPLED
+    assert default(csmf_module.csmf_accuracy_resampled, "n_compositions") == metrics.N_COMPOSITIONS
+    assert default(csmf_module.csmf_accuracy_resampled, "seed") == metrics.COMPOSITION_SEED
 
 
 def test_holm_is_strict_at_each_step():
@@ -1221,6 +1333,7 @@ def test_abstention_changes_neither_csmf_accuracy_nor_calibration():
 
     before, after = evaluate(raw, truth, SPACE4), evaluate(thresholded, truth, SPACE4)
     assert after.csmf_accuracy == before.csmf_accuracy
+    assert after.csmf_accuracy_resampled == before.csmf_accuracy_resampled
     assert after.calibration.ece == before.calibration.ece
     assert after.agreement.agreement < before.agreement.agreement
 
@@ -1371,3 +1484,28 @@ def test_the_ruled_out_rate_at_zero_effect_matches_the_documents():
         ruled_out += results["P6.1"].outcome is Outcome.RULED_OUT
 
     assert abs(ruled_out / studies - 0.19) < 3 * np.sqrt(0.19 * 0.81 / studies)
+
+
+def test_the_claude_test_is_h1s_procedure_over_its_own_five_member_family():
+    """h1_claude_decision and h5_claude_decision run H1's and H5's procedure, unchanged, over the
+    five hosted-model variants (docs/decisions.md, h1-claude-secondary-test): each member's
+    interval is the one H1 or H5 would give the same set, and Holm corrects over all five."""
+    from va.metrics import CLAUDE_FAMILY, MetricError, h1_claude_decision, h5_claude_decision
+
+    variants, comparator, truth = _decision_arms(id_format="r{i}")
+    sets = [variants["P6.1"], variants["P6.2"]]
+    claude = {name: sets[i % 2] for i, name in enumerate(CLAUDE_FAMILY)}
+    h1 = h1_decision(variants, comparator, truth, SPACE4)
+    h1c = h1_claude_decision(claude, _shuffled(comparator), truth, SPACE4)
+    h5 = h5_decision(variants, comparator, truth, SPACE4)
+    h5c = h5_claude_decision(claude, comparator, truth, SPACE4)
+    for i, name in enumerate(CLAUDE_FAMILY):
+        source = ("P6.1", "P6.2")[i % 2]
+        assert h1c[name].interval == h1[source].interval
+        assert h1c[name].p_value == h1[source].p_value
+        assert h1c[name].adjusted >= h1[source].adjusted  # five comparisons, not two
+        assert h5c[name].interval == h5[source].interval
+    with pytest.raises(MetricError, match="exactly the A6 variants"):
+        h1_claude_decision(variants, comparator, truth, SPACE4)
+    with pytest.raises(MetricError, match="exactly the A6 variants"):
+        h1_decision(claude, comparator, truth, SPACE4)

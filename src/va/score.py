@@ -16,11 +16,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from va.cause_groups import Grouping, groupings_for, regroup, regroup_truth
 from va.contract import PredictionSet, Provenance, Stage, validate
-from va.cv import POOLED_FOLD_ID, ArmRun, RunError, pool_outer
+from va.cv import POOLED_FOLD_ID, ArmRun, RunError, oof_sets, pool_outer
 from va.labels import LabelSpace
 from va.metrics import ArmReport, evaluate
 from va.metrics.agreement import individual_agreement
+from va.metrics.csmf import chance_csmf_accuracy
 from va.metrics.inference import H1Result, H5Result, h1_decision, h5_decision
 from va.policy import ANSWER_ALWAYS, ThresholdPolicy
 
@@ -32,18 +34,36 @@ COMPARATOR_ID = "best-of-A1-A3"
 
 
 @dataclass(frozen=True)
+class LevelScores:
+    """One arm in one run at a coarser grouping of the causes (va.cause_groups)."""
+
+    key: str
+    label: str
+    n_groups: int
+    outer: ArmReport
+    holdout: ArmReport | None
+
+
+@dataclass(frozen=True)
 class ArmScores:
-    """One arm in one run: the pooled outer-fold report, and the holdout report if any."""
+    """One arm in one run: the pooled outer-fold report, and the holdout report if any, and the
+    same at each grouping level of the label space."""
 
     model_id: str
     policy: str
     outer: ArmReport
     holdout: ArmReport | None
+    levels: tuple[LevelScores, ...] = ()
 
-    def lines(self) -> list[str]:
+    def lines(self, *, levels: bool = False) -> list[str]:
         out = [f"outer    {self.outer.summary()}"]
         if self.holdout is not None:
             out.append(f"holdout  {self.holdout.summary()}")
+        if levels:
+            for level in self.levels:
+                out.append(f"outer    [{level.label}] {level.outer.summary()}")
+                if level.holdout is not None:
+                    out.append(f"holdout  [{level.label}] {level.holdout.summary()}")
         return out
 
 
@@ -61,14 +81,45 @@ def score_arm(
 ) -> tuple[ArmScores, ...]:
     """Score one arm's pooled outer-fold set, and its holdout set, in both runs."""
     pooled = pool_outer(run.outer, label_space)
+    groupings = groupings_for(label_space)
     scores = []
     for policy in RUNS:
         holdout = None
         if run.holdout is not None:
             holdout = evaluate(policy.apply(run.holdout), truth, label_space)
         outer = evaluate(policy.apply(pooled), truth, label_space)
-        scores.append(ArmScores(run.model_id, policy.name, outer, holdout))
+        levels = tuple(
+            _level_scores(grouping, pooled, run.holdout, truth, label_space, policy)
+            for grouping in groupings
+        )
+        scores.append(ArmScores(run.model_id, policy.name, outer, holdout, levels))
     return tuple(scores)
+
+
+def _level_scores(
+    grouping: Grouping,
+    pooled: PredictionSet,
+    holdout: PredictionSet | None,
+    truth: Mapping[str, str],
+    label_space: LabelSpace,
+    policy: ThresholdPolicy,
+) -> LevelScores:
+    """One grouping level: the predictions summed into groups, the same policy applied to the
+    grouped probabilities, and CCCSMF against the level's own chance (va.cause_groups)."""
+    grouped_truth = regroup_truth(truth, grouping)
+    chance = chance_csmf_accuracy(len(grouping.groups))
+
+    def score(predictions: PredictionSet) -> ArmReport:
+        grouped, space = regroup(predictions, label_space, grouping)
+        return evaluate(policy.apply(grouped), grouped_truth, space, csmf_chance=chance)
+
+    return LevelScores(
+        key=grouping.key,
+        label=grouping.label,
+        n_groups=len(grouping.groups),
+        outer=score(pooled),
+        holdout=None if holdout is None else score(holdout),
+    )
 
 
 def pick_comparators(
@@ -83,6 +134,8 @@ def pick_comparators(
     if not candidates:
         raise RunError("there is no comparator candidate")
     runs = list(candidates.items())
+    for _, run in runs:
+        oof_sets(run)  # an arm without out-of-fold sets cannot be a comparator
     if (
         len({run.fold_scheme_hash for _, run in runs}) != 1
         or len({len(r.oof) for _, r in runs}) != 1

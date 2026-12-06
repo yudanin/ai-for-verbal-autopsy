@@ -107,6 +107,15 @@ site is published from its own `gh-pages` branch, never from `main`. The site's 
 public, so the code is the protection: share it outside the repository and never write it into
 it.
 
+**One exception, for public data only** (decided 2026-09-30, `viewer-phmrc-records` in
+[docs/decisions.md](docs/decisions.md)). The site may carry a per-record table of the prompted
+arm's answers — record id, narrative, the physician's cause, the model's causes, its reasoning —
+in encrypted files beside the summaries, one per run (`records/<config hash>.enc`). `va/records.py` writes it only
+for a label space in `PUBLIC_LABEL_SPACES` (today `phmrc_adult_gs34`), and only when `va site
+build` is run with `--records`. The PHMRC narratives are public (IHME GHDx), and the code keeps
+the table off the open web. Nothing about this exception reaches RHSP data: for any other label
+space the build refuses, and the file stays on `gh-pages`, never on `main`.
+
 ## Where the real data lives
 
 Outside the working tree, at a path given in a local config file that is itself gitignored.

@@ -1,0 +1,156 @@
+id: who2016_to_phmrc_adult_gs34
+version: 0.1.0-unverified
+verified: false
+source:
+  citation: >-
+    Byass P (2014). Usefulness of the Population Health Metrics Research Consortium gold standard
+    verbal autopsy data for general verbal autopsy methods. BMC Medicine 12:23.
+    doi:10.1186/1741-7015-12-23
+  table:
+    number: 2
+    title: Working equivalence between WHO 2012 and PHMRC cause of death categories
+    read_from: Europe PMC full text of PMC3912496 (open access), 2026-09-27
+  transcribed_on: '2026-09-27'
+  checked_against_the_table_by_a_person: false
+  verification_note: >-
+    Michael has not checked this against the published table. Until he has, a run over this map
+    prints UNVERIFIED and no number from it is reportable.
+from_causes:
+  list: the 61 WHO 2016 causes InterVA-5 and InSilicoVA emit
+  n: 61
+  package: InterVA5 1.1.3
+  read_from: the cause columns of an InterVA-5 run's probabilities.csv on this data
+  emitted_by:
+  - InterVA-5
+  - InSilicoVA
+to_label_space:
+  id: phmrc_adult_gs34
+  n: 34
+  hash_pinned_in: label_spaces/phmrc_adult_gs34.yaml
+deviations_from_the_table:
+  why: >-
+    Table 2 maps the WHO list to PHMRC's categories across all three age modules, and PHMRC's
+    34-cause list differs by module. Four of its targets do not exist in the adult list, and one
+    WHO 2016 cause has no row at all. Each substitution is named here, with what it was and why.
+  rows:
+  - cause: Sepsis (non-obstetric)
+    table_says: Sepsis
+    we_use: Other Infectious Diseases
+    because: >-
+      The adult list has no sepsis category. PHMRC's own finer adult list does, and every one of
+      its 71 records collapses to Maternal at the 34-cause level, so that category is puerperal
+      sepsis and cannot receive a non-obstetric one.
+  - cause: Measles
+    table_says: Measles
+    we_use: Other Infectious Diseases
+    because: Measles is a child-module category; the adult list has none.
+  - cause: Meningitis and encephalitis
+    table_says: Meningitis; encephalitis
+    we_use: Other Infectious Diseases
+    because: Both are child-module categories; the adult list has neither.
+  - cause: Haemorrhagic fever (non-dengue)
+    table_says: Hemorrhagic fever
+    we_use: Other Infectious Diseases
+    because: A child-module category; the adult list has none.
+  - cause: Oral neoplasms
+    table_says: Other cancers
+    we_use: Other Non-communicable Diseases
+    because: >-
+      Other Cancers is a 46-cause name. In the adult data all 232 of its records carry
+      Other Non-communicable Diseases at the 34-cause level, so that is where it goes.
+  - cause: Dengue fever
+    table_says: (no row; WHO 2012 had one haemorrhagic fever category)
+    we_use: Other Infectious Diseases
+    because: WHO 2016 split dengue out of haemorrhagic fever. It follows the category it came from.
+one_engine_cause_spanning_several_study_causes:
+  why: >-
+    The two lists cross-cut. WHO 2016 groups neoplasms by body system; PHMRC's adult list names
+    six sites. Three engine causes therefore cover several study causes at once, and nothing in
+    the engine's answer says which. They map to Other Non-communicable Diseases rather than to a
+    guess, so the arm never claims a site it did not name.
+  rows:
+  - cause: Digestive neoplasms
+    would_cover: [Esophageal Cancer, Stomach Cancer, Colorectal Cancer]
+  - cause: Reproductive neoplasms MF
+    would_cover: [Cervical Cancer, Prostate Cancer]
+    note: >-
+      Sex would resolve this one, and the engine records sex. A sex-aware map is a change to the
+      cause map's form, not to this file, and is not made here.
+  - cause: Other and unspecified neoplasms
+    would_cover: [Leukemia/Lymphomas, other cancers]
+  consequence: >-
+    Six of the 34 study causes are unreachable for P1 and P2: Cervical, Colorectal, Esophageal,
+    Prostate and Stomach Cancer, and Leukemia/Lymphomas. On this data that is 294 of 5,650
+    labelled records, 5.2%, which P1 and P2 can only answer as Other Non-communicable Diseases.
+    P3 and P4.1 have no such limit, so a comparison between them and P1 or P2 is not comparing
+    like with like on those records. Report it with any P1 or P2 number.
+notes:
+- The out_of_study_population causes are neonatal or stillbirth. The study population is adults
+  15+, so a record whose top engine cause is one of these is an error to report, not a cause to map.
+- Congenital malformation is a neonatal category here, so it is dropped rather than mapped. The
+  Rakai map places it under maternal causes, following that study's own table; PHMRC's adult list
+  gives it no home at all.
+- 'The nine maternal causes all map to one: PHMRC''s adult list has a single Maternal category.'
+map:
+  Abortion-related death: Maternal
+  Accid drowning and submersion: Drowning
+  Accid expos to smoke fire & flame: Fires
+  Accid fall: Falls
+  Accid poisoning & noxious subs: Poisonings
+  Acute abdomen: Other Non-communicable Diseases
+  Acute cardiac disease: Acute Myocardial Infarction
+  Acute resp infect incl pneumonia: Pneumonia
+  Anaemia of pregnancy: Maternal
+  Assault: Homicide
+  Asthma: Asthma
+  Breast neoplasms: Breast Cancer
+  Chronic obstructive pulmonary dis: COPD
+  Contact with venomous plant/animal: Bite of Venomous Animal
+  Dengue fever: Other Infectious Diseases
+  Diabetes mellitus: Diabetes
+  Diarrhoeal diseases: Diarrhea/Dysentery
+  Digestive neoplasms: Other Non-communicable Diseases
+  Ectopic pregnancy: Maternal
+  Epilepsy: Epilepsy
+  Exposure to force of nature: Other Injuries
+  HIV/AIDS related death: AIDS
+  Haemorrhagic fever (non-dengue): Other Infectious Diseases
+  Intentional self-harm: Suicide
+  Liver cirrhosis: Cirrhosis
+  Malaria: Malaria
+  Measles: Other Infectious Diseases
+  Meningitis and encephalitis: Other Infectious Diseases
+  Obstetric haemorrhage: Maternal
+  Obstructed labour: Maternal
+  Oral neoplasms: Other Non-communicable Diseases
+  Other and unspecified NCD: Other Non-communicable Diseases
+  Other and unspecified cardiac dis: Other Cardiovascular Diseases
+  Other and unspecified external CoD: Other Injuries
+  Other and unspecified infect dis: Other Infectious Diseases
+  Other and unspecified maternal CoD: Maternal
+  Other and unspecified neoplasms: Other Non-communicable Diseases
+  Other transport accident: Other Injuries
+  Pertussis: Other Infectious Diseases
+  Pregnancy-induced hypertension: Maternal
+  Pregnancy-related sepsis: Maternal
+  Pulmonary tuberculosis: TB
+  Renal failure: Renal Failure
+  Reproductive neoplasms MF: Other Non-communicable Diseases
+  Respiratory neoplasms: Lung Cancer
+  Road traffic accident: Road Traffic
+  Ruptured uterus: Maternal
+  Sepsis (non-obstetric): Other Infectious Diseases
+  Severe anaemia: Other Non-communicable Diseases
+  Severe malnutrition: Other Non-communicable Diseases
+  Sickle cell with crisis: Other Non-communicable Diseases
+  Stroke: Stroke
+  Tetanus: Other Infectious Diseases
+out_of_study_population:
+- Prematurity
+- Birth asphyxia
+- Neonatal pneumonia
+- Neonatal sepsis
+- Congenital malformation
+- Other and unspecified neonatal CoD
+- Fresh stillbirth
+- Macerated stillbirth
