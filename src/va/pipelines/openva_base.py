@@ -40,7 +40,7 @@ from va.pipelines.base import Pipeline, PipelineError
 CAUSE_MAP_DIR = REPO_ROOT / "cause_maps"
 
 #: The map both arms use: the WHO 2016 causes to the study's 34.
-CAUSE_MAP_FILE = "who2016_to_rakai_study34.yaml"
+CAUSE_MAP_FILE = "who2016_to_study34.yaml"
 
 
 @dataclass(frozen=True)

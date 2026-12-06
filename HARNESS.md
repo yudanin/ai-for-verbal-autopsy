@@ -100,7 +100,7 @@ that hold an abstained record, that cover different records, or that do not shar
 
 Generated once, cause-stratified, group-aware; written as `folds_v1.csv` with a `.meta.yaml`
 and a hash — under `data/folds/` for a public label space, and beside the data, outside the
-working tree, for the RHSP extract (see the stratum column below). Every pipeline card cites
+working tree, for a private extract (see the stratum column below). Every pipeline card cites
 the same hash, which is what makes A6 − A3 a paired difference with a confidence interval
 rather than two unrelated numbers. Implemented in `va/folds.py`; `va folds show <path>` prints
 any fold file, and reading one re-checks its hash. The `N` in `folds_vN` numbers the scheme; the
@@ -116,7 +116,7 @@ Four properties, and why each is there:
 | Property | Why |
 |---|---|
 | **Grouped** — duplicates and near-duplicates share a `group` and always land in the same fold | A near-duplicate split across the boundary lets a model train on a record's twin and score its sibling. It raises every arm's number and looks like success; no metric would reveal it |
-| **Stratified** — causes spread across folds as evenly as the counts allow | With the 34-cause study list (`rakai_study34`) and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there. (`phmrc_adult_gs34` is a different 34-cause list, for the PHMRC data.) |
+| **Stratified** — causes spread across folds as evenly as the counts allow | With the 34-cause study list (`study34`) and at most 876 labels, unstratified folds leave whole causes absent from some folds, and per-cause rates are undefined there. (`phmrc_adult_gs34` is a different 34-cause list, for the PHMRC data.) |
 | **Nested** — 5 inner folds per outer fold, written into the file, not regenerated at run time | An inner split that is not in the hashed artifact is not reproducible |
 | **Hashed** — over the assignment *and* the configuration | A changed knob is a changed scheme. Reading a file whose assignment or configuration no longer matches its recorded hash is refused, because every result produced against the old hash has stopped being comparable. A change to how the hash is computed takes a new fold-file version, so an older file is refused by its version instead |
 
@@ -137,7 +137,7 @@ code-to-cause map is written to the meta file only when the caller passes
 `public_strata=True`, which `FoldConfig` allows only for a public label space. The code is the
 cause's position among the causes that occur in the data, sorted by name, so anyone who knows
 or can guess that list can reverse it: a fold file for private data is a table of record id to
-cause of death either way. So the RHSP fold file is never committed. The data guard allows a
+cause of death either way. So a private fold file is never committed. The data guard allows a
 committed fold file only when its meta file names a public label space
 (`FoldConfig(label_space=…)`; today only `phmrc_adult_gs34`) and the pair is in the exact form
 `write_folds` writes. DATA_POLICY.md lists the guard's full rule, what it cannot check, and the
@@ -417,12 +417,12 @@ Per-arm, fitted on training folds only, reported for every arm. `calibratedVA`
 
 ## 8. Reference standard
 
-Physician-assigned cause, eligible Rakai subset. It is roughly 45% chance-corrected
+Physician-assigned cause, eligible subset of the partner's data. It is roughly 45% chance-corrected
 concordant with clinical gold standards (Lozano et al. 2011), so an arm that disagrees
 with it is not thereby wrong. All language is *agreement*, never *accuracy*.
 
 **What counts as a label** (decided 2026-09-14). A record is labelled when a physician reviewed
-the death and recorded one of the 34 causes of the study label space, `rakai_study34`: Table 3
+the death and recorded one of the 34 causes of the study label space, `study34`: Table 3
 of the anchor study, without its "Undetermined" row. Deaths the physician recorded as
 `Undetermined`, and deaths no physician reviewed, are not labels. Pipelines never train on them
 and are never scored against them, and folds are cut over the labelled records only. The

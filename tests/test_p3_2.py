@@ -22,7 +22,7 @@ from va.select_a6 import COMPARATOR_ARMS, arm_runs_present, comparator_constrain
 from va.store import save_arm_run
 from va.verbalize import FULL, POSITIVES_ONLY, Verbaliser
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 
 
 @pytest.fixture

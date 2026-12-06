@@ -63,7 +63,7 @@ from va.labels import get_label_space
 from va.pipelines.base import SELECTION_FOLDS, FitContext
 from va.pipelines.p3_structured import StructuredSupervised
 
-space = get_label_space("rakai_study34")
+space = get_label_space("study34")
 tmp = Path(tempfile.mkdtemp())
 data = write_data_file(tmp / "training.csv")
 dataset = load_dataset(data, space)

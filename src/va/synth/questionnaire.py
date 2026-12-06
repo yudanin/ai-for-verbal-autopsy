@@ -1,6 +1,6 @@
 """Stage 4 of the format twin: the raw WHO 2012 questionnaire answers.
 
-RHSP collected its verbal autopsies with the WHO 2012 questionnaire. What it sends will most
+The partner collected its verbal autopsies with the WHO 2012 questionnaire. What it sends will most
 likely be the answers to that questionnaire, one column per question, and not InterVA-4's 245
 indicators. This stage writes those answers, so every pipeline starts from the layer the real
 data will have. Columns and coding follow pyCrossVA's mock WHO 2012 export:

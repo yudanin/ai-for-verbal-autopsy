@@ -376,15 +376,15 @@ def test_va_run_p1_on_a_questionnaire_stores_the_run_and_every_fit(tmp_path, mon
     from twin_fixture import rows, write_data_file
     from va.folds import write_folds
 
-    rakai = get_label_space("rakai_study34")
+    space = get_label_space("study34")
     records = rows()
     data = write_data_file(tmp_path / "data.csv", records)
-    dataset = __import__("va.ingest", fromlist=["load_dataset"]).load_dataset(data, rakai)
+    dataset = __import__("va.ingest", fromlist=["load_dataset"]).load_dataset(data, space)
     ids = dataset.labelled_ids
     assignment = build_folds(
         ids,
         [dataset.truth[r] for r in ids],
-        config=FoldConfig(n_outer=2, n_inner=2, holdout_fraction=0.2, label_space=rakai.id),
+        config=FoldConfig(n_outer=2, n_inner=2, holdout_fraction=0.2, label_space=space.id),
     )
     folds, _ = write_folds(assignment, tmp_path / "folds_v1.csv")
 
@@ -407,7 +407,7 @@ def test_va_run_p1_on_a_questionnaire_stores_the_run_and_every_fit(tmp_path, mon
             "--data",
             str(data),
             "--label-space",
-            rakai.id,
+            space.id,
             "--folds",
             str(folds),
             "--results",

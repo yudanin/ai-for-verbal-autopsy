@@ -9,7 +9,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-#: Three of rakai_study34's causes.
+#: Three of study34's causes.
 CAUSES = ("Malaria", "HIV/AIDS/TB", "Cardiac disease")
 QUESTIONS = ("3E100", "3E200", "3E300")
 CONTEXT = (
@@ -38,9 +38,9 @@ def rows(n_per_cause: int = 20, n_undetermined: int = 4, n_unreviewed: int = 6) 
         answers = {q: ("yes" if cause_index == j else "no") for j, q in enumerate(QUESTIONS)}
         out.append(
             {
-                "sid": f"RAK-{i:05d}",
+                "sid": f"SA-{i:05d}",
                 "study": "format-twin",
-                "site": "rakai",
+                "site": "site_a",
                 "module": "adult",
                 "physician_reviewed": "1" if reviewed else "0",
                 "physician_cause": cause,
