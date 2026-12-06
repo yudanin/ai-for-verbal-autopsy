@@ -10,7 +10,7 @@ settings are in [decisions.md](decisions.md). This page is only the how.
 |---|---|
 | A **data file** | one row per death, read by `va.ingest`. Record-level data, so never in this repository ([DATA_POLICY.md](../DATA_POLICY.md)) |
 | A **fold file** | cut once, shared by every arm, so all comparisons are paired. Build it before the first run |
-| A **label space** | `phmrc_adult_gs34` for the PHMRC data, `rakai_study34` for RHSP's |
+| A **label space** | `phmrc_adult_gs34` for the PHMRC data, `study34` for RHSP's |
 | A **results store** | one folder for every arm's runs. They must share one fold scheme, or the viewer and the scorer will not put them side by side |
 | For P1 and P2 on PHMRC | the **questionnaire file**, IHME's own adult CSV, because openVA's converter looks for PHMRC's column names |
 | For P1 and P2 | **Docker**, and the engine image built once: `va openva build` |
@@ -524,10 +524,10 @@ answers they convert to WHO 2016 indicators and use the built-in knowledge base,
 conversion is a separate step, documented in [who2016-conversion.md](who2016-conversion.md):
 
 ```bash
-cd "$WT" && ./.venv/bin/python -m va.cli convert who2016 --data <data file> --label-space rakai_study34
+cd "$WT" && ./.venv/bin/python -m va.cli convert who2016 --data <data file> --label-space study34
 ```
 
-Then `va run p1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder> --work <folder>`, with `--indicators` if the file is not beside the data file.
+Then `va run p1 --data <data file> --label-space study34 --folds <file> --results <folder> --work <folder>`, with `--indicators` if the file is not beside the data file.
 
 ## When something fails
 

@@ -11,7 +11,7 @@ from va.features import STATES, encode_answers, informative_columns
 from va.ingest import load_dataset
 from va.labels import get_label_space
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 
 
 @pytest.fixture

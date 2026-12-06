@@ -40,8 +40,8 @@ What exists:
   page locked with a code ([docs/run-viewer.md](docs/run-viewer.md))
 - `va/convert/who2016.py` — the WHO 2012 answers converted to the WHO 2016 indicators P1 and P2
   read, with pyCrossVA's pinned mapping ([docs/who2016-conversion.md](docs/who2016-conversion.md))
-- `label_spaces/rakai_study34.yaml` — the study's 34 causes (Table 3), unverified
-- `cause_maps/who2016_to_rakai_study34.yaml` — the 61 WHO 2016 causes to the study's 34, for
+- `label_spaces/study34.yaml` — the study's 34 causes (Table 3), unverified
+- `cause_maps/who2016_to_study34.yaml` — the 61 WHO 2016 causes to the study's 34, for
   both P1 and P2, from the anchor study's S1 and S3 tables
   ([docs/cause-maps.md](docs/cause-maps.md))
 - `engines/openva/` and `va/engines/openva.py` — the openVA engine behind P1/P2: a Docker image
@@ -51,7 +51,7 @@ What exists:
 - data policy enforced by a pre-commit hook and a CI job
 
 Next: **M3** — the P1 and P2 pipeline classes over the engine output, the map from the engines'
-causes to `rakai_study34`, and `va run p1` / `va run p2`.
+causes to `study34`, and `va run p1` / `va run p2`.
 
 ## Layout
 
@@ -115,8 +115,8 @@ uv run pytest
 uv run va selfcheck
 uv run va folds show <path>/folds_v1.csv       # once a fold file exists
 uv run va embed download                       # P4.1's embedder, about 1.34 GB, once
-uv run va run p4.1 --data <data file> --label-space rakai_study34 --folds <file> --results <folder>
-uv run va site build --data <data file> --label-space rakai_study34 --folds <file> --results <folder> --out <folder>
+uv run va run p4.1 --data <data file> --label-space study34 --folds <file> --results <folder>
+uv run va site build --data <data file> --label-space study34 --folds <file> --results <folder> --out <folder>
 ```
 
 `va site build` needs Node.js 18 or newer; see [docs/run-viewer.md](docs/run-viewer.md).

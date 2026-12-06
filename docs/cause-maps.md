@@ -3,7 +3,7 @@
 **Not every arm needs one.** A map exists because an engine answers in its own cause list. On PHMRC
 data, openVA's PHMRC mode is trained on the study's own causes and answers in them, so P1 and P2
 use **no map at all** there. The maps below are for the WHO 2016 route:
-`who2016_to_rakai_study34.yaml` for the anchor study's list, and
+`who2016_to_study34.yaml` for the anchor study's list, and
 `who2016_to_phmrc_adult_gs34.yaml` for PHMRC's — the second built for a route that measurement
 then rejected ([who2016-conversion.md](who2016-conversion.md)), and kept because it documents what
 that route would have scored.
@@ -15,14 +15,14 @@ always says which map produced it, and changing the map means the arm must run a
 Maps live in `cause_maps/`, not in `label_spaces/`: they are not cause lists, and
 `va labels list` reads every file in that directory.
 
-## who2016_to_rakai_study34
+## who2016_to_study34
 
 | Field | Value |
 |---|---|
-| File | `cause_maps/who2016_to_rakai_study34.yaml` |
+| File | `cause_maps/who2016_to_study34.yaml` |
 | From | the 61 WHO 2016 causes (`causetextV5` in InterVA5 1.1.3) |
 | Used by | **P1 (InterVA-5) and P2 (InSilicoVA)** — both engines emit the same 61 causes |
-| To | `rakai_study34`, the study's 34 causes |
+| To | `study34`, the study's 34 causes |
 | Version | 0.1.0, `verified: true` |
 | Source | Nabukalu D, et al. (2026). PLOS Global Public Health. doi:10.1371/journal.pgph.0006223 |
 | Tables | S1 (harmonisation of physician, InterVA-5 and InSilicoVA causes) and S3 (ICD-10 to the WHO and broad lists) |

@@ -24,7 +24,7 @@ from va.verbalize import (
     sample_raw_prompt,
 )
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 RAW_QUESTIONS = (
     RawQuestion("a1_01_10", "Did Decedent Have Hypertension?", "yes/no"),
     RawQuestion("a2_02", "Did [name] have a fever?", "yes/no"),

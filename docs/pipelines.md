@@ -372,7 +372,7 @@ about $3.49 per H100-hour, before the loading fix: P4.2 about 11 H100-hours of t
 | No narrative | The fit's training cause frequencies. In the out-of-fold set, the frequencies of the selection fold that scored the record |
 | Fits | 20 candidates × 4 families × 30 selection fits (25 on inner folds, 5 on outer folds for the holdout model) = 2,400, plus 6 refits of the chosen candidates |
 | Timing gate | Measured 2026-09-14 on the format twin, on one inner split (293 narrated records, 1,024 numbers each, 34 causes), one CPU core per fit on this Mac. Penalised regression took 82–132 s per fit, XGBoost 26–35 s, Random Forest 1–7 s, the network 0.1 s or less. At 600 selection fits per family that is about 25 CPU-hours, three quarters of it regression; about 2.5 hours with `--jobs 10`. Real data with more labelled records will take longer |
-| Run | `va run p4.1 --data … --label-space rakai_study34 --folds … --results …`. Each fit's pick is written to `selection.json` beside the stored run |
+| Run | `va run p4.1 --data … --label-space study34 --folds … --results …`. Each fit's pick is written to `selection.json` beside the stored run |
 
 Search spaces. Ranges include both ends; "log" means drawn uniformly on a log scale.
 
@@ -599,7 +599,7 @@ twin they are circular, because the answers were drawn from InterVA-4's table gi
 | What the engine reads | WHO 2016 indicators, converted from WHO 2012 answers | the PHMRC questionnaire itself |
 | Trains? | **No.** InterVA-5's built-in knowledge base | **Yes.** `codeVA(data.type="PHMRC")` requires training records and fits `interVA_train` |
 | Engine runs | one, over every record, sliced into the folds | one **per fit**: 5 outer, 25 inner for the out-of-fold matrix, 1 holdout — 1.6 minutes for P1, because `interVA_train` is fast and the cost is the container and the conversion |
-| Cause map | `who2016_to_rakai_study34.yaml` | none: the engine answers in the label space's own causes |
+| Cause map | `who2016_to_study34.yaml` | none: the engine answers in the label space's own causes |
 | Flag | (the default) | `--phmrc-questionnaire <file>` |
 
 Both modes are conventional: nothing is tuned, no configuration is selected, and the engine never
@@ -610,7 +610,7 @@ the standard tooling faithfully applied, is recorded in [decisions.md](decisions
 ### On WHO-instrument data
 
 The engine runs once over every record; the arm maps, slices and
-stores. Both share `cause_maps/who2016_to_rakai_study34.yaml`, transcribed from the anchor
+stores. Both share `cause_maps/who2016_to_study34.yaml`, transcribed from the anchor
 study's S1 table (harmonisation of physician, InterVA-5 and InSilicoVA causes) and S3 table
 (ICD-10 to the WHO and broad lists): the engines emit the same 61 causes, and S1's two algorithm
 columns never disagree.

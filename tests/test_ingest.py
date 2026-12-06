@@ -12,7 +12,7 @@ from twin_fixture import CAUSES, HEADER, QUESTIONS, rows, write_codebook, write_
 from va.ingest import UNDETERMINED, IngestError, load_dataset
 from va.labels import get_label_space
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 ROOT = Path(__file__).resolve().parents[1]
 
 

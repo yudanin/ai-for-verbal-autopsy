@@ -10,7 +10,7 @@ Use Python 3.12 or newer and the repository setup. For P3:
 
 ```bash
 uv sync --extra dev --extra classifiers
-uv run va workflow plan --data /data/records.csv --label-space rakai_study34 --folds /data/folds_v1.csv --out /data/workflows --arms p3
+uv run va workflow plan --data /data/records.csv --label-space study34 --folds /data/folds_v1.csv --out /data/workflows --arms p3
 ```
 
 `plan` validates inputs and shows the exact stage arguments. It makes no output directories,
@@ -21,7 +21,7 @@ Use local absolute paths appropriate to your machine; on Windows, quote paths co
 ## Run selected arms
 
 ```bash
-uv run va workflow run --data /data/records.csv --label-space rakai_study34 --folds /data/folds_v1.csv --out /data/workflows --arms p3 --jobs 1
+uv run va workflow run --data /data/records.csv --label-space study34 --folds /data/folds_v1.csv --out /data/workflows --arms p3 --jobs 1
 uv run va workflow status /data/workflows/RUN_ID
 uv run va workflow status /data/workflows/RUN_ID --json
 ```
@@ -71,7 +71,7 @@ Set `ANTHROPIC_API_KEY` in your local environment and set `ANTHROPIC_MODEL` to a
 model available to your account; never put keys in the repository. Then:
 
 ```bash
-uv run va workflow chat --data /data/records.csv --label-space rakai_study34 --folds /data/folds_v1.csv --out /data/workflows --arms p3 --allow-hosted-agent
+uv run va workflow chat --data /data/records.csv --label-space study34 --folds /data/folds_v1.csv --out /data/workflows --arms p3 --allow-hosted-agent
 ```
 
 Example terminal requests:
@@ -108,7 +108,7 @@ The separate P3 deployment path fits once and saves the estimator plus its featu
 
 ```bash
 uv sync --extra classifiers --extra deploy
-uv run va model fit-p3 --data /data/training.csv --label-space rakai_study34 --folds /data/folds_v1.csv --out /data/models/p3-v1
+uv run va model fit-p3 --data /data/training.csv --label-space study34 --folds /data/folds_v1.csv --out /data/models/p3-v1
 uv run va predict --model /data/models/p3-v1 --data /data/new-records.csv --out /data/predictions/run-001 --explain
 ```
 
@@ -156,13 +156,13 @@ The image runs as UID 10001. Mount approved data read-only at `/data` and an out
 writable by that UID at `/work`. Its default entry point is `va workflow`; for example:
 
 ```bash
-docker run --rm -v /approved/data:/data:ro -v /approved/work:/work va-runner run --data /data/training.csv --label-space rakai_study34 --folds /data/folds_v1.csv --out /work/workflows --arms p3
+docker run --rm -v /approved/data:/data:ro -v /approved/work:/work va-runner run --data /data/training.csv --label-space study34 --folds /data/folds_v1.csv --out /work/workflows --arms p3
 ```
 
 Override the entry point to fit or predict:
 
 ```bash
-docker run --rm --entrypoint va -v /approved/data:/data:ro -v /approved/work:/work va-runner model fit-p3 --data /data/training.csv --label-space rakai_study34 --folds /data/folds_v1.csv --out /work/p3-model
+docker run --rm --entrypoint va -v /approved/data:/data:ro -v /approved/work:/work va-runner model fit-p3 --data /data/training.csv --label-space study34 --folds /data/folds_v1.csv --out /work/p3-model
 docker run --rm --entrypoint va -v /approved/data:/data:ro -v /approved/work:/work va-runner predict --model /work/p3-model --data /data/new-records.csv --out /work/predictions
 ```
 

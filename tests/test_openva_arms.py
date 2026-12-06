@@ -28,7 +28,7 @@ from va.pipelines.openva_base import (
 from va.pipelines.p1_openva import InterVA5Pipeline
 from va.pipelines.p2_insilicova import InSilicoVAPipeline
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 SHIPPED = CauseMap.load()
 TB, HIV = "Pulmonary tuberculosis", "HIV/AIDS related death"
 NEONATAL = "Neonatal sepsis"
@@ -50,7 +50,7 @@ def engine_output(record_ids, causes, probs, *, dropped=(), meta=None):
     )
 
 
-def small_map(tmp_path, mapping, out_of_population=(NEONATAL,), label_space="rakai_study34"):
+def small_map(tmp_path, mapping, out_of_population=(NEONATAL,), label_space="study34"):
     path = tmp_path / CAUSE_MAP_FILE
     path.write_text(
         yaml.safe_dump(
@@ -157,10 +157,10 @@ def test_an_engine_cause_the_map_does_not_cover_is_refused(tmp_path):
 
 def test_a_map_is_refused_when_it_targets_another_label_space(tmp_path):
     other = small_map(tmp_path, {TB: "HIV/AIDS/TB"}, label_space="phmrc_adult_gs34")
-    with pytest.raises(PipelineError, match="not to 'rakai_study34'"):
+    with pytest.raises(PipelineError, match="not to 'study34'"):
         other.check_against(SPACE)
     wrong = small_map(tmp_path, {TB: "Tuberculosis"})
-    with pytest.raises(PipelineError, match="not in rakai_study34"):
+    with pytest.raises(PipelineError, match="not in study34"):
         wrong.check_against(SPACE)
 
 

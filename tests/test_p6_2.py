@@ -22,7 +22,7 @@ from va.select_a6 import Constraint, comparator_constraints, constraint_passes
 from va.store import save_arm_run
 from va.verbalize import FULL, POSITIVES_ONLY, Verbaliser
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 TEXTS = {q: f"Was there sign {q}?" for q in QUESTIONS}
 
 

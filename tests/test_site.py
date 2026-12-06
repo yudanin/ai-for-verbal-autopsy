@@ -19,7 +19,7 @@ from va.report import is_stand_in, summarize_store
 from va.site import CRYPTO_SCRIPT, PAGE, SiteError, build_site, decrypt
 from va.store import save_arm_run
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 CODE = "a-test-code-only"
 RESULT_COLUMNS = [
     "Scoring",

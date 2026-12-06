@@ -16,14 +16,14 @@ openVA's own PHMRC mode instead (docs/decisions.md, `phmrc-conventional-arms-tra
 
 ```bash
 uv sync --extra dev --extra openva
-uv run va convert who2016 --data <data file> --label-space rakai_study34
+uv run va convert who2016 --data <data file> --label-space study34
 ```
 
 PowerShell:
 
 ```powershell
 uv sync --extra dev --extra openva
-uv run va convert who2016 --data <data file> --label-space rakai_study34
+uv run va convert who2016 --data <data file> --label-space study34
 ```
 
 | Option | Effect |

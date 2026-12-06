@@ -25,7 +25,7 @@ Requires Docker Desktop, running. The steps are the same on Windows (PowerShell)
 ```bash
 uv run va openva build
 uv run va openva smoke --out ~/va-work/openva-smoke
-uv run va convert who2016 --data <data file> --label-space rakai_study34
+uv run va convert who2016 --data <data file> --label-space study34
 uv run va openva run --model interva5 --indicators <folder>/who2016_indicators.csv --out ~/va-work/p1-run
 uv run va openva run --model insilicova --indicators <folder>/who2016_indicators.csv --out ~/va-work/p2-run
 ```
@@ -33,7 +33,7 @@ uv run va openva run --model insilicova --indicators <folder>/who2016_indicators
 ```powershell
 uv run va openva build
 uv run va openva smoke --out $HOME\va-work\openva-smoke
-uv run va convert who2016 --data <data file> --label-space rakai_study34
+uv run va convert who2016 --data <data file> --label-space study34
 uv run va openva run --model interva5 --indicators <folder>\who2016_indicators.csv --out $HOME\va-work\p1-run
 uv run va openva run --model insilicova --indicators <folder>\who2016_indicators.csv --out $HOME\va-work\p2-run
 ```
@@ -81,7 +81,7 @@ Everything is written in the `--out` work folder, which must be outside the repo
 | `engine.json` | Config and its hash, script and Dockerfile hash, image id and platform, input and output hashes, counts (records, dropped, rows summing to 0 or not to 1, rows not finite), R session, convergence | No |
 
 The engine output is over the engine's own causes: 61 for InterVA-5. Mapping them to
-`rakai_study34` and applying any cutoff belong to the P1 and P2 pipelines and the policy layer
+`study34` and applying any cutoff belong to the P1 and P2 pipelines and the policy layer
 (HARNESS.md §4), not to the engine.
 
 `load_engine_output()` reads a finished run back and refuses it if `probabilities.csv` changed.
@@ -138,7 +138,7 @@ runs InterVA-5 once over every record, maps the engine's causes to the study's, 
 run the way every other arm does.
 
 ```bash
-uv run va run p1 --data <data file> --label-space rakai_study34 --folds <fold file> \
+uv run va run p1 --data <data file> --label-space study34 --folds <fold file> \
     --results <result store> --work <engine folder outside the repository>
 ```
 
@@ -161,7 +161,7 @@ not the engine's:
 `va run p2` is the same for InSilicoVA, with the sampler's settings:
 
 ```bash
-uv run va run p2 --data <data file> --label-space rakai_study34 --folds <fold file> \
+uv run va run p2 --data <data file> --label-space study34 --folds <fold file> \
     --results <result store> --work <engine folder> [--nsim 10000 --seed 1]
 ```
 
@@ -173,7 +173,7 @@ inspected; what stops is the run becoming a result. `--allow-unconverged` stores
 marks it: use that to look at a chain, never for a result. A longer chain is a new configuration, not a repair of the old one. `p2.json`
 records the settings, the seed and which causes failed.
 
-Both arms share `cause_maps/who2016_to_rakai_study34.yaml`, transcribed from the anchor study's
+Both arms share `cause_maps/who2016_to_study34.yaml`, transcribed from the anchor study's
 S1 and S3 tables and checked against them on 2026-09-16: the two engines emit the same 61 causes,
 and S1's InterVA and InSilicoVA columns never disagree. [cause-maps.md](cause-maps.md) documents
 every pair. A run over an unverified map prints a warning.

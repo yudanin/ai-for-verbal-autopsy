@@ -89,7 +89,7 @@ def _answer(causes):
 
 def test_a_label_space_that_is_not_public_sends_nothing_without_the_switch():
     transport = FakeTransport([(200, {"data": [{"id": OPUS}]})])
-    for label_space in (None, "rakai_study34"):
+    for label_space in (None, "study34"):
         backend = _backend(transport, allow_hosted=False, label_space=label_space)
         with pytest.raises(LLMError, match="hosted-llm-phmrc") as caught:
             backend.chat(OPUS, "s", "u", decoding=DEFAULT_SAMPLING)

@@ -33,7 +33,7 @@ from va.probes import (
     words,
 )
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 MODEL = ProbeModel(
     tag="fake", model="fake/model", revision="r1", request_extra={}, decoding=Decoding()
 )

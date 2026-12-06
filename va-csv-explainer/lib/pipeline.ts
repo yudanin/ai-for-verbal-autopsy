@@ -20,7 +20,7 @@ const repo = path.resolve(process.env.VA_REPO_ROOT || path.join(process.cwd(), "
 const root = path.resolve(/*turbopackIgnore: true*/ process.env.VA_RUNS_DIR || path.join(homedir(), "va-workspace", "ui-runs"));
 const python = process.env.VA_PYTHON || path.join(repo, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
 const arms = new Set(["p1", "p2", "p3", "p4.1"]);
-const spaces = new Set(["rakai_study34", "phmrc_adult_gs34"]);
+const spaces = new Set(["study34", "phmrc_adult_gs34"]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export function localRequest(request: Request, mutation = false) {

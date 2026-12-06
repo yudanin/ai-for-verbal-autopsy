@@ -9,7 +9,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-#: Three of rakai_study34's causes.
+#: Three of study34's causes.
 CAUSES = ("Malaria", "HIV/AIDS/TB", "Cardiac disease")
 QUESTIONS = ("3E100", "3E200", "3E300")
 CONTEXT = (

@@ -22,7 +22,7 @@ from va.pipelines.base import SELECTION_FOLDS, FitContext
 from va.pipelines.p3_structured import StructuredSupervised
 
 pytest.importorskip("skops")
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 CANDIDATES = (Candidate("random_forest", 0, (("n_estimators", 5),)),)
 
 
