@@ -393,9 +393,9 @@ def test_the_page_lists_the_pipelines_in_a_sortable_table_instead_of_a_dropdown(
     assert "const SCORING_TIP" in page and "function recordSetTip()" in page
     assert 'picker("Scoring", SCORING_TIP, "scoring"' in page
     assert 'picker("Records", recordSetTip(), "record-set"' in page
-    # The confirmation set is hidden for now (the picker and a run's confirmation-set rows), with
+    # The confirmation set is shown again since the interpretability freeze (2026-11-21), with
     # the overview on the pooled outer folds; one switch brings both back.
-    assert "const SHOW_CONFIRMATION_SET = false;" in page and 'records: "outer"' in page
+    assert "const SHOW_CONFIRMATION_SET = true;" in page and 'records: "outer"' in page
     assert '...(SHOW_CONFIRMATION_SET ? [["confirmation set", result.holdout]] : [])' in page
     assert 'table.rows.filter((r) => r.fold !== "holdout")' in page
     assert "${d.labelled - d.holdout} records" in page and "${d.holdout} records, one fifth" in page
@@ -789,3 +789,11 @@ def test_the_page_scores_at_a_cause_grouping_and_shows_each_runs_levels(summary)
 
 def test_a_summary_without_saved_tests_carries_none(summary):
     assert summary["hypothesis_tests"] is None
+
+
+def test_the_confirmation_table_shows_only_with_the_switch_and_saved_figures():
+    page = PAGE.read_text(encoding="utf-8")
+    assert "function confirmationTable(record)" in page
+    assert "if (!SHOW_CONFIRMATION_SET || !conf) return null;" in page
+    assert "    confirmationTable(record)," in page
+    assert "decides nothing, and the verdicts above stand on the pooled outer folds." in page
