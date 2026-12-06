@@ -3,7 +3,7 @@
 Multi-modal (structured + narrative) cause-of-death assignment for verbal autopsy data,
 built as a pre-registered A1–A7 ablation behind a single evaluation harness.
 
-Purdue MSAI capstone with the Rakai Health Sciences Program; openVA team (OSU) advising.
+Purdue MSAI capstone; openVA team (OSU) advising.
 All language is *agreement*, never *accuracy* — the reference standard is physician coding,
 itself ~45% chance-corrected concordant with clinical gold standards.
 
@@ -176,7 +176,7 @@ rules are in [HARNESS.md §6](HARNESS.md#6-hypotheses-and-decision-rules); the r
 None of these may be revisited after the first confirmatory run. The diff that closed them
 is the audit trail.
 
-Still open, and not ours to close: the 876/236 labelled-*n* arithmetic (RHSP), and the
+Still open, and not ours to close: the 876/236 labelled-*n* arithmetic (the data partner), and the
 processing-environment ruling that decides whether a hosted LLM backend is in the design
 space at all.
 

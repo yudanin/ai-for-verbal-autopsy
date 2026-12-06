@@ -97,8 +97,8 @@ This is a pipeline orchestration extension over the existing cross-validation ha
 trains/selects models as the registered arms already do and scores their held-out predictions.
 The evaluation workflow itself does not perform saved-model inference or add P5–P7 from
 other branches. The separate P3 deployment commands below provide the saved-model path. P3's existing aggregate
-`importance.json` and `selection.json` outputs are preserved. Assess the RHSP inference-tool deliverable against the separate deployment path below and its
-validation in RHSP’s environment, rather than claiming completion from evaluation runs alone.
+`importance.json` and `selection.json` outputs are preserved. Assess the inference-tool deliverable against the separate deployment path below and its
+validation in the partner’s environment, rather than claiming completion from evaluation runs alone.
 
 Tool-loop reference: [Claude client tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview).
 
@@ -141,7 +141,7 @@ not included here. Outputs are record-level sensitive data and cannot enter git.
 The deployment path is implemented for P3 only. Running other evaluation arms does not export
 loadable deployment models for them. An unverified label space remains marked unverified in
 model metadata and prediction manifests; this implementation does not validate the taxonomy,
-clinical performance or RHSP's operational environment for you.
+clinical performance or the partner's operational environment for you.
 
 ## Container entry points
 

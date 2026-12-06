@@ -11,7 +11,7 @@ scope. Every document of record says so:
 
 | Document | Wording |
 |---|---|
-| Concept note (VA_AI_Concept_Revised) | "Apply the pipeline to the 1,564 adult VA records collected at Rakai (n = 1,037) and Kyamulibwa (n = 527) between 2013 and 2021" |
+| Concept note (VA_AI_Concept_Revised) | The pipeline is applied to 1,564 adult VA records from two sites (1,037 and 527), collected between 2013 and 2021 |
 | Delivery Outline, Rev. 5 | "Adult (15+) VA records"; out of scope: "Pediatric/neonatal VA … (future work)" |
 | Anchor study (Nabukalu et al. 2026) | "all data on adult deaths (15 years and above) were used" |
 
@@ -31,7 +31,7 @@ The rule is enforced in code, not only here: `va/population.py` defines `ADULT_M
 
 From the anchor study's published tables (transcribed in `src/va/synth/study_shape.yaml`):
 
-| | Rakai | Kyamulibwa |
+| | Site A | Site B |
 |---|---|---|
 | Adult VAs, 2013–2021 | 1,037 | 527 |
 | With a physician-review cause | 876 | 0 |
@@ -41,13 +41,13 @@ From the anchor study's published tables (transcribed in `src/va/synth/study_sha
 - **The 876 are the reviewed deaths.** Table 1's yearly physician-review counts and Table 2's
   reviewed men and women (457 + 419) both sum to 876.
 - **The 236 physician-undetermined deaths (S2 Table) are at least partly inside the 876.** Only
-  1,037 − 876 = 161 Rakai VAs have no review, so at least 75 of the 236 must be reviewed deaths.
+  1,037 − 876 = 161 site A VAs have no review, so at least 75 of the 236 must be reviewed deaths.
   If all 236 are, about 640 deaths carry a determinate label. The paper does not say; this stays
-  a question for RHSP.
+  a question for the data partner.
 - **The cause list has 35 entries:** Table 3's 34 specific causes plus "Undetermined". The
   study label space, `study34`, holds the 34 causes. Undetermined deaths are not labels
   (HARNESS.md §8).
-- **The paper's own tables disagree in two places:** Rakai deaths by year sum to 1,244 against a
+- **The paper's own tables disagree in two places:** Site A's deaths by year sum to 1,244 against a
   header of 1,243, and the male external-cause rows of Table 3 sum to 21.46% against a broad
   total of 18.57%.
 
@@ -121,7 +121,7 @@ narrative, site, sex, age, year and IHME's gold-standard cause.
 
 ### 3. The format twin — synthetic, built
 
-A synthetic dataset with the layout, size and structure of the RHSP data, shaped by the anchor
+A synthetic dataset with the layout, size and structure of the partner's data, shaped by the anchor
 study's published tables. For each of 1,564 adult deaths it has the raw WHO 2012 questionnaire
 answers, an English narrative and a physician cause, in one file laid out like IHME's
 gold-standard file, with a codebook. It also has the InterVA-4 indicators converted from those

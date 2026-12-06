@@ -55,7 +55,7 @@ the target is the study cause S1 gives it, whichever algorithm produced it.
    the strangest of the three placements: a congenital malformation is a condition of the child,
    not of the mother, and in a study of adult deaths the target category is where a death of a
    newborn's mother would be counted. Read a prediction of this study cause as "an unspecified
-   maternal death", not as a malformation. If RHSP's own coding separates the two, the map has to
+   maternal death", not as a malformation. If the partner's own coding separates the two, the map has to
    change and so does the comparison with the anchor study.
 4. **S1's column is headed InterVA-4**, but its names match InterVA-5's list and the paper's
    methods say InterVA-5.

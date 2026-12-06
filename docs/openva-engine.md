@@ -64,7 +64,7 @@ uv run va openva run --model insilicova --indicators <folder>\who2016_indicators
 
 **The defaults are openVA's, not the anchor study's.** The anchor study's settings (HIV and
 malaria levels, the InSilicoVA chain, and whether sites ran together) are still to be obtained
-from RHSP (docs/pipelines.md). Until then, no P1 or P2 run is confirmatory.
+from the data partner (docs/pipelines.md). Until then, no P1 or P2 run is confirmatory.
 
 ## Output
 

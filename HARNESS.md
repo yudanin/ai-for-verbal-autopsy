@@ -100,7 +100,7 @@ that hold an abstained record, that cover different records, or that do not shar
 
 Generated once, cause-stratified, group-aware; written as `folds_v1.csv` with a `.meta.yaml`
 and a hash — under `data/folds/` for a public label space, and beside the data, outside the
-working tree, for the RHSP extract (see the stratum column below). Every pipeline card cites
+working tree, for a private extract (see the stratum column below). Every pipeline card cites
 the same hash, which is what makes A6 − A3 a paired difference with a confidence interval
 rather than two unrelated numbers. Implemented in `va/folds.py`; `va folds show <path>` prints
 any fold file, and reading one re-checks its hash. The `N` in `folds_vN` numbers the scheme; the
@@ -137,7 +137,7 @@ code-to-cause map is written to the meta file only when the caller passes
 `public_strata=True`, which `FoldConfig` allows only for a public label space. The code is the
 cause's position among the causes that occur in the data, sorted by name, so anyone who knows
 or can guess that list can reverse it: a fold file for private data is a table of record id to
-cause of death either way. So the RHSP fold file is never committed. The data guard allows a
+cause of death either way. So a private fold file is never committed. The data guard allows a
 committed fold file only when its meta file names a public label space
 (`FoldConfig(label_space=…)`; today only `phmrc_adult_gs34`) and the pair is in the exact form
 `write_folds` writes. DATA_POLICY.md lists the guard's full rule, what it cannot check, and the
@@ -417,7 +417,7 @@ Per-arm, fitted on training folds only, reported for every arm. `calibratedVA`
 
 ## 8. Reference standard
 
-Physician-assigned cause, eligible Rakai subset. It is roughly 45% chance-corrected
+Physician-assigned cause, eligible subset of the partner's data. It is roughly 45% chance-corrected
 concordant with clinical gold standards (Lozano et al. 2011), so an arm that disagrees
 with it is not thereby wrong. All language is *agreement*, never *accuracy*.
 

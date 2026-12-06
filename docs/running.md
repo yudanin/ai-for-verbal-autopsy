@@ -10,7 +10,7 @@ settings are in [decisions.md](decisions.md). This page is only the how.
 |---|---|
 | A **data file** | one row per death, read by `va.ingest`. Record-level data, so never in this repository ([DATA_POLICY.md](../DATA_POLICY.md)) |
 | A **fold file** | cut once, shared by every arm, so all comparisons are paired. Build it before the first run |
-| A **label space** | `phmrc_adult_gs34` for the PHMRC data, `study34` for RHSP's |
+| A **label space** | `phmrc_adult_gs34` for the PHMRC data, `study34` for the partner's WHO 2012 data |
 | A **results store** | one folder for every arm's runs. They must share one fold scheme, or the viewer and the scorer will not put them side by side |
 | For P1 and P2 on PHMRC | the **questionnaire file**, IHME's own adult CSV, because openVA's converter looks for PHMRC's column names |
 | For P1 and P2 | **Docker**, and the engine image built once: `va openva build` |
@@ -178,7 +178,7 @@ P3.2, and `va llm smoke` and `va llm repeat`. The fine-tuned arms (P4.2, P3.3, P
 API offers no fine-tuning of these models.
 
 **Which data may go.** Records of a public label space only (`phmrc_adult_gs34`;
-`hosted-llm-phmrc` in `docs/decisions.md`). Any other label space waits on RHSP's ruling
+`hosted-llm-phmrc` in `docs/decisions.md`). Any other label space waits on the data owner's ruling
 (`partner-processing-environment`); `VA_ALLOW_HOSTED_LLM=yes` is the switch for that day and must not
 be set before it.
 
@@ -517,7 +517,7 @@ What the page shows per arm is in [run-viewer.md](run-viewer.md). P1 and P2 show
 scores; they write no selection log and no importance log, because nothing is selected and their
 features have no names, so those sections stay empty for them.
 
-## Running the same arms on RHSP's data
+## Running the same arms on the partner's data
 
 The data file and the label space change, and P1/P2 drop `--phmrc-questionnaire`: on WHO 2012
 answers they convert to WHO 2016 indicators and use the built-in knowledge base, untrained. The
