@@ -29,7 +29,7 @@ process.env.VA_PYTHON = process.execPath;
 process.env.VA_RUNS_DIR = path.join(scratch, 'runs');
 const api = await import('./pipeline.ts');
 function payload(op) {
- const form = new FormData(); form.set('operation', op); form.set('labelSpace','rakai_study34');
+ const form = new FormData(); form.set('operation', op); form.set('labelSpace','study34');
  form.set('CSV', new File(['sid\nr1\n'], 'input.csv')); form.set('model','/approved/model');
  return form;
 }

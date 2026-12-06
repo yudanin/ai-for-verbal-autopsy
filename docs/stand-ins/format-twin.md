@@ -1,6 +1,6 @@
 # The format twin
 
-A synthetic stand-in for the RHSP verbal autopsy data. This document records exactly how it is
+A synthetic stand-in for the partner's verbal autopsy data. This document records exactly how it is
 built. Every generated copy also carries a machine-written `manifest.yaml` with its seed, its
 parameters, the SHA-256 of every input and output, and the result of every check. Where this
 document and a manifest disagree, the manifest describes that copy.
@@ -8,7 +8,7 @@ document and a manifest disagree, the manifest describes that copy.
 ## What it is for, and what it is not for
 
 **For:** running every arm, P1 through P7, end to end before real data exists. It has the
-layout, size and structure of the data RHSP will send, so it exercises adapters, format
+layout, size and structure of the data the partner will send, so it exercises adapters, format
 conversion, folds, abstention, out-of-fold matrices, fusion wiring and reports on the same
 shape of input.
 
@@ -57,7 +57,7 @@ rebuilt rather than kept beside one built with 2.1.0.
 
 ### What changed in 2.0.0
 
-Version 1.0.0 wrote the 245 InterVA-4 indicators as the structured data. RHSP will most likely
+Version 1.0.0 wrote the 245 InterVA-4 indicators as the structured data. The partner will most likely
 send the raw WHO 2012 questionnaire answers instead, one column per question. Version 2.0.0
 writes those:
 
@@ -105,9 +105,9 @@ person (`checked_against_pdf_by_a_person: false`).
 | `seed` | 20260913 | Every random choice, in all stages | — |
 | `undetermined` | 236 | Reviewed deaths labelled Undetermined | S2 Table; see stage 1 |
 | `max_age` | 90 | Upper age of the open 50+ band | Assumption |
-| `indicator_missing_rate` | 0.02 | Share of absent indicators coded missing | **Placeholder** until RHSP's rate is known |
+| `indicator_missing_rate` | 0.02 | Share of absent indicators coded missing | **Placeholder** until the partner's rate is known |
 | `max_redraws` | 20 | Redraws allowed for a record with no symptom | — |
-| `narrative_missing_rate` | 0.10 | Share of records with no narrative, applied as an exact count | **Placeholder** until RHSP's rate is known |
+| `narrative_missing_rate` | 0.10 | Share of records with no narrative, applied as an exact count | **Placeholder** until the partner's rate is known |
 | `max_symptoms` | 10 | Most symptom sentences in one narrative | Assumption |
 | `negation_rate` | 0.5 | Chance each common absent symptom is stated as absent | Assumption |
 | crosswalk `hiv`, `malaria` | `h`, `h` | InterVA-4 prior settings used to split combined causes | High HIV and malaria prevalence, as for Uganda |
@@ -116,23 +116,23 @@ person (`checked_against_pdf_by_a_person: false`).
 
 ### Target shape
 
-| | Rakai | Kyamulibwa | Source |
+| | Site A | Site B | Source |
 |---|---|---|---|
 | Records | 1,037 | 527 | Table 1 |
 | Physician-reviewed | 876 | 0 | Tables 1 and 2 |
 | Undetermined, among reviewed | 236 (default) | — | S2 Table |
 | Years | 2013–2021 by year | 2014–2017 and 2019–2021 by year | Table 1 |
 | Sex × age band | 6 cells | 6 cells | Table 2 |
-| Cause mix | Physician-review CSMF by sex, 34 causes | Rakai's (assumption) | Table 3 |
+| Cause mix | Physician-review CSMF by sex, 34 causes | Site A's (assumption) | Table 3 |
 
 ### Algorithm
 
 1. **Split each site into parts whose two marginals are both published.**
-   - Rakai reviewed (876): years from Table 1's PCVA column; sex × age band from Table 2's
+   - Site A reviewed (876): years from Table 1's PCVA column; sex × age band from Table 2's
      "VA and a physician review CoD" columns.
-   - Rakai unreviewed (161): Table 1's VA column minus its PCVA column; Table 2's VA columns minus
+   - Site A unreviewed (161): Table 1's VA column minus its PCVA column; Table 2's VA columns minus
      its reviewed columns. Every difference is checked to be non-negative.
-   - Kyamulibwa (527): the VA columns.
+   - Site B (527): the VA columns.
 2. **Pair years with sex × age cells.** Expand both into lists, shuffle each independently, pair
    in order. Both published marginals are exact; their joint distribution is independent.
 3. **Split the undetermined deaths between the sexes** in proportion to reviewed deaths, by
@@ -147,7 +147,7 @@ person (`checked_against_pdf_by_a_person: false`).
 6. **Set the physician cause.** Unreviewed: none. Reviewed undetermined: `Undetermined`. Reviewed
    determinate: the latent cause.
 7. **Draw ages** uniformly within each band; the 50+ band runs to `max_age`.
-8. **Assign record ids** after shuffling each site: `RAK-00001…`, `KYA-00001…`.
+8. **Assign record ids** after shuffling each site: `SA-00001…`, `SB-00001…`.
 
 ### Cause fractions
 
@@ -258,14 +258,14 @@ A record has no narrative with probability `narrative_missing_rate`.
 
 ### Why
 
-RHSP collected its data with the WHO 2012 questionnaire. The most likely delivery is the
+The partner collected its data with the WHO 2012 questionnaire. The most likely delivery is the
 questionnaire's answers, one column per question, not InterVA-4's 245 indicators. A pipeline that
 needs indicators must then convert the answers first. This stage writes the answers, so the twin
 exercises that conversion too.
 
 ### Column set and coding
 
-RHSP's export header is not known yet. Until it is, the column set is **the header of pyCrossVA's
+The partner's export header is not known yet. Until it is, the column set is **the header of pyCrossVA's
 mock WHO 2012 export**, and the conversion rules are **pyCrossVA's WHO 2012 to InterVA-4
 mapping**. Both are pinned.
 
@@ -352,9 +352,9 @@ column per question, and the open narrative last.
 
 | Column | Contents |
 |---|---|
-| `sid` | Record id: `RAK-00001…` or `KYA-00001…` |
+| `sid` | Record id: `SA-00001…` or `SB-00001…` |
 | `study` | Always `format-twin` |
-| `site` | `rakai` or `kyamulibwa` |
+| `site` | `site_a` or `site_b` |
 | `module` | Always `adult` |
 | `physician_reviewed` | 1 if a physician reviewed the death, else 0 |
 | `physician_cause` | One of the 34 causes or `Undetermined`; empty when not reviewed |
@@ -364,7 +364,7 @@ column per question, and the open narrative last.
 | `3E100` … `3G110` | The 248 WHO 2012 answers, in the mock export's order |
 | `narrative` | English narrative; empty when there is none |
 
-**The context column names are this generator's.** RHSP's names are not known yet. The mock export
+**The context column names are this generator's.** The partner's names are not known yet. The mock export
 has only age-group questions (15–49, 50–64, 65+), so `age_years` is needed for the anchor study's
 15–29 and 30–49 bands.
 
@@ -434,19 +434,19 @@ files back from disk.
 | Undetermined deaths split by sex in proportion to reviewed deaths | Not published | 123 men, 113 women |
 | Year independent of sex and age band | Only marginals published | No year–age pattern |
 | Age uniform within band; 50+ capped at 90 | Only bands published | Too many very old deaths |
-| Kyamulibwa uses Rakai's cause mix | No physician review there | Kyamulibwa looks like Rakai |
+| Site B uses site A's cause mix | No physician review there | Site B looks like site A |
 | Maternal causes only for women 15–49 | Pregnancy indicators are cleared outside that age | Consistent maternal deaths |
 | Undetermined deaths draw from the same cause mix | Symptoms need a cause | Undetermined deaths are as informative as others |
 | Crosswalk written by hand, unverified | S1 table not obtained | Some study causes may draw symptoms from the wrong InterVA-4 cause |
 | Combined causes split by InterVA-4 prior (HIV `h`, malaria `h`) | No study-specific split | e.g. HIV/AIDS/TB is 71% `B_HIVAIDS`, 29% `B_TB_PUL` |
 | Indicators independent given cause | InterVA-4's own model | Unrealistic symptom combinations |
-| Missing indicators and missing narratives at placeholder rates | RHSP rates unknown | Replace when RHSP reports them |
+| Missing indicators and missing narratives at placeholder rates | The partner's rates unknown | Replace when the partner reports them |
 | Template narratives from the record's own indicators | No local language model | Stiff English; no information beyond the indicators |
-| RHSP sends raw WHO 2012 answers, with the columns and coding of pyCrossVA's mock export | RHSP's export header not obtained | Names, order or coding may differ; only the adapter should need to change |
+| The partner sends raw WHO 2012 answers, with the columns and coding of pyCrossVA's mock export | The partner's export header not obtained | Names, order or coding may differ; only the adapter should need to change |
 | Answers are `yes`, `no`, `dk` or empty; never `ref` | Refusal rate unknown | Refusals are not exercised |
 | A skipped question is empty; an asked question never is | WHO 2012 skip logic, as InterVA-4 and pyCrossVA encode it | About two in three cells are empty |
 | `3E600` and `3E610` are `no` after any injury | No InterVA-4 indicator to draw them from | They carry no information |
-| Context column names (`sid`, `physician_cause`, `age_years`, …) | RHSP's names not known | Rename in the adapter once known |
+| Context column names (`sid`, `physician_cause`, `age_years`, …) | The partner's names not known | Rename in the adapter once known |
 
 ## The v2.1.0 build
 
@@ -454,7 +454,7 @@ Seed 20260913, all defaults. **All 22 checks passed.**
 
 | | Value |
 |---|---|
-| Records | 1,564 (Rakai 1,037, Kyamulibwa 527) |
+| Records | 1,564 (site A 1,037, site B 527) |
 | Physician-reviewed | 876, of which 236 Undetermined |
 | Symptom redraws | 2 records needed one; every record ends with at least one symptom |
 | Records with a narrative | 1,408 (156 without, the parameter's share exactly) |

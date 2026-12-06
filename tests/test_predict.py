@@ -18,7 +18,7 @@ from va.labels import get_label_space
 from va.policy import ThresholdPolicy
 from va.predict import PredictError, predict_run, write_predictions
 
-TWIN = get_label_space("rakai_study34")
+TWIN = get_label_space("study34")
 
 
 @pytest.fixture

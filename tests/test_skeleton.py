@@ -22,10 +22,10 @@ RECORDS = build_skeleton(SHAPE, seed=20260913)
 
 def test_size_and_site_split():
     assert len(RECORDS) == 1564
-    assert Counter(r.site for r in RECORDS) == {"rakai": 1037, "kyamulibwa": 527}
+    assert Counter(r.site for r in RECORDS) == {"site_a": 1037, "site_b": 527}
 
 
-@pytest.mark.parametrize("site_name", ["rakai", "kyamulibwa"])
+@pytest.mark.parametrize("site_name", ["site_a", "site_b"])
 def test_year_counts_reproduce_table_1(site_name):
     site = SHAPE.site(site_name)
     records = [r for r in RECORDS if r.site == site_name]
@@ -36,7 +36,7 @@ def test_year_counts_reproduce_table_1(site_name):
         assert {y: reviewed.get(y, 0) for y in site.reviewed_by_year} == site.reviewed_by_year
 
 
-@pytest.mark.parametrize("site_name", ["rakai", "kyamulibwa"])
+@pytest.mark.parametrize("site_name", ["site_a", "site_b"])
 def test_sex_and_age_counts_reproduce_table_2(site_name):
     site = SHAPE.site(site_name)
     records = [r for r in RECORDS if r.site == site_name]
@@ -48,9 +48,9 @@ def test_sex_and_age_counts_reproduce_table_2(site_name):
                 assert got == site.reviewed_by_sex_age[sex][band]
 
 
-def test_only_rakai_is_reviewed_and_876_deaths_are():
+def test_only_site_a_is_reviewed_and_876_deaths_are():
     assert sum(r.reviewed for r in RECORDS) == 876
-    assert not any(r.reviewed for r in RECORDS if r.site == "kyamulibwa")
+    assert not any(r.reviewed for r in RECORDS if r.site == "site_b")
 
 
 def test_236_undetermined_sit_inside_the_reviewed_split_by_sex():
@@ -100,8 +100,8 @@ def test_the_same_seed_gives_the_same_records_and_another_seed_does_not():
 def test_ids_are_unique_and_do_not_reveal_review_status():
     ids = [r.record_id for r in RECORDS]
     assert len(set(ids)) == len(ids)
-    rakai = [r for r in RECORDS if r.site == "rakai"]  # already sorted by id
-    first_876 = rakai[:876]
+    site_a = [r for r in RECORDS if r.site == "site_a"]  # already sorted by id
+    first_876 = site_a[:876]
     assert not all(r.reviewed for r in first_876)
 
 

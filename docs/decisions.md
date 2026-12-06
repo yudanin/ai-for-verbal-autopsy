@@ -31,8 +31,8 @@ they are touched; nothing is restated from memory.
 |---|---|---|
 | `insilicova-population` | InSilicoVA over both sites together, per site, or with `subpop` | Follow the anchor study. Cited as D2 (2026-09-16) |
 | `insilicova-sampler` | `Nsim`, burn-in, thinning, seed, convergence threshold — **on WHO-instrument data** | Anchor study values. The code uses openVA's defaults and records them. Cited as D3 (2026-09-16). **On PHMRC data 10,000 draws is not enough**: measured 2026-09-27 on the holdout fit (4,519 training records), Heidelberger-Welch failed for Malaria while the other 18 causes above the threshold passed. Malaria is 1.11% of every fold's training records, so its chain sits at the 0.02 threshold and wanders. The check runs per fold, so all 31 fits must pass; a chain has to be chosen with headroom, and a longer chain is a new configuration |
-| `rhsp-processing-environment` | Whether a hosted LLM backend is in the design space | RHSP's ruling, due end of Phase 1. Not ours to close |
-| `rhsp-untouched-test` | How RHSP gets a test set no choice has seen | **Future work, outside this project's scope** (`holdout-confirmation-set`, 2026-10-08). RHSP's fields differ materially from PHMRC's, so PHMRC-trained models cannot be applied to it; every arm is rebuilt and retrained on Rakai labels. The plan: (1) fix the method before any Rakai label is seen: the arms, the selection rule, the search grids and epoch limit, the metrics and hypotheses, and the 20% holdout and its seed; (2) build the format-specific parts without labels: the field mapping, the verbalisation texts and the prompts' input paragraphs, on the format twin and on Rakai records with the cause column removed; (3) split off the Rakai holdout when the data is loaded, its labels kept apart from the working data until the method is locked; (4) make every choice on the Rakai outer folds, then score the Rakai holdout once, for the chosen configurations only |
+| `partner-processing-environment` | Whether a hosted LLM backend is in the design space | The data owner's ruling, due end of Phase 1. Not ours to close |
+| `partner-untouched-test` | How the data partner gets a test set no choice has seen | **Future work, outside this project's scope** (`holdout-confirmation-set`, 2026-10-08). The partner's fields differ materially from PHMRC's, so PHMRC-trained models cannot be applied to it; every arm is rebuilt and retrained on the partner's labels. The plan: (1) fix the method before any of its labels is seen: the arms, the selection rule, the search grids and epoch limit, the metrics and hypotheses, and the 20% holdout and its seed; (2) build the format-specific parts without labels: the field mapping, the verbalisation texts and the prompts' input paragraphs, on the format twin and on the partner's records with the cause column removed; (3) split off the partner's holdout when the data is loaded, its labels kept apart from the working data until the method is locked; (4) make every choice on the partner's outer folds, then score its holdout once, for the chosen configurations only |
 | `finetune-timing-gates` | The timing-gate thresholds for P4.2 and P6.3 | Proposed 2026-10-04: drop to 2 configurations if one P4.2 fit exceeds 1 H100-hour, or one P6.3 fit is projected above 6. Smoke tests 2026-10-05, one H100: P4.2 about 2,000 training tokens/s, 0.14 H100-hours for a 3-epoch fit; P6.3 about 4,900 tokens/s, 1.0 H100-hour; both within, before about 12 minutes of loading per job |
 
 ---
@@ -121,7 +121,7 @@ Used instead:
 
 ### `p6-1-7-e2b-cpu` – P6.1.7, learned fusion of P3, P4.1 and Gemma 4 E2B fine-tuned on a CPU
 
-**2026-11-14.** Run at Michael's request as a second CPU-only option for RHSP's on-premises tool
+**2026-11-14.** Run at Michael's request as a second CPU-only option for an on-premises deployment
 (`p6-1-6-cpu-option`): P6.1.6 with a small LLM added that is fine-tuned without a GPU. The new
 input, **P4.2-e2b-cpu** (config `0efd85a7bd0f5fb7`), is P4.2's recipe on Gemma 4 E2B
 (`google/gemma-4-E2B-it` at `4adf157`) instead of Gemma 4 26B-A4B: LoRA on the attention and MLP
@@ -159,8 +159,8 @@ cost. The confirmation set was not read.
 
 ### `p6-1-6-cpu-option` – P6.1.6, learned fusion of P3 and P4.1, as the CPU-only option for on-premises use
 
-**2026-11-09.** Run at Michael's request, to give RHSP's IT a measured option that needs no GPU:
-RHSP requires the tool on premises with no data sent to external APIs, and P6.1.4 needs a GPU of
+**2026-11-09.** Run at Michael's request, to give an on-premises deployment a measured option that needs no GPU:
+the tool must run on premises with no data sent to external APIs, and P6.1.4 needs a GPU of
 about 80 GB for Gemma 4. P6.1.6 is the P6.1 combiner search over P3 (XGBoost on the questionnaire)
 and P4.1 (e5-large-v2 embeddings on the CPU, L2 multinomial logistic regression). P3 and P4.1 were
 not retrained: their stored predictions from September, both trained on the CPU, were reused. Its
@@ -479,7 +479,7 @@ models only. **The Claude variants** (P6.2.1 and P6.2.2 on Claude, and P6.1.1 to
 tested with the same procedure, margin and Holm correction, reported beside H1 and stated as a
 test added after the open-model results were known — not as part of the pre-registered family.
 Why: Claude was added after those results and chosen on the outer folds, cannot be rerun
-exactly (temperature 1, no seed, a closed model) and may not be allowed on RHSP data; a
+exactly (temperature 1, no seed, a closed model) and may not be allowed on the partner's data; a
 separate, labelled test keeps the confirmatory claim clean and still tests the strongest
 result.
 
@@ -586,17 +586,17 @@ The confirmation set was read once per arm, after its run. Claude on the narrati
 P3 (XGBoost) 0.487. **Open:** whether the Claude P6.2 variants are secondary, as P5 on Claude is,
 or members of the H1 family; Michael decides before H1 is run.
 
-### `hosted-llm-phmrc` — Claude may run on the public PHMRC data now; RHSP still waits
+### `hosted-llm-phmrc` — Claude may run on the public PHMRC data now; private data still waits
 
 **2026-10-08.** Michael's decision, while reviewing PR #11 (the hosted backend). The hosted
 backend (`AnthropicBackend`, Claude Opus 5.5 and Fable 5.1) may send PHMRC records to Anthropic's
-API now: PHMRC is public data, and the open RHSP ruling (`rhsp-processing-environment`) is about
-RHSP's narratives. For any label space that is not public, the backend stays off until RHSP
-rules. The gate should follow the label space (the list `records.py` keeps for the viewer's
+API now: PHMRC is public data, and the data owner's open ruling (`partner-processing-environment`) is about
+the partner's narratives. For any label space that is not public, the backend stays off until the
+data owner rules. The gate should follow the label space (the list `records.py` keeps for the viewer's
 per-record tables), not a single environment switch.
 
 **The backend as built (PR #11 with its review fixes, 2026-10-08).** Public label spaces need no
-switch; `VA_ALLOW_HOSTED_LLM=yes` opens the rest and waits on RHSP. The hosted models always think
+switch; `VA_ALLOW_HOSTED_LLM=yes` opens the rest and waits on the data owner. The hosted models always think
 (adaptive thinking cannot be turned off on Opus 5.5 or Fable 5.1), so each has its own budget,
 asked once (16,000 and 32,000 tokens), and its effort level pinned explicitly, by default the
 API's own (medium on Opus 5.5, high on Fable 5.1); thinking and effort enter the configuration
@@ -654,7 +654,7 @@ The operative rules:
    shows it would change no choice, and would remove a selection effect of 0.003 on average and
    0.016 at most for any arm.
 
-A test set that no choice has seen belongs to RHSP; see `rhsp-untouched-test` under Open.
+A test set that no choice has seen belongs to the data partner; see `partner-untouched-test` under Open.
 
 ### `finetune-epoch-limit-10` — the fine-tuned arms' search may train up to 10 epochs
 
@@ -862,7 +862,7 @@ whichever data centre has them. Michael starts and stops it; the harness and its
 start, stop, resume or change a pod (`pod-control`). The serving pod is separate. A pod outside
 EUR-IS-1 cannot mount the network volume, so it downloads the weights once, with the token. Every
 fit is checkpointed, so a stopped pod loses at most the fit in progress. Training sends labelled
-records to a rented GPU: fine for public PHMRC; for Rakai it waits on `rhsp-processing-environment`.
+records to a rented GPU: fine for public PHMRC; for private data it waits on `partner-processing-environment`.
 
 **2026-10-05:** the disks are a 120 GB container disk holding the weights
 (`finetune-weights-local`) and, optionally, a volume disk at `/workspace` for jobs and results.
@@ -878,7 +878,7 @@ records only, P2 is right on 3.7% of the records that both P3 and P6.2.1 on Gemm
 on 3.1%; P4.1 is right on 6.0% of them. So P1 and P2 add little that a meta-learner could use, and
 P7 on PHMRC is expected at or below P6.1. The decision was taken before any P7 result existed.
 A7 is secondary and carries no part of H1, so the hypothesis family is unchanged. P7 may be
-reopened on the Rakai data, where P1 and P2 run without labels and the trained arms have far fewer
+reopened on the partner's data, where P1 and P2 run without labels and the trained arms have far fewer
 labelled records to learn from.
 
 ### `p5-model-pinned` — P5 runs Ministral 3 14B Instruct in BF16 on a rented A100
@@ -894,7 +894,7 @@ model are the same weights at the same precision. `:latest` of the vLLM image wa
 first start (its transformers 5.17 broke Pixtral-based models, vllm-project/vllm#58755) — the tag
 is pinned for that reason too. The server's address and key live in the environment
 (`~/.config/va/llm.env`), outside every repository and outside Drive. Public PHMRC data only: the
-RHSP ruling on hosted processing (`rhsp-processing-environment`) is untouched.
+data owner's ruling on hosted processing (`partner-processing-environment`) is untouched.
 
 ### `p5-prompt-v1` — the prompt, the answer, the budgets and the fallbacks
 
@@ -1194,7 +1194,7 @@ rejected WHO 2016 route the same arm scored 0.135 and 0.328.
 
 *What stays true.* The arms remain conventional (`is_conventional = True`): no configuration is
 selected, nothing is tuned, and the engine never sees a test record's label. On WHO-instrument
-data, including RHSP's, P1 and P2 remain untrained.
+data, including the partner's, P1 and P2 remain untrained.
 
 ### `insilicova-auto-length-on-phmrc` — on PHMRC, the sampler may extend its own chain
 
