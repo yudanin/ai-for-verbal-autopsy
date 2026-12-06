@@ -133,8 +133,10 @@ def load_bundle(
     *,
     assignment: FoldAssignment | None = None,
     decisions: str | Path | None = None,
+    runs: Mapping[str, PinnedRun] | None = None,
 ) -> Bundle:
-    """Read the stored sets of ``roles`` (names in :data:`SCOPE`) for ``set_name``.
+    """Read the stored sets of ``roles`` (names in :data:`SCOPE`, or in ``runs`` when a caller
+    outside the plan pins its own) for ``set_name``.
 
     With ``assignment`` (the fold file), the bundle also carries each case's outer fold and the
     cause shares its model trained on.
@@ -144,7 +146,8 @@ def load_bundle(
     if set_name == HOLDOUT:
         require_freeze(decisions)
     roles = list(dict.fromkeys(roles))
-    unknown = [r for r in roles if r not in SCOPE]
+    pinned = SCOPE if runs is None else runs
+    unknown = [r for r in roles if r not in pinned]
     if unknown:
         raise InterpretError(f"not a pipeline in scope: {unknown}; see va.interpret.scope")
     space = dataset.label_space
@@ -152,7 +155,7 @@ def load_bundle(
     sets: dict[str, PredictionSet] = {}
     try:
         for role in roles:
-            sets[role] = read(run_directory(results, SCOPE[role], fold_scheme_hash), space)
+            sets[role] = read(run_directory(results, pinned[role], fold_scheme_hash), space)
     except StoreError as exc:
         raise InterpretError(str(exc)) from exc
     ids = sorted(sets[roles[0]].record_ids)
@@ -191,7 +194,7 @@ def load_bundle(
         record_ids=tuple(ids),
         truth=np.array([space.index(truth[r]) for r in ids], dtype=np.int64),
         probs=probs,
-        runs={role: SCOPE[role] for role in roles},
+        runs={role: pinned[role] for role in roles},
         sites=tuple(records[r].site for r in ids),
         narrative_words=np.array(
             [len((records[r].narrative or "").split()) for r in ids], dtype=np.int64

@@ -19,6 +19,9 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.6",
 ]
+deploy = [
+    "skops>=0.13,<1",
+]
 # Building the synthetic format twin: reads InterVA-4's probbase3.rda without R.
 synth = [
     "rdata>=1.1,<2",
@@ -37,6 +40,11 @@ classifiers = [
 embed = [
     "sentence-transformers>=6.0",
     "torch>=2.14",
+]
+
+# Input check R3: the Porter stemmer of the rule that admitted the PHMRC training narratives.
+narrative = [
+    "nltk>=3.9,<4",
 ]
 
 [project.scripts]

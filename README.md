@@ -191,3 +191,15 @@ uv run va labels verify phmrc_adult_gs34 --data <path-to-IHME-csv> --column gs_t
 The column is `gs_text34` in the 2013 GHDx release and `gs_reporting` in the 2020 IMMCMC one.
 The file is read as `latin-1`, which the IMMCMC codebook needs; pass `--encoding` for
 anything else. A UTF-8 byte-order mark on the header is handled.
+
+
+## Pipeline workflow extension
+
+`va workflow plan`, `va workflow run`, and `va workflow status` orchestrate the existing
+P1/P2/P3/P4.1 evaluation commands with per-stage logs and durable status. An optional
+`va workflow chat` adds a bounded ReAct tool loop. See [docs/workflow-cli.md](docs/workflow-cli.md)
+for setup, privacy boundaries, examples, and the distinction from saved-model inference.
+
+`va model fit-p3` exports a fitted P3 model; `va predict` applies it to new unlabelled
+records without refitting. Install the `classifiers` and `deploy` extras; see the same guide
+for the model artifact format, output schema and remaining validation requirements.

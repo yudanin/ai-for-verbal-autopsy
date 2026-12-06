@@ -19,7 +19,24 @@ from pathlib import Path
 from va.cv import RunError, check_fold_file
 from va.folds import read_folds
 from va.ingest import load_dataset
-from va.interpret import m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, output, replication
+from va.interpret import (
+    m1,
+    m2,
+    m3,
+    m4,
+    m5,
+    m6,
+    m7,
+    m8,
+    m9,
+    m10,
+    m11,
+    m12,
+    m13,
+    output,
+    replication,
+    subgroups,
+)
 from va.interpret.data import SETS, InterpretError, load_bundle
 from va.interpret.scope import SCOPE
 from va.labels import get_label_space
@@ -40,7 +57,7 @@ MODULES = {
     "M12": m12,
     "M13": m13,
 }
-METHODS = (*MODULES, "all", "replication")
+METHODS = (*MODULES, "all", "replication", "subgroups")
 
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:
@@ -97,6 +114,20 @@ def run(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
             SCOPE,
             assignment=assignment,
         )
+        if args.method == "subgroups":
+            extra = load_bundle(
+                args.results,
+                assignment.hash,
+                dataset,
+                args.record_set,
+                subgroups.RUNS,
+                runs=subgroups.RUNS,
+            )
+            result = subgroups.analyse(extra, dataset, n_bootstrap=args.bootstrap)["result"]
+            for line in subgroups.summary(result):
+                print(line)
+            print(f"wrote {output.write(out, 'SUBGROUPS', extra, result)}")
+            return 0
         if args.method == "replication":
             if args.record_set != "holdout":
                 raise InterpretError("the replication table compares the holdout with the folds")

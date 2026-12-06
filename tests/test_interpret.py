@@ -392,3 +392,62 @@ def test_final_models_and_the_hypothesis_confirmation_refuse_the_holdout_before_
         final._split(None, "holdout-model")  # type: ignore[arg-type]
     with pytest.raises(InterpretError, match="not read before the plan is frozen"):
         hypotheses.confirmation({}, {}, {}, SPACE)
+
+
+def test_subgroup_gaps_come_from_the_groups_and_the_standardised_gap_removes_the_cause_mix():
+    """Women and men are right equally often on each cause, but women's causes are the harder
+    ones: the raw gap is large and the standardised gap is zero."""
+    from va.ingest import Dataset, Record
+    from va.interpret import subgroups
+
+    n_per = 100
+    truth, sexes, right = [], [], []
+    # Cause 0 is easy (90% right), cause 1 hard (30%), for both sexes; mixes differ.
+    for sex, (n_easy, n_hard) in {"female": (20, 80), "male": (80, 20)}.items():
+        for cause, n, share in ((0, n_easy, 0.9), (1, n_hard, 0.3)):
+            for i in range(n):
+                truth.append(cause)
+                sexes.append(sex)
+                right.append(i < round(share * n))
+    n = len(truth)
+    assert n == 2 * n_per
+    truth = np.array(truth)
+    ids = tuple(f"r{i:03d}" for i in range(n))
+    top = np.where(right, truth, 2)
+    probs = np.eye(K)[top]
+    dataset = Dataset(
+        SPACE,
+        ("q",),
+        tuple(
+            Record(ids[i], "AP", sexes[i], 40.0, True, SPACE.causes[truth[i]], ("yes",), "x")
+            for i in range(n)
+        ),
+    )
+    b = Bundle(
+        set_name=OUTER,
+        label_space=SPACE,
+        fold_scheme_hash="t",
+        record_ids=ids,
+        truth=truth,
+        probs={"X": probs},
+        runs={},
+        sites=("AP",) * n,
+        narrative_words=np.full(n, 5),
+    )
+    index, names = subgroups.attributes(b, dataset)["sex"]
+    out = subgroups.by_attribute(b, "sex", index, names, ("X",), 50)
+    assert out["groups"] == {"female": 100, "male": 100}
+    p = out["pipelines"]["X"]
+    gap = p["gaps"]["female minus male"]
+    assert gap["raw"]["estimate"] == pytest.approx(0.42 - 0.78)
+    assert gap["standardised"]["estimate"] == pytest.approx(0.0, abs=1e-12)
+    assert out["standardised_over"] == {"causes": 2, "share_of_cases": 1.0}
+    assert p["referred_by_0.4_rule"]["female"]["estimate"] == 0.0
+
+
+def test_subgroup_contrasts_and_pipelines_name_only_pinned_runs():
+    from va.interpret import subgroups
+
+    named = {x for _, a, b in subgroups.CONTRASTS for x in (a, b)} | set(subgroups.PIPELINES)
+    assert named <= set(subgroups.RUNS)
+    assert all(subgroups.RUNS[r] == SCOPE[r] for r in SCOPE)
