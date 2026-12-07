@@ -12,6 +12,7 @@ refuses to run until the decision ``interpretability-plan-frozen`` is recorded (
 from __future__ import annotations
 
 import argparse
+import importlib
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -22,17 +23,10 @@ from va.ingest import load_dataset
 from va.interpret import (
     m1,
     m2,
-    m3,
-    m4,
     m5,
-    m6,
     m7,
     m8,
     m9,
-    m10,
-    m11,
-    m12,
-    m13,
     output,
     replication,
     subgroups,
@@ -42,22 +36,30 @@ from va.interpret.scope import SCOPE
 from va.labels import get_label_space
 from va.paths import InsideRepositoryError
 
-#: Method -> its module. Each module has ``analyse`` (or ``decompose`` for M2) and ``summary``.
+#: Method -> its module in va.interpret. Each module has ``analyse`` (or ``decompose`` for M2)
+#: and ``summary``. Modules load when a method runs (:func:`_module`), not when the CLI starts:
+#: M10 needs scikit-learn, and ``va`` commands that do not use it (``va openva``,
+#: ``va convert who2016``) must run without it.
 MODULES = {
-    "M1": m1,
-    "M2": m2,
-    "M3": m3,
-    "M4": m4,
-    "M5": m5,
-    "M6": m6,
-    "M7": m7,
-    "M8": m8,
-    "M10": m10,
-    "M11": m11,
-    "M12": m12,
-    "M13": m13,
+    "M1": "m1",
+    "M2": "m2",
+    "M3": "m3",
+    "M4": "m4",
+    "M5": "m5",
+    "M6": "m6",
+    "M7": "m7",
+    "M8": "m8",
+    "M10": "m10",
+    "M11": "m11",
+    "M12": "m12",
+    "M13": "m13",
 }
 METHODS = (*MODULES, "all", "replication", "subgroups")
+
+
+def _module(method: str):
+    """The module of one method, imported on first use."""
+    return importlib.import_module(f"va.interpret.{MODULES[method]}")
 
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:
@@ -146,7 +148,7 @@ def run(args: argparse.Namespace, progress: Callable[[str], None]) -> int:
                 progress("M8 skipped: it needs --words")
                 continue
             results, records = _run_method(method, bundle, dataset, args, assignment)
-            for line in MODULES[method].summary(results):
+            for line in _module(method).summary(results):
                 print(line)
             paths.append(output.write(out, method, bundle, results, records))
     except (InterpretError, RunError, InsideRepositoryError, ValueError, OSError) as exc:
@@ -214,13 +216,14 @@ def _run_method(
     elif method == "M8":
         done = m8.analyse(bundle, args.words, n_bootstrap=n)
     elif method == "M10":
+        m10 = _module("M10")
         if holdout:
             outer = load_bundle(args.results, scheme, dataset, "outer", ["P3.2-claude"])
             done = m10.holdout_fidelity(outer, bundle, dataset, n_bootstrap=n)
         else:
             done = m10.analyse(bundle, dataset, n_bootstrap=n)
     else:
-        done = MODULES[method].analyse(bundle, n_bootstrap=n)
+        done = _module(method).analyse(bundle, n_bootstrap=n)
     return done["result"], done.get("records") or {}
 
 

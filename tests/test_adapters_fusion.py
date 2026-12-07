@@ -319,6 +319,18 @@ def test_a_refused_key_stops_the_run(hosted_package):
     assert len(result.errors) == 3
 
 
+def test_a_refused_key_marks_the_records_still_waiting_as_not_asked(hosted_package, monkeypatch):
+    # One worker, so r2 and r3 are still waiting when r1's key is refused and are cancelled.
+    # Before the fix the loop called result() on a cancelled future (CancelledError); with more
+    # workers that happened only when the threads were slow to start, as on CI.
+    monkeypatch.setattr(hosted, "LIVE_CONCURRENCY", 1)
+    refused = LLMError("the hosted backend refused the request (401): invalid x-api-key")
+    result = _run(hosted_package, _Backend({"Dar": refused}), ids=("r1", "r2", "r3"))
+    assert np.isnan(result.probs).all()
+    assert "(401)" in result.errors["r1"]
+    assert result.errors["r2"] == result.errors["r3"] == f"not asked: {hosted.KEY_REFUSED}"
+
+
 def test_a_key_refused_by_the_check_sends_no_record(hosted_package):
     class Refused(_Backend):
         def models(self):
