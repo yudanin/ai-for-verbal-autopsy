@@ -3,7 +3,7 @@
 Record-level verbal autopsy data does not enter this repository. Not in a branch, not in
 a notebook output, not "temporarily". A commit is permanent in every clone and every fork.
 
-This applies to the RHSP Rakai/Kyamulibwa extracts, and — because the same habits have to
+This applies to the data partner's extracts, and — because the same habits have to
 hold before the real data arrives — to the public PHMRC/IMMCMC gold-standard file as well.
 The OSU advisors receive no record-level data at all.
 
@@ -40,7 +40,7 @@ back into the cause. A fold file for private data is therefore a table of record
 of death — the labelled dataset, and the most sensitive artifact in the project — whether or
 not it carries names.
 
-So the control is where the file lives. **The RHSP fold file is never committed**: it lives
+So the control is where the file lives. **A private fold file is never committed**: it lives
 beside the data, outside the working tree. Under `data/folds/` the data guard allows only
 `README.md` and a fold file `folds_vN.csv` with its `folds_vN.meta.yaml`, in the exact form
 `write_folds` writes:
@@ -84,7 +84,7 @@ PyYAML reads them, and refuse one whose label space is not public (`fold_file_co
   failure there means the file has already reached GitHub: handle it as data committed anyway
   (below).
 
-A well-formed fold file that declares `phmrc_adult_gs34` but holds RHSP record ids, or text in
+A well-formed fold file that declares `phmrc_adult_gs34` but holds private record ids, or text in
 its id columns or in a meta list, passes all three. Declaring a public label space for private
 data is the one mistake left to the person building the folds.
 
@@ -92,12 +92,12 @@ data is the one mistake left to the person building the folds.
 
 `results/` holds run outputs and is excluded in full. A prediction set is a per-record
 probability vector over causes, keyed by record id, so it is record-level data and this
-policy applies to it exactly as it applies to the RHSP extract. "Just numbers" is not an
+policy applies to it exactly as it applies to the partner's extract. "Just numbers" is not an
 exemption: a row that can be joined back to a death is the thing being protected. The result
 store (`va/store.py`) refuses any folder inside the repository, and `va folds build` refuses to
 write a fold file there unless its label space is public.
 
-Anything that leaves the machine — a report for the team, a table for RHSP or the OSU
+Anything that leaves the machine — a report for the team, a table for the data partner or the OSU
 advisors — carries aggregates, never rows.
 
 The run viewer ([docs/run-viewer.md](docs/run-viewer.md)) follows the same rule. Its site holds
@@ -113,14 +113,14 @@ arm's answers — record id, narrative, the physician's cause, the model's cause
 in encrypted files beside the summaries, one per run (`records/<config hash>.enc`). `va/records.py` writes it only
 for a label space in `PUBLIC_LABEL_SPACES` (today `phmrc_adult_gs34`), and only when `va site
 build` is run with `--records`. The PHMRC narratives are public (IHME GHDx), and the code keeps
-the table off the open web. Nothing about this exception reaches RHSP data: for any other label
+the table off the open web. Nothing about this exception reaches private data: for any other label
 space the build refuses, and the file stays on `gh-pages`, never on `main`.
 
 ## Where the real data lives
 
 Outside the working tree, at a path given in a local config file that is itself gitignored.
 Pipelines take the data path from config; nothing in `src/` hard-codes a location. This is
-also what makes the RHSP swap a config change rather than a rewrite.
+also what makes swapping in the partner's data a config change rather than a rewrite.
 
 ## Enforcement
 
@@ -141,7 +141,7 @@ hide what is staged. One difference: the hook's `--staged` mode also reads stage
 
 Do not just `git rm` it — the blob stays in history. Stop, tell the team, and rewrite
 history (`git filter-repo`) before the branch is pushed anywhere else. If it already
-reached GitHub, treat the data as disclosed and notify RHSP; deleting the repository does
+reached GitHub, treat the data as disclosed and notify the data owner; deleting the repository does
 not undo a fetch.
 
 ## Fixtures

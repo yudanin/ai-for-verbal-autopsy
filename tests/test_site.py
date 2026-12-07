@@ -19,7 +19,7 @@ from va.report import is_stand_in, summarize_store
 from va.site import CRYPTO_SCRIPT, PAGE, SiteError, build_site, decrypt
 from va.store import save_arm_run
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 CODE = "a-test-code-only"
 RESULT_COLUMNS = [
     "Scoring",
@@ -197,7 +197,7 @@ def test_a_summary_holds_the_run_its_scores_and_selection_but_no_record_id(store
 def test_a_data_file_without_a_stand_in_manifest_is_not_a_stand_in(tmp_path):
     (tmp_path / "data.csv").write_text("sid\n", encoding="utf-8")
     assert is_stand_in(tmp_path / "data.csv") is False
-    (tmp_path / "manifest.yaml").write_text("generator: rhsp-export\n", encoding="utf-8")
+    (tmp_path / "manifest.yaml").write_text("generator: partner-export\n", encoding="utf-8")
     assert is_stand_in(tmp_path / "data.csv") is False
 
 
@@ -220,18 +220,18 @@ def test_each_runs_records_go_in_their_own_file_and_leave_with_the_next_build(su
         "format": "va-records-1",
         "generated_at": "now",
         "runs": {
-            "abc": {"rows": [{"record_id": "RAK-00001"}]},
-            "def": {"rows": [{"record_id": "RAK-00002"}]},
+            "abc": {"rows": [{"record_id": "SA-00001"}]},
+            "def": {"rows": [{"record_id": "SA-00002"}]},
         },
     }
     site = build_site(summary, tmp_path / "site", CODE, records=records)
     assert sorted(p.name for p in (site / "records").iterdir()) == ["abc.enc", "def.enc"]
     sealed = (site / "records" / "abc.enc").read_bytes()
-    assert b"RAK-00001" not in sealed
+    assert b"SA-00001" not in sealed
     opened = json.loads(decrypt(sealed, CODE))
     assert opened["format"] == "va-records-1" and opened["run"] == records["runs"]["abc"]
     # data.enc stays aggregates only: the record id is not in it.
-    assert "RAK-00001" not in decrypt((site / "data.enc").read_bytes(), CODE).decode("utf-8")
+    assert "SA-00001" not in decrypt((site / "data.enc").read_bytes(), CODE).decode("utf-8")
     build_site(summary, tmp_path / "site", CODE, overwrite=True)
     assert not (site / "records").exists()
 

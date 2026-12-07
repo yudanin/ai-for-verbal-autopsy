@@ -9,7 +9,8 @@ module holds everything that is not the arm itself:
   (:func:`backend_from_env`); the key is never written anywhere by this code.
 * :class:`AnthropicBackend` offers the same interface for the P5 card's hosted backend (Claude,
   :data:`HOSTED_MODELS`). It is off unless ``VA_ALLOW_HOSTED_LLM=yes``: whether a hosted model
-  may read the narratives is RHSP's ruling, still open (``rhsp-processing-environment``).
+  may read the narratives is the data owner's ruling, still open
+  (``partner-processing-environment``).
 * :func:`load_prompt` reads a prompt file with ``[system]`` and ``[user]`` sections and fills its
   placeholders — the cause list from the label space, the redaction tokens the data pack uses —
   so the hash of the filled prompt (:func:`prompt_hash`) covers the exact names the model saw.
@@ -152,7 +153,7 @@ def model_tag(model: str) -> str:
 
 
 #: The data pack's canonical redaction tokens (harness_export/README.md, "Narrative tokens").
-#: RHSP's de-identification tokens are mapped onto the same five, so every model sees one set.
+#: A partner's de-identification tokens are mapped onto the same five, so every model sees one set.
 REDACTION_TOKENS = ("[PERSON]", "[HOSPITAL]", "[DOCTOR]", "[PLACE]", "[DATE]")
 
 #: Most causes an answer may list. Chen et al. (2025, LAVA) ask for up to five.
@@ -607,8 +608,8 @@ def backend_from_env(environ: Mapping[str, str] | None = None, **kwargs: Any) ->
 
 # -- hosted models: Anthropic's Claude, behind the same interface ------------------------------
 
-#: Hosted processing of a label space that is not public waits on RHSP's ruling
-#: (``rhsp-processing-environment``); this variable, set to ``yes``, is the switch for that day.
+#: Hosted processing of a label space that is not public waits on the data owner's ruling
+#: (``partner-processing-environment``); this variable, set to ``yes``, is the switch for that day.
 #: Public label spaces (:data:`va.folds.PUBLIC_LABEL_SPACES`) need no switch
 #: (``hosted-llm-phmrc``, 2026-10-08).
 ALLOW_HOSTED_VAR = "VA_ALLOW_HOSTED_LLM"
@@ -778,8 +779,9 @@ class AnthropicBackend:
 
     **Which records may go.** ``chat()`` sends a record only for a public label space
     (:data:`va.folds.PUBLIC_LABEL_SPACES`, ``hosted-llm-phmrc``), or for any label space once
-    ``allow_hosted`` is set (:data:`ALLOW_HOSTED_VAR`, for after RHSP's ruling). A backend made
-    without a label space sends nothing. ``models()`` sends no record and needs only the key.
+    ``allow_hosted`` is set (:data:`ALLOW_HOSTED_VAR`, for after the data owner's ruling). A
+    backend made without a label space sends nothing. ``models()`` sends no record and needs only
+    the key.
 
     **Decoding.** The pinned decoding is honoured or refused, never changed in silence: a model
     with fixed sampling refuses any temperature but 1.0, and any top-p or top-k. There is no
@@ -853,7 +855,7 @@ class AnthropicBackend:
                 f"hosted models may read records of a public label space only "
                 f"({', '.join(sorted(PUBLIC_LABEL_SPACES))}; docs/decisions.md, "
                 f"hosted-llm-phmrc); {self.label_space or 'no label space'} is not one. Other "
-                f"data waits on RHSP's ruling (rhsp-processing-environment); set "
+                f"data waits on the data owner's ruling (partner-processing-environment); set "
                 f"{ALLOW_HOSTED_VAR}=yes only once it allows it."
             )
         self._require_key()

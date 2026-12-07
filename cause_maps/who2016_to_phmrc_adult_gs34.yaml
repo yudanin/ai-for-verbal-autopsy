@@ -88,7 +88,7 @@ notes:
 - The out_of_study_population causes are neonatal or stillbirth. The study population is adults
   15+, so a record whose top engine cause is one of these is an error to report, not a cause to map.
 - Congenital malformation is a neonatal category here, so it is dropped rather than mapped. The
-  Rakai map places it under maternal causes, following that study's own table; PHMRC's adult list
+  study34 map places it under maternal causes, following that study's own table; PHMRC's adult list
   gives it no home at all.
 - 'The nine maternal causes all map to one: PHMRC''s adult list has a single Maternal category.'
 map:

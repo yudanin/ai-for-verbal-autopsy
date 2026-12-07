@@ -94,7 +94,7 @@ The site is built outside the repository. Node.js 18 or newer is needed; it encr
 same WebCrypto calls the page uses, so no Python package is added.
 
 ```bash
-uv run va site build --data <data file> --label-space rakai_study34 --folds <fold file> \
+uv run va site build --data <data file> --label-space study34 --folds <fold file> \
     --results <result store> --out ~/work/va-site
 ```
 

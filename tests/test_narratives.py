@@ -68,7 +68,7 @@ def _values(present=(), missing=()):
 
 
 def _record(age=40, sex="female"):
-    return SkeletonRecord("R1", "rakai", 2015, sex, age, "30-49", True, "X", "X")
+    return SkeletonRecord("R1", "site_a", 2015, sex, age, "30-49", True, "X", "X")
 
 
 def test_the_opening_uses_the_right_article():
@@ -131,7 +131,7 @@ def test_the_leak_check_catches_a_stated_cause_and_allows_the_records_own_eviden
 
 def test_narratives_are_deterministic_and_some_are_missing():
     records = [
-        SkeletonRecord(f"R{i:03d}", "rakai", 2015, "female", 40, "30-49", True, "X", "X")
+        SkeletonRecord(f"R{i:03d}", "site_a", 2015, "female", 40, "30-49", True, "X", "X")
         for i in range(400)
     ]
     ind_records = [
@@ -240,7 +240,7 @@ def test_the_number_without_a_narrative_is_the_parameters_share_exactly():
     """A coin per record makes the share depend on the seed, and the build check that compares it
     to the parameter then has to allow a tolerance and fails a sound build now and then."""
     records = [
-        SkeletonRecord(f"R{i:03d}", "rakai", 2015, "female", 40, "30-49", True, "X", "X")
+        SkeletonRecord(f"R{i:03d}", "site_a", 2015, "female", 40, "30-49", True, "X", "X")
         for i in range(400)
     ]
     ind_records = [

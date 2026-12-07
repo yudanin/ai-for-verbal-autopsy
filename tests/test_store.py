@@ -17,7 +17,7 @@ from va.paths import REPO_ROOT, InsideRepositoryError
 from va.pipelines.null import NullRandom
 from va.store import StoreError, find_arm_runs, load_arm_run, save_arm_run
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 
 
 @pytest.fixture

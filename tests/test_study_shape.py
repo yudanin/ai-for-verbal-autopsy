@@ -11,19 +11,19 @@ SHAPE = load_study_shape()
 
 
 def test_totals_match_the_paper():
-    assert SHAPE.site("rakai").n_vas == 1037
-    assert SHAPE.site("rakai").n_reviewed == 876
-    assert SHAPE.site("kyamulibwa").n_vas == 527
-    assert SHAPE.site("kyamulibwa").n_reviewed == 0
+    assert SHAPE.site("site_a").n_vas == 1037
+    assert SHAPE.site("site_a").n_reviewed == 876
+    assert SHAPE.site("site_b").n_vas == 527
+    assert SHAPE.site("site_b").n_reviewed == 0
     assert SHAPE.n_vas == 1564
 
 
-def test_rakai_unreviewed_deaths_are_never_negative_and_total_161():
-    rakai = SHAPE.site("rakai")
-    assert rakai.n_unreviewed == 161
-    assert all(n >= 0 for n in rakai.unreviewed_by_year().values())
-    assert all(n >= 0 for bands in rakai.unreviewed_by_sex_age().values() for n in bands.values())
-    assert sum(sum(b.values()) for b in rakai.unreviewed_by_sex_age().values()) == 161
+def test_site_a_unreviewed_deaths_are_never_negative_and_total_161():
+    site_a = SHAPE.site("site_a")
+    assert site_a.n_unreviewed == 161
+    assert all(n >= 0 for n in site_a.unreviewed_by_year().values())
+    assert all(n >= 0 for bands in site_a.unreviewed_by_sex_age().values() for n in bands.values())
+    assert sum(sum(b.values()) for b in site_a.unreviewed_by_sex_age().values()) == 161
 
 
 def test_at_least_75_undetermined_deaths_must_be_among_the_reviewed():
@@ -71,15 +71,15 @@ def _corrupt(tmp_path, mutate):
 
 def test_a_year_count_that_breaks_the_published_total_is_refused(tmp_path):
     def mutate(raw):
-        raw["sites"]["rakai"]["vas_by_year"][2013] += 1
+        raw["sites"]["site_a"]["vas_by_year"][2013] += 1
 
-    with pytest.raises(ShapeError, match="Rakai VAs by year|rakai VAs by year"):
+    with pytest.raises(ShapeError, match="site_a VAs by year"):
         load_study_shape(_corrupt(tmp_path, mutate))
 
 
 def test_more_reviewed_than_vas_in_a_cell_is_refused(tmp_path):
     def mutate(raw):
-        site = raw["sites"]["rakai"]
+        site = raw["sites"]["site_a"]
         site["reviewed_by_sex_age"]["male"]["15-29"] = 70
         site["reviewed_by_sex_age"]["male"]["50+"] = 242
         site["reviewed_by_year"] = dict(site["reviewed_by_year"])

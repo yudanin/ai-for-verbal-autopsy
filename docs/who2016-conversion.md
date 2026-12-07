@@ -16,14 +16,14 @@ openVA's own PHMRC mode instead (docs/decisions.md, `phmrc-conventional-arms-tra
 
 ```bash
 uv sync --extra dev --extra openva
-uv run va convert who2016 --data <data file> --label-space rakai_study34
+uv run va convert who2016 --data <data file> --label-space study34
 ```
 
 PowerShell:
 
 ```powershell
 uv sync --extra dev --extra openva
-uv run va convert who2016 --data <data file> --label-space rakai_study34
+uv run va convert who2016 --data <data file> --label-space study34
 ```
 
 | Option | Effect |
@@ -108,7 +108,7 @@ indicators that are missing in every record of a given data file.
 |---|---|
 | Output identical to pyCrossVA's own `transform` with the same mapping, cell by cell | Done on the format twin (2.0.0): no cell differs. pyCrossVA was run in a separate environment, not added to this project |
 | InterVA-5 and InSilicoVA accept the file through `codeVA(data.type = "WHO2016")` | Not yet done. Needs the openVA container (P1/P2 engine work) |
-| The anchor study used the same conversion | **Unknown.** Ask RHSP. Until confirmed, every output carries `verified: false` |
+| The anchor study used the same conversion | **Unknown.** Ask the data partner. Until confirmed, every output carries `verified: false` |
 
 ## The PHMRC short-form path, and why it is not used for a result
 

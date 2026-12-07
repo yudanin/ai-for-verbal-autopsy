@@ -29,7 +29,7 @@ from va.ingest import load_dataset
 from va.labels import get_label_space
 from va.paths import REPO_ROOT, InsideRepositoryError
 
-SPACE = get_label_space("rakai_study34")
+SPACE = get_label_space("study34")
 
 MAPPING_HEADER = (
     "New Column Name",

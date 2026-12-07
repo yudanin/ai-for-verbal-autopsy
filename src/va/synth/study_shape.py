@@ -1,7 +1,7 @@
 """The real study's shape, as published by the anchor study.
 
 The format twin copies these figures so its records have the same size, site split, year
-spread, sex and age mix, physician-review coverage and cause mix as the data RHSP will send.
+spread, sex and age mix, physician-review coverage and cause mix as the data the partner will send.
 They are transcribed from Tables 1-3 and S2 of Nabukalu et al. (2026) into
 ``study_shape.yaml``, and :func:`load_study_shape` checks them against the tables' own totals.
 
