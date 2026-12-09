@@ -203,3 +203,8 @@ for setup, privacy boundaries, examples, and the distinction from saved-model in
 `va model fit-p3` exports a fitted P3 model; `va predict` applies it to new unlabelled
 records without refitting. Install the `classifiers` and `deploy` extras; see the same guide
 for the model artifact format, output schema and remaining validation requirements.
+
+## License
+
+MIT; see [LICENSE](LICENSE). The licence covers this repository's code and documentation, not
+the PHMRC data or the models and services it calls, which keep their own terms.
