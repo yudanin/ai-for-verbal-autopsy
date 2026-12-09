@@ -3,13 +3,15 @@
 #
 #   scripts/phmrc_browser.sh [DATA_DIR] [FOLD_FILE]
 #
+# DATA_DIR defaults to $CAPSTONE/Data/phmrc-ghdx/harness_export/out (CAPSTONE as in docs/running.md).
+#
 # A browser page cannot read files from disk by itself, so this serves the page and links to the
 # data files from a temporary folder on 127.0.0.1 only (nothing is reachable from another
 # machine), opens the browser at it, and the page loads the files and shows the first case.
 # Ctrl-C stops the server. The data are read where they are; nothing is copied or uploaded.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-DATA="${1:-$HOME/Library/CloudStorage/GoogleDrive-yudanin@gmail.com/My Drive/Data/Personal/Education/Purdue/Courses/Capstone/Data/phmrc-ghdx/harness_export/out}"
+DATA="${1:-${CAPSTONE:-}/Data/phmrc-ghdx/harness_export/out}"   # CAPSTONE: see docs/running.md
 FOLDS="${2:-$HERE/../data/folds/folds_v1.csv}"
 [ -f "$DATA/phmrc_harness.csv" ] || { echo "no phmrc_harness.csv in $DATA (pass the data folder as the first argument)" >&2; exit 1; }
 

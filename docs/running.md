@@ -28,7 +28,7 @@ four run from one interpreter and the `PYTHONPATH` dance goes away.
 ## Setup, once per terminal
 
 ```bash
-export CAPSTONE="$HOME/Library/CloudStorage/GoogleDrive-yudanin@gmail.com/My Drive/Data/Personal/Education/Purdue/Courses/Capstone"
+export CAPSTONE="<path to your Capstone folder>"   # the folder that holds Data/phmrc-ghdx
 export PACK="$CAPSTONE/Data/phmrc-ghdx"
 export DATA="$PACK/harness_export/out/phmrc_harness.csv"
 export CODEBOOK="$PACK/harness_export/out/phmrc_harness_codebook.csv"
