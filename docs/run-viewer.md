@@ -30,6 +30,20 @@ The pipelines table:
   the record set goes last.
 - **Stand-in data.** The stand-in banner is above the table as well as in the run's details.
 
+**Confusion matrices.** A chart dot's tip ends with a "Confusion matrix" link. It opens a window
+with that run's matrix: rows are the true (physician) cause, columns the cause assigned, the run's
+top cause under "answer always", so every death has one and the diagonal over the deaths is the
+run's agreement. Switches pick the record set (pooled outer folds; the confirmation set while the
+page shows it), the level (34 causes, 11 WHO 2022 groups, 5 Chu 2025 Level 3 groups) and the cells
+(% of the row, the default, or counts). Cells are shaded green by their share of the row, the
+diagonal is outlined, and at 34 causes the causes are ordered by WHO group with a line between
+groups. A grouped level adds up the probabilities in each group before the top group is taken, as
+the scores do, so it is not the 34-cause matrix added up. Below "How to read this" in the
+hypothesis tests, a link downloads every dot's matrices as one Excel file
+(`va-confusion-matrices.xlsx`): an About tab, then one tab per run with each set and level as
+counts, row totals, deaths assigned correctly and their share. The page writes the file in the
+browser from the summary; nothing else is downloaded.
+
 For each run:
 
 | Section | Content |
@@ -73,6 +87,8 @@ machine. `va/report.py` writes the summary:
 - the data file's name and record counts;
 - scores for both policies, pooled over the outer folds and on the holdout;
 - the arm's configuration and selection log, without per-record values;
+- confusion matrices (`va/metrics/confusion.py`): counts of deaths by true and assigned cause, for
+  the pooled outer folds and the holdout at each cause level;
 - what each fit leaned on (`importance.json`): question names, their drop in agreement, the
   pseudo-R² and the smoothing behind it. Group names and counts only — no record takes part in it.
 

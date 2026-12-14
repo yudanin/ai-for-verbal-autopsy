@@ -183,6 +183,27 @@ a { color: var(--accent); }
 #tip .tip-key { font-weight: 600; }
 #tip.exploratory { border-left: 4px solid var(--explore); }
 #tip a.a6-link { color: var(--accent); text-decoration: underline dotted; cursor: help; }
+#tip a.cm-link { color: var(--accent); }
+.cm-controls { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 8px; }
+.cm-switch button { border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 3px 9px; font: inherit; font-size: .82rem; cursor: pointer; }
+.cm-switch button:first-child { border-radius: 6px 0 0 6px; }
+.cm-switch button:last-child { border-radius: 0 6px 6px 0; }
+.cm-switch button + button { border-left: none; }
+.cm-switch button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.cm-scroll { overflow: auto; max-height: 70vh; }
+table.cm { border-collapse: collapse; table-layout: fixed; width: max-content; font-size: .72rem; }
+table.cm td.cm-share, table.cm th.cm-col:last-child { width: 56px; }
+table.cm th, table.cm td { padding: 0; border-bottom: none; white-space: nowrap; }
+table.cm td.cm-cell { text-align: center; border: 1px solid var(--card); font-variant-numeric: tabular-nums; }
+table.cm td.cm-diag { outline: 2px solid var(--fg); outline-offset: -2px; }
+table.cm th.cm-row { text-align: right; font-weight: 400; padding-right: 6px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+table.cm th.cm-col { vertical-align: bottom; font-weight: 400; padding-bottom: 4px; }
+table.cm th.cm-col span { writing-mode: vertical-rl; transform: rotate(180deg); display: inline-block; max-height: 190px; overflow: hidden; text-overflow: ellipsis; }
+table.cm th.cm-corner { vertical-align: bottom; text-align: right; padding: 0 6px 4px 0; width: 250px; white-space: normal; }
+table.cm tr.cm-group > * { border-top: 2px solid var(--muted); }
+table.cm td.cm-share { text-align: right; padding-left: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cm-ramp { display: inline-flex; vertical-align: middle; }
+.cm-ramp span { width: 16px; height: 10px; display: inline-block; }
 #a6-box { position: fixed; z-index: 60; max-width: 360px; background: var(--card); color: var(--fg);
   border: 1px solid var(--line); border-radius: 8px; padding: 9px 30px 9px 11px; font: 400 .8rem/1.45 inherit;
   box-shadow: 0 8px 24px rgba(0, 0, 0, .22); }
@@ -1051,7 +1072,9 @@ function hypothesisSection() {
       el("li", {}, "Inconclusive is not a null: the interval includes both the bar and values below it. With 694 injury records, H3 could detect only an effect of about 7 points or more."),
       el("li", {}, "H1 and H5 were pre-registered. H2 to H4 were fixed on 4 November 2026, before their figures were computed. Every run's ECE was visible in this viewer before H4 was fixed."),
       el("li", {}, "H4 compares P6.1.4 with P6.1.0-trained, the same combiner over P3 alone, so the recalibration stacking brings by itself is not counted as the narrative's."),
-      el("li", {}, "The Claude pipelines were tested separately, after the open-model results, with the same procedure; they are in Other pipelines, never in this table.")));
+      el("li", {}, "The Claude pipelines were tested separately, after the open-model results, with the same procedure; they are in Other pipelines, never in this table.")),
+    el("p", { class: "small" }, confusionDownloadLink(),
+      " – one tab per pipeline shown in the chart: pooled outer folds", SHOW_CONFIRMATION_SET ? " and confirmation set" : "", ", at 34 causes, 11 and 5 groups."));
 }
 
 // H1's and H5's figures on the confirmation set (the holdout), when va hypotheses --confirmation
@@ -1385,6 +1408,8 @@ function pointTip(row, rows) {
   // The text: plain, or with the choice sentence and its A6 link; `text` is the plain version.
   const parts = choice ? [body, choice[0], choice[1], choice[2] + after] : [body.trim() + after];
   const text = choice ? body + choice[3] + after : body.trim() + after;
+  // The run's confusion matrices, from a link at the end of the tip (showConfusion).
+  if (run.confusion) parts.push("\n\n", confusionLink(run));
   return { title, rows: [...rows, ["Compute used", computeOf(run)], ...(training ? [["Training time", training]] : [])],
     body: parts, text, exploratory: Boolean(ROW_NOTES[id]) };
 }
@@ -1761,6 +1786,257 @@ $("prompt-modal").addEventListener("click", (event) => {
   const box = $("prompt-modal").getBoundingClientRect();
   if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) $("prompt-modal").close();
 });
+
+// Confusion matrices (va/metrics/confusion.py; va/report.py confusion_levels): for each run shown
+// as a dot, the deaths of each true cause (rows) by the cause assigned (columns), under "answer
+// always", for the pooled outer folds and the confirmation set, at 34 causes, 11 and 5 groups.
+// Opened from the dot's tip; every dot's matrices download as one Excel file (one tab per run).
+// The matrices hold counts only, never a record id.
+// CM-BEGIN (tests/test_site.py runs this part in Node to check the Excel file)
+const CM_SETS = { outer: "Pooled outer folds", holdout: "Confirmation set (holdout)" };
+const CM_NOTE = "Rows: the true cause. Columns: the cause assigned, the pipeline's top cause; every death gets one (answer always). A grouped level adds up the probabilities in each group before the top group is taken, as the scores do, so it is not the 34-cause matrix added up.";
+const cmTotals = (m) => m.map((row) => row.reduce((a, b) => a + b, 0));
+const cmCorrect = (m) => m.reduce((total, row, i) => total + row[i], 0);
+// The sets a level can show: the confirmation set only while the viewer shows it.
+const cmSets = (level, withHoldout) => Object.keys(CM_SETS).filter((key) => level[key] && (key === "outer" || withHoldout));
+
+const xmlEscape = (text) => String(text).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "\"": "&quot;" }[c]));
+function xlsxColumn(index) {
+  let name = "";
+  for (let i = index + 1; i > 0; i = Math.floor((i - 1) / 26)) name = String.fromCharCode(65 + ((i - 1) % 26)) + name;
+  return name;
+}
+// One sheet: rows of cells; a cell is a number, a string, or { v, s } with a style index from
+// XLSX_STYLES (1 bold, 2 percent, 3 the diagonal, 4 three decimals).
+function xlsxSheet(rows) {
+  const cells = rows.map((row, r) => `<row r="${r + 1}">${row.map((cell, c) => {
+    if (cell === null || cell === undefined || cell === "") return "";
+    const value = typeof cell === "object" ? cell.v : cell;
+    const style = typeof cell === "object" && cell.s ? ` s="${cell.s}"` : "";
+    const ref = `${xlsxColumn(c)}${r + 1}`;
+    return typeof value === "number" ? `<c r="${ref}"${style}><v>${value}</v></c>`
+      : `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`;
+  }).join("")}</row>`).join("");
+  return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+    + "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+    + "<cols><col min=\"1\" max=\"1\" width=\"42\" customWidth=\"1\"/></cols>"
+    + `<sheetData>${cells}</sheetData></worksheet>`;
+}
+const XLSX_STYLES = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+  + "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+  + "<numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"0.000\"/></numFmts>"
+  + "<fonts count=\"2\"><font><sz val=\"10\"/><name val=\"Arial\"/></font><font><b/><sz val=\"10\"/><name val=\"Arial\"/></font></fonts>"
+  + "<fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>"
+  + "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFC0DD97\"/><bgColor indexed=\"64\"/></patternFill></fill></fills>"
+  + "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
+  + "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
+  + "<cellXfs count=\"5\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
+  + "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/>"
+  + "<xf numFmtId=\"9\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"
+  + "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFill=\"1\"/>"
+  + "<xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/></cellXfs>"
+  + "</styleSheet>";
+
+// A zip archive with every file stored (no compression), which is all an .xlsx needs.
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+function crc32(bytes) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function zipStored(files) {
+  const encoder = new TextEncoder();
+  const parts = [], central = [];
+  let offset = 0;
+  for (const file of files) {
+    const name = encoder.encode(file.name), data = encoder.encode(file.text), crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    // Signature, version 2.0, UTF-8 names, stored, 1 Jan 1980, CRC, sizes, name length.
+    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
+    local.setUint16(8, 0, true); local.setUint16(10, 0, true); local.setUint16(12, 0x21, true);
+    local.setUint32(14, crc, true); local.setUint32(18, data.length, true); local.setUint32(22, data.length, true);
+    local.setUint16(26, name.length, true); local.setUint16(28, 0, true);
+    const entry = new DataView(new ArrayBuffer(46));
+    entry.setUint32(0, 0x02014b50, true); entry.setUint16(4, 20, true); entry.setUint16(6, 20, true);
+    entry.setUint16(8, 0x0800, true); entry.setUint16(10, 0, true); entry.setUint16(12, 0, true); entry.setUint16(14, 0x21, true);
+    entry.setUint32(16, crc, true); entry.setUint32(20, data.length, true); entry.setUint32(24, data.length, true);
+    entry.setUint16(28, name.length, true); entry.setUint32(42, offset, true);
+    parts.push(new Uint8Array(local.buffer), name, data);
+    central.push(new Uint8Array(entry.buffer), name);
+    offset += 30 + name.length + data.length;
+  }
+  const size = central.reduce((total, part) => total + part.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, size, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)],
+    { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+
+// The workbook: an About tab, then one tab per run with its matrices as counts, stacked: each set,
+// then each level, with each row's total, the deaths assigned correctly and their share.
+function confusionWorkbook(runs, { withHoldout, generated }) {
+  const used = new Set();
+  const tabName = (id) => {
+    const base = id.replace(/[[\]:*?/\\]/g, "-").slice(0, 31);
+    let name = base;
+    for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base.slice(0, 28)}-${i}`;
+    used.add(name.toLowerCase());
+    return name;
+  };
+  const about = [
+    [{ v: "Confusion matrices", s: 1 }],
+    ["Generated", generated || ""],
+    [CM_NOTE],
+    [`Sets: ${withHoldout ? "the pooled outer folds and the confirmation set (the holdout, descriptive: it decides nothing)" : "the pooled outer folds"}.`],
+    ["Each tab is one pipeline run, the run the viewer shows as a dot. Agreement = deaths on the diagonal / deaths."],
+    [],
+    [{ v: "Tab", s: 1 }, { v: "Run", s: 1 }],
+  ];
+  const sheets = [];
+  for (const run of runs) {
+    const name = tabName(run.model_id);
+    about.push([name, `${run.model_id}, config ${run.config_hash}`]);
+    const rows = [[{ v: run.model_id, s: 1 }], ["Config", run.config_hash], [CM_NOTE], []];
+    for (const set of Object.keys(CM_SETS)) {
+      for (const level of run.confusion.levels) {
+        if (!cmSets(level, withHoldout).includes(set)) continue;
+        const m = level[set], totals = cmTotals(m), n = totals.reduce((a, b) => a + b, 0);
+        rows.push([{ v: `${CM_SETS[set]}, ${level.label}`, s: 1 }]);
+        rows.push(["Deaths", n, "Agreement", { v: n ? cmCorrect(m) / n : 0, s: 4 }]);
+        rows.push([{ v: "True cause \\ assigned cause", s: 1 }, ...level.causes.map((c) => ({ v: c, s: 1 })),
+          { v: "Total", s: 1 }, { v: "Correct", s: 1 }, { v: "Share correct", s: 1 }]);
+        m.forEach((row, i) => rows.push([level.causes[i], ...row.map((v, j) => (i === j ? { v, s: 3 } : v)),
+          totals[i], row[i], { v: totals[i] ? row[i] / totals[i] : 0, s: 2 }]));
+        rows.push([]);
+      }
+    }
+    sheets.push({ name, rows });
+  }
+  const all = [{ name: "About", rows: about }, ...sheets];
+  const ns = "http://schemas.openxmlformats.org/";
+  const files = [
+    { name: "[Content_Types].xml", text: "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+      + `<Types xmlns="${ns}package/2006/content-types">`
+      + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+      + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+      + "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
+      + "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"
+      + all.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")
+      + "</Types>" },
+    { name: "_rels/.rels", text: "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+      + `<Relationships xmlns="${ns}package/2006/relationships">`
+      + `<Relationship Id="rId1" Type="${ns}officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+    { name: "xl/workbook.xml", text: "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+      + `<workbook xmlns="${ns}spreadsheetml/2006/main" xmlns:r="${ns}officeDocument/2006/relationships"><sheets>`
+      + all.map((sheet, i) => `<sheet name="${xmlEscape(sheet.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")
+      + "</sheets></workbook>" },
+    { name: "xl/_rels/workbook.xml.rels", text: "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+      + `<Relationships xmlns="${ns}package/2006/relationships">`
+      + all.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${ns}officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")
+      + `<Relationship Id="rId${all.length + 1}" Type="${ns}officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+    { name: "xl/styles.xml", text: XLSX_STYLES },
+    ...all.map((sheet, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text: xlsxSheet(sheet.rows) })),
+  ];
+  return zipStored(files);
+}
+// CM-END
+
+// The dialog: one run's matrix, with switches for the set, the level and row % or counts. It opens
+// at the viewer's own set and level. Cells are shaded green by their share of the row.
+const CM_RAMP = ["#EAF3DE", "#C0DD97", "#97C459", "#639922", "#3B6D11", "#27500A", "#173404"];
+const CM_INK = ["#27500A", "#27500A", "#173404", "#EAF3DE", "#EAF3DE", "#EAF3DE", "#EAF3DE"];
+const cmShade = (share) => Math.min(6, Math.floor(Math.sqrt(share) * 7));
+const CM_VIEW = { set: "outer", level: "", show: "share" };
+
+function confusionLink(run) {
+  const link = el("a", { href: "#", class: "cm-link" }, "Confusion matrix");
+  link.addEventListener("click", (event) => { event.preventDefault(); hideTip(); showConfusion(run); });
+  return link;
+}
+function cmSwitch(label, options, current, pick) {
+  return el("span", { class: "cm-switch", role: "group", "aria-label": label },
+    options.map(([value, text]) => {
+      const button = el("button", { type: "button", "aria-pressed": String(value === current) }, text);
+      button.addEventListener("click", () => pick(value));
+      return button;
+    }));
+}
+function showConfusion(run) {
+  const levels = run.confusion.levels;
+  CM_VIEW.level = levels.some((l) => l.key === VIEW.level) ? VIEW.level : levels[0].key;
+  CM_VIEW.set = VIEW.records;
+  CM_VIEW.show = "share";
+  const dialog = $("prompt-modal");
+  dialog.classList.add("wide");
+  $("prompt-modal-title").textContent = `Confusion matrix: ${run.model_id}`;
+  const draw = () => $("prompt-modal-body").replaceChildren(...confusionBody(run, draw));
+  draw();
+  dialog.showModal();
+}
+function confusionBody(run, redraw) {
+  const level = run.confusion.levels.find((l) => l.key === CM_VIEW.level) || run.confusion.levels[0];
+  const sets = cmSets(level, SHOW_CONFIRMATION_SET);
+  if (!sets.includes(CM_VIEW.set)) CM_VIEW.set = sets[0];
+  const m = level[CM_VIEW.set];
+  const totals = cmTotals(m), n = totals.reduce((a, b) => a + b, 0);
+  const share = CM_VIEW.show === "share";
+  const size = level.causes.length > 20 ? 24 : level.causes.length > 6 ? 44 : 72;
+  const info = el("p", { class: "muted small cm-info" }, "Hover a cell for its count.");
+  const head = el("tr", {}, el("th", { class: "cm-corner" }, "True cause ↓ · assigned →"),
+    level.causes.map((cause) => el("th", { class: "cm-col", style: `width:${size}px`, title: cause }, el("span", {}, cause))),
+    el("th", { class: "cm-col" }, el("span", {}, "Share correct")));
+  const rows = m.map((row, i) => el("tr", { class: level.groups && i > 0 && level.groups[i] !== level.groups[i - 1] ? "cm-group" : "" },
+    el("th", { class: "cm-row", title: level.groups ? level.groups[i] : level.causes[i] }, `${level.causes[i]} (${totals[i]})`),
+    row.map((v, j) => {
+      const part = totals[i] ? v / totals[i] : 0;
+      const shade = cmShade(part);
+      const td = el("td", { class: i === j ? "cm-cell cm-diag" : "cm-cell",
+        style: `width:${size}px;height:${size}px;` + (v ? `background:${CM_RAMP[shade]};color:${CM_INK[shade]}` : "") },
+        v ? (share ? (part < 0.005 ? "<1" : String(Math.round(100 * part))) : String(v)) : "");
+      td.addEventListener("mouseenter", () => {
+        info.textContent = `True: ${level.causes[i]} · assigned: ${level.causes[j]} · ${v} deaths (${(100 * part).toFixed(1)}% of the row)`;
+      });
+      return td;
+    }),
+    el("td", { class: "cm-share" }, totals[i] ? (share ? `${Math.round(100 * row[i] / totals[i])}%` : `${row[i]}/${totals[i]}`) : "–")));
+  const swatches = el("span", { class: "cm-ramp" }, CM_RAMP.map((colour) => el("span", { style: `background:${colour}` })));
+  return [
+    el("div", { class: "cm-controls" },
+      cmSwitch("Records", sets.map((key) => [key, CM_SETS[key]]), CM_VIEW.set, (value) => { CM_VIEW.set = value; redraw(); }),
+      cmSwitch("Cause level", run.confusion.levels.map((l) => [l.key, l.label.replace(/ \(.*\)$/, "").replace(/^WHO 2022 VA cause categories$/, "11 WHO groups").replace(/^Chu 2025 Level 3$/, "5 Chu groups")]),
+        level.key, (value) => { CM_VIEW.level = value; redraw(); }),
+      cmSwitch("Cells", [["share", "Row %"], ["count", "Counts"]], CM_VIEW.show, (value) => { CM_VIEW.show = value; redraw(); })),
+    el("p", { class: "small" }, `${CM_SETS[CM_VIEW.set]} · ${level.label} · ${n.toLocaleString("en-US")} deaths · agreement ${(n ? cmCorrect(m) / n : 0).toFixed(3)}`),
+    el("p", { class: "muted small" }, CM_NOTE + (VIEW.policy !== run.confusion.policy ? " The table's agreement under the 0.4 rule is lower: there, referred deaths count as disagreement." : "")),
+    info,
+    el("div", { class: "cm-scroll" }, el("table", { class: "cm" }, el("thead", {}, head), el("tbody", {}, rows))),
+    el("p", { class: "muted small cm-legend" }, share ? "Cell: % of the row's deaths. " : "Cell: deaths. ", "0% ", swatches, " 100% of the row; outlined: correct (the diagonal)."),
+  ];
+}
+function confusionDownloadLink() {
+  const link = el("a", { href: "#", class: "cm-download" }, "Download the confusion matrices (Excel)");
+  link.addEventListener("click", downloadConfusion);
+  return link;
+}
+function downloadConfusion(event) {
+  event.preventDefault();
+  const runs = overviewRows().map((row) => row.run).filter((run) => run.confusion);
+  const blob = confusionWorkbook(runs, { withHoldout: SHOW_CONFIRMATION_SET, generated: DATA.generated_at });
+  const link = el("a", { href: URL.createObjectURL(blob), download: "va-confusion-matrices.xlsx" });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
 
 function selectPipeline(rowKey) {
   VIEW.selected = rowKey;

@@ -797,3 +797,93 @@ def test_the_confirmation_table_shows_only_with_the_switch_and_saved_figures():
     assert "if (!SHOW_CONFIRMATION_SET || !conf) return null;" in page
     assert "    confirmationTable(record)," in page
     assert "decides nothing, and the verdicts above stand on the pooled outer folds." in page
+
+
+def test_each_runs_confusion_matrices_count_the_deaths_its_agreement_counts(summary):
+    """One matrix per set and level, under "answer always": the diagonal over the deaths is the
+    agreement the summary reports there, and the rows hold every death scored."""
+    [run] = summary["runs"]
+    confusion = run["confusion"]
+    assert confusion["policy"] == "answer-always"
+    result = next(r for r in run["results"] if r["policy"] == confusion["policy"])
+    reports = {"": result, **{level["key"]: level for level in result["levels"]}}
+    assert [level["key"] for level in confusion["levels"]] == list(reports)
+    for level in confusion["levels"]:
+        assert len(level["causes"]) == len(set(level["causes"]))
+        for name in ("outer", "holdout"):
+            matrix, report = level[name], reports[level["key"]][name]
+            assert (matrix is None) == (report is None)
+            if matrix is None:
+                continue
+            assert len(matrix) == len(level["causes"])
+            deaths = sum(map(sum, matrix))
+            assert deaths == report["n"]
+            assert sum(matrix[i][i] for i in range(len(matrix))) / deaths == report["agreement"]
+
+
+@needs_node
+def test_the_page_writes_the_confusion_matrices_as_an_excel_file_with_a_tab_per_run(
+    summary, tmp_path
+):
+    """The page's own Excel writer (between CM-BEGIN and CM-END), run in Node on a summary: a
+    valid .xlsx whose tabs are About and one per run, with the matrices' counts in place."""
+    import re
+    import subprocess
+    import zipfile
+    from xml.etree import ElementTree
+
+    html = PAGE.read_text(encoding="utf-8")
+    part = re.search(r"// CM-BEGIN.*?\n(.*)// CM-END", html, re.S).group(1)
+    runs = summary["runs"] * 2  # two runs with one model id: the second tab gets a suffix
+    driver = (
+        f"const runs = {json.dumps(runs)};\n"
+        "const blob = confusionWorkbook(runs, { withHoldout: true, generated: 'now' });\n"
+        "blob.arrayBuffer().then((b) => process.stdout.write(Buffer.from(b)));\n"
+    )
+    script = tmp_path / "workbook.mjs"
+    script.write_text(part + driver, encoding="utf-8")
+    result = subprocess.run([shutil.which("node"), str(script)], capture_output=True, check=True)
+    path = tmp_path / "matrices.xlsx"
+    path.write_bytes(result.stdout)
+
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as book:
+        assert book.testzip() is None
+        for name in book.namelist():
+            if name.endswith((".xml", ".rels")):
+                ElementTree.fromstring(book.read(name))  # every part is well-formed XML
+        sheets = ElementTree.fromstring(book.read("xl/workbook.xml")).findall(".//m:sheet", ns)
+        model = runs[0]["model_id"]
+        assert [s.get("name") for s in sheets] == ["About", model, f"{model}-2"]
+        sheet = ElementTree.fromstring(book.read("xl/worksheets/sheet2.xml"))
+
+    def text(cell):
+        value = cell.find("m:v", ns)
+        return value.text if value is not None else "".join(cell.itertext())
+
+    rows = [[text(c) for c in row.findall("m:c", ns)] for row in sheet.findall(".//m:row", ns)]
+    level = runs[0]["confusion"]["levels"][0]
+    matrix = level["outer"]
+    header = rows.index(
+        ["True cause \\ assigned cause", *level["causes"], "Total", "Correct", "Share correct"]
+    )
+    assert rows[header - 2] == [f"Pooled outer folds, {level['label']}"]
+    for i, counts in enumerate(matrix):
+        row = rows[header + 1 + i]
+        assert row[0] == level["causes"][i]
+        assert [int(v) for v in row[1 : 1 + len(counts)]] == counts
+        assert int(row[1 + len(counts)]) == sum(counts)
+    assert any(r and r[0] == f"Confirmation set (holdout), {level['label']}" for r in rows) == (
+        level["holdout"] is not None
+    )
+
+
+def test_a_dots_tip_links_its_confusion_matrix_and_the_tests_section_offers_the_excel_file():
+    html = PAGE.read_text(encoding="utf-8")
+    assert "if (run.confusion) parts.push(" in html and "confusionLink(run)" in html
+    assert '"Confusion matrix"' in html
+    assert "Download the confusion matrices (Excel)" in html
+    tests_section = html[html.index('"How to read this"') :]
+    assert tests_section.index("confusionDownloadLink()") < tests_section.index(
+        "function confirmationTable"
+    )

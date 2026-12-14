@@ -24,12 +24,16 @@ from typing import Any
 
 import yaml
 
-from va.cv import check_fold_file
+from va.cause_groups import groupings_for, regroup, regroup_truth
+from va.cv import check_fold_file, pool_outer
 from va.folds import FoldAssignment
 from va.hypotheses import load as load_hypotheses
 from va.ingest import Dataset
+from va.labels import LabelSpace
 from va.llm import effort_of, thinking_mode
 from va.metrics import ArmReport
+from va.metrics.confusion import confusion_counts
+from va.policy import ANSWER_ALWAYS
 from va.score import score_arm
 from va.store import find_arm_runs, load_arm_run
 
@@ -214,10 +218,63 @@ def summarize_run(
         "explanations": [
             {key: fold[key] for key in _EXPLANATION_KEYS if key in fold} for fold in folds
         ],
+        "confusion": confusion_levels(run, dataset.truth, label_space),
         "engine": engine,
         "llm": llm,
         "finetune": finetune,
     }
+
+
+def confusion_levels(run: Any, truth: dict[str, str], label_space: LabelSpace) -> dict[str, Any]:
+    """The run's confusion matrices under "answer always" (:mod:`va.metrics.confusion`): for the
+    pooled outer folds and the holdout, at the label space's causes and at each grouping level.
+
+    At the causes level the causes are ordered by their group in the first grouping (WHO 2022 for
+    PHMRC), so confusion inside a group sits near the diagonal, and ``groups`` names each cause's
+    group. A grouped level sums the probabilities into groups before the top group is taken, as
+    the scores do (:func:`va.score.score_arm`), so its matrix is not the causes' matrix summed.
+    """
+    sets = {"outer": pool_outer(run.outer, label_space), "holdout": run.holdout}
+    groupings = groupings_for(label_space)
+    order = list(label_space.causes)
+    groups = None
+    if groupings:
+        first = groupings[0]
+        rank = {group: i for i, group in enumerate(first.groups)}
+        order.sort(key=lambda cause: rank[first.cause_group[cause]])  # stable: label order within
+        groups = [first.cause_group[cause] for cause in order]
+
+    def counts(predictions, level_truth, space, level_order):
+        if predictions is None:
+            return None
+        return confusion_counts(ANSWER_ALWAYS.apply(predictions), level_truth, space, level_order)
+
+    levels = [
+        {
+            "key": "",
+            "label": f"{len(order)} causes",
+            "causes": order,
+            "groups": groups,
+            **{name: counts(p, truth, label_space, order) for name, p in sets.items()},
+        }
+    ]
+    for grouping in groupings:
+        grouped_truth = regroup_truth(truth, grouping)
+        level = {
+            "key": grouping.key,
+            "label": grouping.label,
+            "causes": list(grouping.groups),
+            "groups": None,
+        }
+        for name, predictions in sets.items():
+            grouped = (
+                regroup(predictions, label_space, grouping)
+                if predictions is not None
+                else (None, None)
+            )
+            level[name] = counts(grouped[0], grouped_truth, grouped[1], list(grouping.groups))
+        levels.append(level)
+    return {"policy": ANSWER_ALWAYS.name, "levels": levels}
 
 
 #: What the summary keeps of a prompted arm's fit record: counts and tokens, never an answer.
