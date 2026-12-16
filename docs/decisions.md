@@ -39,6 +39,24 @@ they are touched; nothing is restated from memory.
 
 ## Taken
 
+### `viewer-open-summaries` – the viewer's summaries are open to anyone with the link; the per-record tables stay behind the code
+
+**2026-12-16.** Michael's decision. The run viewer is built with `va site build --open`: the
+summaries go on the site unencrypted as `data.json`, and the page opens without a code. The
+per-record tables (`records/<config hash>.enc`, `viewer-phmrc-records`) stay encrypted with the
+access code, and the page asks for the code only when one is loaded. The confirmation set
+(holdout) stays shown. The page keeps its `noindex, nofollow` tag, so search engines are asked not
+to list it.
+
+*Why.* The summaries are aggregates: scores, hypothesis tests, selection logs, question
+importance and confusion matrices, with no record id, narrative or per-record prediction
+(DATA_POLICY.md). They can be read by anyone. The per-record tables hold PHMRC narratives and
+fields, and GHDx's terms allow use of PHMRC but not redistribution (`viewer-phmrc-records`), so
+they stay behind the code.
+
+*Replaces.* The rule that the whole site is encrypted with one code (docs/run-viewer.md before
+this date). `va site build` without `--open` still builds a locked site.
+
 ### `interpretability-result` – fusion's agreement gain is information from the narrative and replicates on the holdout; its CSMF gain beyond recalibration does not
 
 **2026-11-21.** The interpretability analysis (docs/interpretability-plan.md, M1–M13) on the pooled
