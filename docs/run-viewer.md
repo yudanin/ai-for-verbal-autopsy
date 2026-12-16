@@ -5,8 +5,12 @@ pipeline (a prompted pipeline has one row per language model), with the newest r
 agreement, coverage, CSMF accuracy, CCCSMF and ECE. Click a row and the run's metadata and
 results load under the table; the Run dropdown under the table lists that pipeline's other runs.
 
-It is a static site on GitHub Pages. The run summaries in it are encrypted with an access code.
-The page asks for the code and decrypts the summaries in the browser.
+It is a static site on GitHub Pages. Since 2026-12-16 (`viewer-open-summaries`) the run
+summaries are open: the site is built with `--open`, and anyone with the link can read the page
+without a code. The per-record tables of the prompted runs stay encrypted with an access code;
+the page asks for the code when one is loaded and decrypts it in the browser. A site built
+without `--open` encrypts the summaries too, and the page asks for the code first. The page asks
+search engines not to list it (`noindex, nofollow`).
 
 ## What the page shows
 
@@ -114,15 +118,20 @@ uv run va site build --data <data file> --label-space study34 --folds <fold file
     --results <result store> --out ~/work/va-site
 ```
 
+`--open` writes the summaries unencrypted as `data.json` instead of `data.enc`. The live site
+is built this way. Without `--records`, an open build needs no code.
+
 `--records` adds the per-record tables of the prompted arms' answers (`records/<config
 hash>.enc`), read from the answer cache (`--cache`, default `~/.cache/va/llm`). Public label
-spaces only.
+spaces only. They are always encrypted with the code.
 
 `--data-url <link>` makes the data file's name on the page a link. Give one only for a file
 that everyone with the access code may open, such as a Drive file that Drive itself protects.
 Never link record-level study data.
 
-The command asks for the code twice. It does not print the code or write it anywhere. In a
+The command asks for the code twice, or once when the code opens the last build (its
+`data.enc`, or in an open build one of its record tables). It does not print the code or write it
+anywhere. In a
 script, pass the code in the `VA_SITE_CODE` environment variable instead. Do not put the code
 in a command line, a file, a commit, an issue or a pull request.
 
@@ -131,9 +140,11 @@ The command:
 1. reads the data file and the fold file, and checks that they match;
 2. summarizes every run stored under that fold scheme;
 3. encrypts the summary (PBKDF2-SHA256 with 600,000 iterations, then AES-256-GCM, with a new
-   salt and IV each build);
-4. decrypts it again and checks that it matches;
-5. writes `index.html`, `data.enc` and `.nojekyll`, and the `records/` folder when asked.
+   salt and IV each build), and the record tables the same way; with `--open` the summary is not
+   encrypted;
+4. decrypts what it encrypted and checks that it matches;
+5. writes `index.html`, `data.enc` (or `data.json` with `--open`) and `.nojekyll`, and the
+   `records/` folder when asked. The other form of the summary is removed.
 
 To look at the site before it is published:
 
@@ -141,7 +152,8 @@ To look at the site before it is published:
 python -m http.server --directory ~/work/va-site
 ```
 
-Then open http://localhost:8000. The page cannot load `data.enc` when it is opened as a file.
+Then open http://localhost:8000. The page cannot load `data.json` or `data.enc` when it is
+opened as a file.
 
 ## Publish the site
 
@@ -203,15 +215,18 @@ file is opened directly, so the small server is needed.
 ## Limits
 
 - **The page address is public.** GitHub Pages does not limit a site to the people with rights
-  to the repository on this plan. Anyone can download `data.enc`. The code is the only
-  protection. A site visible only to people with repository access needs GitHub Enterprise
+  to the repository on this plan. In an open build anyone with the link reads every summary, by
+  design. Anyone can download the record tables (and `data.enc` in a locked build); the code is
+  their only protection. A site visible only to people with repository access needs GitHub Enterprise
   Cloud and an organization account, at a much higher price.
-- **A weak code can be guessed.** Someone with `data.enc` can try codes on their own computer.
+- **A weak code can be guessed.** Someone with a record table or `data.enc` can try codes on
+  their own computer.
   The 600,000 PBKDF2 iterations slow each try, but a short code or a word with digits can
   still be found. A random code of 16 or more characters cannot be found in practice.
-- **Anyone with the code sees every run in the site.** There is one code, not one per person.
-- **Removing access means a new code.** Build with the new code and publish. Old versions of
-  `data.enc` stay in the `gh-pages` history under the old code, so also replace that history
+- **Anyone with the code sees every record table in the site.** There is one code, not one per
+  person.
+- **Removing access means a new code.** Build with the new code and publish. Old encrypted files
+  stay in the `gh-pages` history under the old code, so also replace that history
   with a single new commit (a force-push to `gh-pages`).
 - **The stand-in banner is the only guard on twin numbers.** Do not copy numbers from a
   stand-in run into a report, a slide or a message.

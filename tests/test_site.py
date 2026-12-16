@@ -887,3 +887,58 @@ def test_a_dots_tip_links_its_confusion_matrix_and_the_tests_section_offers_the_
     assert tests_section.index("confusionDownloadLink()") < tests_section.index(
         "function confirmationTable"
     )
+
+
+@needs_node
+def test_an_open_build_writes_the_summary_unencrypted_and_keeps_the_records_locked(
+    summary, tmp_path
+):
+    """Decision viewer-open-summaries: data.json is the summary as it is, readable without a
+    code; the record tables stay encrypted with it; a site never holds both forms."""
+    records = {
+        "format": "va-records-1",
+        "generated_at": "now",
+        "runs": {"abc": {"rows": [{"record_id": "SA-00001"}]}},
+    }
+    site = build_site(summary, tmp_path / "site", CODE, records=records, open_summary=True)
+    assert json.loads((site / "data.json").read_text(encoding="utf-8")) == summary
+    assert not (site / "data.enc").exists()
+    sealed = (site / "records" / "abc.enc").read_bytes()
+    assert b"SA-00001" not in sealed
+    assert json.loads(decrypt(sealed, CODE))["run"] == records["runs"]["abc"]
+    # Back to a locked build: the open summary goes.
+    build_site(summary, site, CODE, overwrite=True)
+    assert (site / "data.enc").exists() and not (site / "data.json").exists()
+    build_site(summary, site, None, overwrite=True, open_summary=True)
+    assert (site / "data.json").exists() and not (site / "data.enc").exists()
+
+
+def test_an_open_build_needs_no_code_but_record_tables_still_do(summary, tmp_path):
+    build_site(summary, tmp_path / "open", None, open_summary=True)
+    records = {"format": "va-records-1", "generated_at": "now", "runs": {"abc": {"rows": []}}}
+    with pytest.raises(SiteError, match="encrypted with the code"):
+        build_site(summary, tmp_path / "locked", None, records=records, open_summary=True)
+    with pytest.raises(SiteError, match="code is empty"):
+        build_site(summary, tmp_path / "plain", None)
+
+
+def test_va_site_build_open_asks_for_no_code_without_record_tables(
+    store, tmp_path, monkeypatch, capsys
+):
+    args = _site_args(store, tmp_path)
+    monkeypatch.delenv("VA_SITE_CODE", raising=False)
+    assert main([*args, "--open"]) == 0
+    assert "data.json (open: anyone with the link)" in capsys.readouterr().out
+    assert [
+        run["model_id"] for run in json.loads((tmp_path / "site" / "data.json").read_text())["runs"]
+    ] == ["P0_null_uniform"]
+
+
+def test_the_page_opens_data_json_without_a_code_and_asks_for_it_only_for_records():
+    html = PAGE.read_text(encoding="utf-8")
+    assert '<meta name="robots" content="noindex, nofollow">' in html
+    assert '<section id="login" class="card" hidden>' in html
+    script = html[html.index("<script>") :]
+    assert script.index('fetch("data.json"') < script.index('fetch("data.enc"')
+    assert "That code does not open the records table." in script
+    assert "loadRecords(run.config_hash, CODE === null ? codeField.value : CODE)" in script

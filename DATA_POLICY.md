@@ -102,10 +102,12 @@ advisors — carries aggregates, never rows.
 
 The run viewer ([docs/run-viewer.md](docs/run-viewer.md)) follows the same rule. Its site holds
 run summaries (`va/report.py`): scores, configurations and selection scores, with no record id,
-narrative or per-record prediction. The summaries are encrypted with an access code, and the
-site is published from its own `gh-pages` branch, never from `main`. The site's address is
-public, so the code is the protection: share it outside the repository and never write it into
-it.
+narrative or per-record prediction. Since 2026-12-16 the summaries are open: anyone with the
+link can read them (`viewer-open-summaries` in [docs/decisions.md](docs/decisions.md)). A site
+built without `--open` encrypts them with the access code instead. The site is published from its
+own `gh-pages` branch, never from `main`. The per-record tables below are always encrypted with
+the code. The site's address is public, so the code is their protection: share it outside the
+repository and never write it into it.
 
 **One exception, for public data only** (decided 2026-09-30, `viewer-phmrc-records` in
 [docs/decisions.md](docs/decisions.md)). The site may carry a per-record table of the prompted

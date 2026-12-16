@@ -219,9 +219,9 @@ table.cm td.cm-share { text-align: right; padding-left: 8px; color: var(--muted)
 <body>
 <main>
   <h1>VA run viewer</h1>
-  <p class="muted">Pipeline runs scored against the physician cause. The summaries are aggregates. A per-record table of the prompted arm's answers is on this site only for public PHMRC data (docs/decisions.md, viewer-phmrc-records).</p>
+  <p class="muted">Pipeline runs scored against the physician cause. The summaries are aggregates. A per-record table of the prompted arm's answers is on this site only for public PHMRC data, behind an access code (docs/decisions.md, viewer-phmrc-records).</p>
 
-  <section id="login" class="card">
+  <section id="login" class="card" hidden>
     <form id="login-form">
       <label>Access code <input id="code" type="password" autocomplete="current-password" required></label>
       <button type="submit">Open</button>
@@ -427,6 +427,32 @@ async function decryptEnvelope(envelope, code) {
   return JSON.parse(new TextDecoder().decode(plain));
 }
 
+// Show the summaries: from data.json on an open site, or once the code has decrypted data.enc.
+function openViewer(data) {
+  if (data.format !== SUMMARY_FORMAT) throw new Error("The summaries have an unknown format.");
+  DATA = data;
+  RECORDS = {};
+  $("login").hidden = true;
+  $("viewer").hidden = false;
+  $("generated").textContent = "Summaries generated " + DATA.generated_at + ".";
+  showOverview();
+}
+
+// An open build (va site build --open; decision viewer-open-summaries) has data.json, and the page
+// opens without a code. Otherwise it asks for the code that opens data.enc.
+(async () => {
+  try {
+    const response = await fetch("data.json", { cache: "no-store" });
+    if (response.ok) {
+      openViewer(await response.json());
+      return;
+    }
+  } catch (error) {
+    // No open summaries (or no server): ask for the code below.
+  }
+  $("login").hidden = false;
+})();
+
 $("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const status = $("login-status");
@@ -442,15 +468,9 @@ $("login-form").addEventListener("submit", async (event) => {
     } catch (error) {
       throw new Error("That code does not open this site.");
     }
-    if (data.format !== SUMMARY_FORMAT) throw new Error("The summaries have an unknown format.");
-    DATA = data;
     CODE = $("code").value;
-    RECORDS = {};
     $("code").value = "";
-    $("login").hidden = true;
-    $("viewer").hidden = false;
-    $("generated").textContent = "Summaries generated " + DATA.generated_at + ".";
-    showOverview();
+    openViewer(data);
   } catch (error) {
     status.className = "error";
     status.textContent = error.message;
@@ -2387,13 +2407,19 @@ function recordsSection(run) {
   const holder = el("div", {});
   const status = el("p", { class: "muted", role: "status" });
   const button = el("button", { type: "button" }, "Load the records table");
+  // On an open site the summaries need no code, but the records table does: it is asked for
+  // here, the first time a table is loaded, and kept in memory for the next one.
+  const codeField = el("input", { type: "password", autocomplete: "current-password", "aria-label": "Access code" });
+  const codeLabel = CODE === null ? el("label", { class: "records-code" }, "Access code ", codeField, " ") : null;
   button.addEventListener("click", async () => {
     button.disabled = true;
+    status.className = "muted";
     status.textContent = "Loading…";
     try {
-      const table = await loadRecords(run.config_hash);
+      const table = await loadRecords(run.config_hash, CODE === null ? codeField.value : CODE);
       status.textContent = "";
       button.hidden = true;
+      if (codeLabel) codeLabel.hidden = true;
       holder.replaceChildren(recordsTable(run, table));
     } catch (error) {
       button.disabled = false;
@@ -2406,15 +2432,22 @@ function recordsSection(run) {
     run.llm && run.llm.inputs && !/narrative/.test(run.llm.inputs)
       ? el("p", { class: "muted" }, "This pipeline never read the narrative: the model saw the demographics and the questionnaire only. The narrative is shown for reference.")
       : null,
-    el("div", {}, button), status, holder);
+    el("div", {}, codeLabel, button), status, holder);
 }
 
-async function loadRecords(configHash) {
+async function loadRecords(configHash, code) {
   if (!RECORDS[configHash]) {
     const response = await fetch(`records/${configHash}.enc`, { cache: "no-store" });
     if (response.status === 404) throw new Error("This site holds no records table for this run (va site build --records, after this run was stored).");
     if (!response.ok) throw new Error("The records could not be loaded (" + response.status + ").");
-    const data = await decryptEnvelope(await response.json(), CODE);
+    if (!code) throw new Error("Enter the access code to open the records table.");
+    let data;
+    try {
+      data = await decryptEnvelope(await response.json(), code);
+    } catch (error) {
+      throw new Error("That code does not open the records table.");
+    }
+    CODE = code;
     if (data.format !== RECORDS_FORMAT || !data.run) throw new Error("The records have an unknown format.");
     RECORDS[configHash] = data.run;
   }

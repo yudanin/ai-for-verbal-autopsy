@@ -635,6 +635,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     site_build.add_argument(
         "--cache", help="the model-answer cache the table reads (default ~/.cache/va/llm)"
     )
+    site_build.add_argument(
+        "--open",
+        action="store_true",
+        help="write the summaries unencrypted (data.json), so anyone with the link opens the "
+        "page; the per-record tables stay encrypted with the code",
+    )
 
     sub.add_parser("synth", help="build a stand-in dataset: va synth format-twin --out <folder>")
 
@@ -752,6 +758,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.overwrite,
             records=args.records,
             cache=args.cache,
+            open_summary=args.open,
         )
 
     if args.command == "synth":
@@ -1630,8 +1637,12 @@ def _site_build(
     *,
     records: bool = False,
     cache: str | None = None,
+    open_summary: bool = False,
 ) -> int:
     """Summarize every stored run under the fold file and write the viewer, locked with the code.
+
+    With ``open_summary`` the summaries are written unencrypted (decision
+    ``viewer-open-summaries``); the code is then asked for only when the record tables are built.
 
     With ``records``, the per-record table of the prompted arm's answers goes beside the
     summaries as ``records/<config hash>.enc`` — public label spaces only (DATA_POLICY.md).
@@ -1639,9 +1650,15 @@ def _site_build(
     space = _load_label_space(label_space_name)
     if space is None:
         return 2
-    code = _site_code(Path(out) / "data.enc")
-    if code is None:
-        return 2
+    code = None
+    if records or not open_summary:
+        # The last build's encrypted summary, or in an open build one of its record tables.
+        previous = Path(out) / "data.enc"
+        if open_summary:
+            previous = next(iter(sorted((Path(out) / "records").glob("*.enc"))), previous)
+        code = _site_code(previous)
+        if code is None:
+            return 2
     from va.report import summarize_store
     from va.site import build_site
 
@@ -1660,7 +1677,9 @@ def _site_build(
             from va.records import record_tables
 
             tables = record_tables(results, dataset, assignment, cache=AnswerCache(cache))
-        directory = build_site(summary, out, code, overwrite=overwrite, records=tables)
+        directory = build_site(
+            summary, out, code, overwrite=overwrite, records=tables, open_summary=open_summary
+        )
     except (ValueError, RuntimeError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -1670,7 +1689,11 @@ def _site_build(
             f"{run['model_id']} config {run['config_hash']}, created {run['created_at']}: "
             f"{len(run['fits'])} selection fits logged{stand_in}"
         )
-    files = "index.html, data.enc (encrypted with the code) and .nojekyll"
+    files = (
+        "index.html, data.json (open: anyone with the link) and .nojekyll"
+        if open_summary
+        else "index.html, data.enc (encrypted with the code) and .nojekyll"
+    )
     if tables is not None:
         for table in tables["runs"].values():
             print(

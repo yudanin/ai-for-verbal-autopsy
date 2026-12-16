@@ -506,11 +506,13 @@ In the terminal, for every arm in the store:
 cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli score --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS"
 ```
 
-In the browser — the run viewer, which asks for its access code twice. **Whoever runs this types the
-code; it is never passed on a command line or to an assistant:**
+In the browser – the run viewer. Its summaries are open to anyone with the link (`--open`,
+decision `viewer-open-summaries`); the build asks for the access code only to encrypt the
+per-record tables (`--records`). **Whoever runs this types the code; it is never passed on a
+command line or to an assistant:**
 
 ```bash
-cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli site build --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --out "$HOME/work/va-site-phmrc" --overwrite --records
+cd "$WT" && PYTHONPATH="$WT/src" "$MAIN" -m va.cli site build --data "$DATA" --label-space phmrc_adult_gs34 --folds "$FOLDS" --results "$RESULTS" --out "$HOME/work/va-site-phmrc" --overwrite --records --open
 ```
 
 What the page shows per arm is in [run-viewer.md](run-viewer.md). P1 and P2 show their metadata and
