@@ -7,8 +7,9 @@
 #   scripts/publish_viewer.sh SITE_DIR --dry-run  # build the commit, compare it, push nothing
 #   scripts/publish_viewer.sh SITE_DIR --batched  # for a connection that breaks big pushes
 #
-# SITE_DIR is what `va site build --out` wrote: index.html, data.enc, .nojekyll and, with
-# --records, records/. It must lie outside the repository (DATA_POLICY.md).
+# SITE_DIR is what `va site build --out` wrote: index.html, data.enc (or data.json for an open
+# build, --open), .nojekyll and, with --records, records/. It must lie outside the repository
+# (DATA_POLICY.md).
 #
 # The install page for users lives beside the viewer, under install/ (scripts/publish_install.sh).
 # Its files are carried over from the live gh-pages branch into each new commit, so publishing
@@ -40,9 +41,15 @@ REPO="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 GIT_DIR_ABS="$(git -C "$REPO" rev-parse --absolute-git-dir)"
 SITE="$(cd "$SITE" && pwd -P)"
 
-for f in index.html data.enc .nojekyll; do
+for f in index.html .nojekyll; do
   [ -e "$SITE/$f" ] || { echo "not a built site: $SITE/$f is missing" >&2; exit 1; }
 done
+# The summary: data.enc (locked) or data.json (open, decision viewer-open-summaries), never both.
+if [ -e "$SITE/data.enc" ] && [ -e "$SITE/data.json" ]; then
+  echo "not a built site: $SITE holds both data.enc and data.json" >&2; exit 1
+fi
+[ -e "$SITE/data.enc" ] || [ -e "$SITE/data.json" ] \
+  || { echo "not a built site: $SITE has neither data.enc nor data.json" >&2; exit 1; }
 case "$SITE/" in
   "$(cd "$REPO" && pwd -P)/"*) echo "the site folder must be outside the repository" >&2; exit 1 ;;
 esac

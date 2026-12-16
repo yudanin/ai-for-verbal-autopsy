@@ -116,3 +116,23 @@ def test_the_plain_push_and_the_dry_run_still_work_and_an_unknown_mode_is_refuse
         site, env, tmp_path
     )
     assert run(repo, site, env, "--batch").returncode == 2
+
+
+def test_an_open_site_with_data_json_publishes_and_a_site_with_both_summaries_is_refused(
+    setup, tmp_path
+):
+    """Decision viewer-open-summaries: an open build has data.json instead of data.enc."""
+    repo, origin, site, env = setup
+    (site / "data.enc").rename(site / "data.json")
+    done = run(repo, site, env)
+    assert done.returncode == 0, done.stderr
+    assert git("rev-parse", "gh-pages^{tree}", cwd=origin, env=env) == site_tree(
+        site, env, tmp_path
+    )
+    (site / "data.enc").write_bytes(b"x")
+    both = run(repo, site, env)
+    assert both.returncode == 1 and "both data.enc and data.json" in both.stderr
+    (site / "data.enc").unlink()
+    (site / "data.json").unlink()
+    neither = run(repo, site, env)
+    assert neither.returncode == 1 and "neither data.enc nor data.json" in neither.stderr
